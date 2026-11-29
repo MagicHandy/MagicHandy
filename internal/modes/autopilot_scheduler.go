@@ -154,6 +154,14 @@ func (m *Manager) applyAutopilotChoice(
 	generation uint64,
 	reason string,
 ) {
+	if choice.edgeAction != "" && m.options.ApplyAutopilotEdge != nil {
+		if err := m.options.ApplyAutopilotEdge(ctx, choice.edgeAction, choice.edgePlanID, generation); err != nil {
+			m.backoff(ModeAutopilot, generation, "autopilot_edge_unavailable", err)
+		} else {
+			m.trace(ModeAutopilot, "autopilot_edge_control", nil, choice.edgeAction)
+		}
+		return
+	}
 	if choice.source == "hold" {
 		if err := m.applyHeldChannels(ctx, engine, choice); err != nil {
 			m.backoff(ModeAutopilot, generation, "held_channel_failed", err)

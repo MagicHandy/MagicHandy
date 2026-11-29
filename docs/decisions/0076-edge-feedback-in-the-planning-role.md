@@ -95,3 +95,19 @@ playing. A recency-weighted fraction of the earlier relative changes nudges
 that fresh entry, which still passes the entry fit and saved limits. An
 explicit next-press pace takes precedence. The motion planner also receives
 bounded numerical evidence when its context policy permits it.
+
+### Optional autonomous button use
+
+By default the Advanced conversation model can invoke Edge now or Pause
+while answering a typed or spoken message. A plain Pause during eligible
+running motion takes the reversible path. Explicit Emergency Stop requests
+keep the immediate stop path.
+
+A separate saved opt-in lets the Advanced-with-reasoning **motion planner**
+choose either button between messages. It gets an exclusive alternative in
+the ordinary planning request. Prepared choices wait for the existing
+segment boundary. At dispatch the host verifies the saved authority, model
+capability, mode generation and engine plan. A moving hold uses the usual
+entry and return planning. A still pause suspends that run until a person
+resumes. Autonomous presses neither consume an explicit next-human-press
+note nor add a human button observation.

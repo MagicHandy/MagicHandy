@@ -14,6 +14,19 @@ import (
 
 type edgeChatKey struct{}
 
+func (s *Server) usesReversibleChatPause(settings config.Settings, body chatStreamRequest) bool {
+	if isTerminalChatStop(normalizedChatControl(body.Message)) || !edgeFeedbackEnabled(settings.LLM) ||
+		settings.LLM.MotionGenerationMode == config.LLMMotionModeOff || body.MotionOwner != "" {
+		return false
+	}
+	engine := s.currentMotionEngine()
+	if engine == nil {
+		return false
+	}
+	state := engine.Snapshot()
+	return state.StillHold || state.AllowsMovingHold()
+}
+
 func (s *Server) admitInteractiveEdgeChat(ctx context.Context, settings config.Settings, holder chat.MotionHolder, session string) (context.Context, uint64, time.Time, bool) {
 	if !edgeFeedbackEnabled(settings.LLM) || settings.LLM.MotionGenerationMode == config.LLMMotionModeOff || holder != chat.MotionHolderSettings {
 		session = ""
@@ -47,7 +60,7 @@ func (s *Server) liveEdgeContext(ctx context.Context) *chat.LiveEdgeContext {
 	}
 	settings, _ := s.store.Snapshot()
 	return &chat.LiveEdgeContext{EntryOnly: t.EntryOnly, HasNote: t.NoteSeq > 0, NoteText: t.NoteText, State: t.State, Pace: t.Pace, Previous: t.Previous, Minimum: t.Minimum, Maximum: t.Maximum,
-		Automatic: t.Automatic, Remaining: t.Remaining, TempoOnly: t.TempoOnly, NextFeedback: edgePlannerUsesFeedback(settings.LLM)}
+		Automatic: t.Automatic, AutopilotHold: t.AutopilotHold, Remaining: t.Remaining, TempoOnly: t.TempoOnly, NextFeedback: edgePlannerUsesFeedback(settings.LLM)}
 }
 
 func (s *Server) dispatchCompletedChat(ctx context.Context, session string, result chat.Result, sequence uint64) (chatMotionDispatch, error) {

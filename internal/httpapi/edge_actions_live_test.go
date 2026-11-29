@@ -73,7 +73,7 @@ func TestLiveEdgeActions(t *testing.T) {
 		}
 	}
 	if active.ModelCapabilityLevel() == config.ModelCapabilityAdvanced {
-		run("enter", "Activate the moving Edge hold now.", func(r sample) bool { return r.Held && r.Pace < r.Before })
+		run("enter", "Edge now", func(r sample) bool { return r.Action == "moving_hold" && r.Calls == 1 && r.Held && r.Pace < r.Before })
 		run("nudge", "Make the moving hold a little faster right now.", func(r sample) bool { return r.Held && r.Pace > r.Before })
 		run("continuation", "Not quite there yet.", func(r sample) bool { return r.Held && r.Running && r.Pace == r.Before })
 		run("gentler", "Make this hold a little gentler.", func(r sample) bool { return r.Held && r.Pace < r.Before })
@@ -84,7 +84,10 @@ func TestLiveEdgeActions(t *testing.T) {
 		session, _, _ := s.chatLog.EdgeChatAnchor(t.Context())
 		run("note", "Next time I press Edge, set the return pace to 28 percent. Leave this hold alone.", func(r sample) bool { return r.Held && s.modes.EdgeNote(session) != nil && r.Before == r.Pace })
 		run("clear", "Clear that next Edge note. Keep this hold.", func(r sample) bool { return r.Held && s.modes.EdgeNote(session) == nil })
-		run("still", "Use Hold still now. I will ask you when to resume.", func(r sample) bool { return r.Still })
+		stopSequence := s.stopSequence.Load()
+		run("still", "Pause", func(r sample) bool {
+			return r.Action == "hold_still" && r.Calls == 1 && r.Still && s.stopSequence.Load() == stopSequence
+		})
 		run("still_nudge", "A little faster.", func(r sample) bool { return r.Still })
 		run("resume", "Resume the suspended moving hold now.", func(r sample) bool { return r.Action == "resume_paused" && !r.Still && r.Held && r.Running })
 		run("return", "Leave Edge now and return to the exact motion from before the hold.", func(r sample) bool { return !r.Held && r.Pace == 80 })

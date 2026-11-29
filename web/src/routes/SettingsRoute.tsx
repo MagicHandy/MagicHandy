@@ -364,6 +364,21 @@ export function SettingsRoute() {
             <p className="hint-block"><a href="#/settings/access/profile">{t("Manage hidden informational notices")}</a></p>
             </div>
             <EdgeKeyboardSettings value={s.ui?.edge_keyboard} disabled={locked} onChange={edge_keyboard => patchUI({ edge_keyboard })} />
+            <section className="group" aria-labelledby="edge-model-control">
+              <h3 className="group-title" id="edge-model-control">{t("Edge controls")}</h3>
+              <label className="field">
+                <span className="label">{t("When the model can use Edge now or Pause")}</span>
+                <select disabled={locked} value={s.autopilot?.allow_edge_controls ? "autopilot" : "message"}
+                  onChange={event => {
+                    const enabled = event.target.value === "autopilot";
+                    setS(current => current ? { ...current, autopilot: { ...current.autopilot, allow_edge_controls: enabled } } : current);
+                  }}>
+                  <option value="message">{t("Only in response to a message")}</option>
+                  <option value="autopilot">{t("Also during Advanced Autopilot")}</option>
+                </select>
+              </label>
+              <p className="hint-block">{t("Typed and spoken messages use the same controls. Autopilot requires an Advanced (with reasoning) motion planner. Pause waits for you to resume.")}</p>
+            </section>
             <LabsSettings/>
             <div className="group">
               <h3 className="group-title">{t("Updates")}</h3>

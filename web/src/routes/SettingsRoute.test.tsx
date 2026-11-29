@@ -349,6 +349,19 @@ describe("SettingsRoute", () => {
     });
   });
 
+  it("keeps autonomous Edge message-only by default and saves an explicit opt-in", async () => {
+    app.hash = "#/settings/general";
+    const initial = settings("normal");
+    getSettings.mockResolvedValue({settings:{...initial,autopilot:{...initial.autopilot,allow_edge_controls:false}}});
+    render(<SettingsRoute/>);
+    const field = await screen.findByRole("combobox",{name:"When the model can use Edge now or Pause"});
+    expect(field).toHaveValue("message");
+    fireEvent.change(field,{target:{value:"autopilot"}});
+    fireEvent.click(screen.getByRole("button",{name:"Save settings"}));
+    await waitFor(()=>expect(saveSettings).toHaveBeenCalledOnce());
+    expect(saveSettings.mock.calls[0][0].changes.autopilot).toEqual({allow_edge_controls:true});
+  });
+
   it("uses quiet notification defaults and persists category changes", async () => {
     app.hash = "#/settings/general";
     getSettings.mockResolvedValue({ settings: settings("normal") });

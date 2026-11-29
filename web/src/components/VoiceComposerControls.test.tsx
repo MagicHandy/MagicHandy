@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { openPCMStream } from "../util/voice-capture";
 import { VoiceComposerControls } from "./VoiceComposerControls";
+import { EdgeSessionKeys } from "../shell/EdgeSessionKeys";
 
 vi.mock("../api/client", () => ({
   api: {
@@ -126,10 +127,15 @@ describe("VoiceComposerControls", () => {
   }
 
   it("keeps hands-free listening active across phrase transcriptions", async () => {
+    const hotkey = vi.fn();
+    render(<EdgeSessionKeys onAction={hotkey}/>);
     const { onTranscript } = renderControls();
 
     fireEvent.click(screen.getByRole("button", { name: /start hands-free listening/i }));
-    await screen.findByRole("button", { name: /stop hands-free listening/i });
+    const listening=await screen.findByRole("button", { name: /stop hands-free listening/i });
+    act(()=>listening.focus());
+    fireEvent.keyDown(listening,{code:"Numpad5",key:"5"});
+    expect(hotkey).toHaveBeenCalledWith("moving");
     act(() => {
       for (let index = 0; index < 6; index += 1) emitPCM(new Float32Array(50).fill(0.2));
       for (let index = 0; index < 6; index += 1) emitPCM(new Float32Array(50));

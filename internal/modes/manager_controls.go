@@ -40,7 +40,9 @@ func (m *Manager) BeginEdgePause(t *EdgeTurn) (func(bool), bool) {
 		m.user.pending[pauseID] = struct{}{}
 		m.user.paused = true
 		m.loop.generation++
-		m.cancelOperationLocked()
+		if t == nil || !t.autopilot {
+			m.cancelOperationLocked()
+		}
 		for index := range m.motion.swayPoints {
 			m.motion.swayPoints[index].generation = m.loop.generation
 		}
@@ -71,6 +73,10 @@ func (m *Manager) BeginEdgePause(t *EdgeTurn) (func(bool), bool) {
 			delete(m.user.pending, pauseID)
 			if admitted && keepPaused && pauseID > m.user.resumeConfirmed && pauseID > m.user.pauseConfirmed {
 				m.user.pauseConfirmed = pauseID
+				m.user.autopilotPause = 0
+				if t.Autonomous() {
+					m.user.autopilotPause = pauseID
+				}
 			}
 			m.refreshUserPauseLocked()
 		})
@@ -138,6 +144,7 @@ func (m *Manager) refreshUserPauseLocked() {
 func (m *Manager) resetUserPauseLocked() {
 	m.user.intentID++
 	m.user.pauseConfirmed = 0
+	m.user.autopilotPause = 0
 	m.user.resumeConfirmed = m.user.intentID
 	m.user.pending = nil
 	m.user.paused = false

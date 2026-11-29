@@ -52,19 +52,20 @@ func (s *Server) newModeManager() (*modes.Manager, error) {
 			settings, _ := s.store.Snapshot()
 			return prepareAutopilotDecisions(settings)
 		},
-		Traces:          s.traces,
-		Decide:          s.autopilotDecide,
-		DecideEdge:      s.decideEdge,
-		EdgeAdmitted:    s.interruptForEdge,
-		EdgeApplied:     s.recordMovingEdge,
-		EdgePlanned:     s.recordEdgePlan,
-		EdgePaceHistory: s.readEdgePaceHistory,
-		EdgePaceApplied: s.rememberEdgePace,
-		DecideSpeech:    s.autopilotDecideSpeech,
-		CanAnnounce:     s.autopilotCanAnnounce,
-		Announce:        s.autopilotAnnounce,
-		ObserveChoice:   s.reviewAutopilotChoice,
-		ReviewEnabled:   func() bool { settings, _ := s.store.Snapshot(); return settings.LLM.MotionReviewer.Enabled },
+		Traces:             s.traces,
+		Decide:             s.autopilotDecide,
+		DecideEdge:         s.decideEdge,
+		EdgeAdmitted:       s.interruptForEdge,
+		EdgeApplied:        s.recordMovingEdge,
+		EdgePlanned:        s.recordEdgePlan,
+		EdgePaceHistory:    s.readEdgePaceHistory,
+		EdgePaceApplied:    s.rememberEdgePace,
+		ApplyAutopilotEdge: s.applyAutopilotEdge,
+		DecideSpeech:       s.autopilotDecideSpeech,
+		CanAnnounce:        s.autopilotCanAnnounce,
+		Announce:           s.autopilotAnnounce,
+		ObserveChoice:      s.reviewAutopilotChoice,
+		ReviewEnabled:      func() bool { settings, _ := s.store.Snapshot(); return settings.LLM.MotionReviewer.Enabled },
 	})
 }
 
@@ -79,6 +80,7 @@ func (s *Server) handleAutopilotPreferences(w http.ResponseWriter, r *http.Reque
 	var body struct {
 		config.AutopilotSettings
 		IntermediatePlanning *bool `json:"intermediate_planning"`
+		AllowEdgeControls    *bool `json:"allow_edge_controls"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -87,6 +89,10 @@ func (s *Server) handleAutopilotPreferences(w http.ResponseWriter, r *http.Reque
 	var updateErr error
 	_, saved, saveErr, runtimeErr := s.updateSettingsAndRuntime(r.Context(), func(current config.Settings) (config.Settings, error) {
 		preferences := body.AutopilotSettings
+		preferences.AllowEdgeControls = current.Autopilot.AllowEdgeControls
+		if body.AllowEdgeControls != nil {
+			preferences.AllowEdgeControls = *body.AllowEdgeControls
+		}
 		preferences.IntermediatePlanning = current.Autopilot.IntermediatePlanning
 		if body.IntermediatePlanning != nil {
 			preferences.IntermediatePlanning = *body.IntermediatePlanning

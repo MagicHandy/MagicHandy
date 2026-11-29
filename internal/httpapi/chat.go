@@ -118,7 +118,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	settings.LLM = settings.LLM.ConversationSettings()
 	// Stop is a global safety action. It must not depend on chat storage, the
 	// selected tab, controller ownership, or an available model.
-	if isChatStopMessage(body.Message) {
+	if isChatStopMessage(body.Message) && !s.usesReversibleChatPause(settings, body) {
 		s.handleChatStopFastPath(w, r, body.SessionID, body.Message, settings.LLM)
 		return
 	}
@@ -1281,23 +1281,36 @@ func chatReactionStyle(style string) chat.ReactionStyle {
 }
 
 func isChatStopMessage(message string) bool {
+	normalized := normalizedChatControl(message)
+	switch normalized {
+	case "pause", "pause motion", "pause the motion", "pausa", "pausa el movimiento", "pause o movimento", "暂停", "暂停运动", "一時停止":
+		return true
+	}
+	return isTerminalChatStop(normalized)
+}
+
+func normalizedChatControl(message string) string {
 	normalized := strings.ToLower(strings.TrimSpace(message))
 	normalized = strings.Join(strings.FieldsFunc(normalized, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
 	}), " ")
 	normalized = strings.TrimSuffix(normalized, " right now")
 	normalized = strings.TrimSuffix(normalized, " now")
+	return normalized
+}
+
+func isTerminalChatStop(normalized string) bool {
 	switch normalized {
-	case "stop", "stop motion", "stop the motion", "pause", "pause motion", "pause the motion",
+	case "stop", "stop motion", "stop the motion",
 		"end", "end motion", "end the motion", "emergency stop", "please stop", "stop please",
 		"please stop motion", "please stop the motion", "stop motion please", "stop the motion please", "stop everything",
 		"stop moving", "please stop moving", "stop the device", "turn motion off", "turn off motion", "enough", "that s enough", "thats enough",
 		"para", "detén", "deten", "detener", "detén el movimiento", "deten el movimiento", "detener el movimiento", "para el movimiento", "detener todo",
-		"pausa", "pausa el movimiento", "parada de emergencia", "por favor detén el movimiento",
-		"pare", "parar", "pare o movimento", "parar o movimento", "parar tudo", "pause o movimento",
+		"parada de emergencia", "por favor detén el movimiento",
+		"pare", "parar", "pare o movimento", "parar o movimento", "parar tudo",
 		"parada de emergência", "por favor pare o movimento",
-		"停止", "停止运动", "全部停止", "停下", "停下运动", "暂停", "暂停运动", "紧急停止", "请停止运动",
-		"止めて", "動きを止めて", "モーションを止めて", "モーションを停止", "停止して", "一時停止", "すべて停止", "緊急停止", "動きを止めてください":
+		"停止", "停止运动", "全部停止", "停下", "停下运动", "紧急停止", "请停止运动",
+		"止めて", "動きを止めて", "モーションを止めて", "モーションを停止", "停止して", "すべて停止", "緊急停止", "動きを止めてください":
 		return true
 	default:
 		return false

@@ -44,6 +44,8 @@ const (
 
 // AutopilotResponse is a validated motion-plan or speech-check-in response.
 type AutopilotResponse struct {
+	EdgeAction string
+	EdgePlanID string
 	// Provider and Model are filled by the caller from the resolved role, never
 	// from model JSON. They follow a check-in through deferred publication.
 	Provider string

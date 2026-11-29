@@ -129,6 +129,8 @@ type PositionBand struct {
 // Decision is one motion or speech curation outcome. Hold is scheduler-only:
 // it must never produce an engine retarget.
 type Decision struct {
+	EdgeAction   string
+	EdgePlanID   string
 	SpeechSource SpeechSource
 	Vibration    *motion.VibrationSpec
 	// Tempo and AirSteps are the VacuGlide's own choices when tempo leads
@@ -172,6 +174,8 @@ type DecideFunc func(ctx context.Context, input DecisionInput) (Decision, error)
 
 // segmentChoice is what one autonomous motion boundary applies.
 type segmentChoice struct {
+	edgeAction      string
+	edgePlanID      string
 	failed          bool
 	speechSource    SpeechSource
 	vibration       *motion.VibrationSpec
@@ -281,7 +285,11 @@ func (m *Manager) runDecision(ctx context.Context, decide DecideFunc, fallback b
 		return segmentChoice{source: "speech_skipped", timing: timing, decisionLatency: latency}
 	}
 	if decision.Hold {
-		return m.heldDecision(decision, fallback, dynamicMode, latency)
+		choice := m.heldDecision(decision, fallback, dynamicMode, latency)
+		if fallback && choice.source == "hold" {
+			choice.edgeAction, choice.edgePlanID = decision.EdgeAction, decision.EdgePlanID
+		}
+		return choice
 	}
 	return segmentChoice{
 		segment: NormalizeSegment(decision.Segment), pattern: decision.Pattern,

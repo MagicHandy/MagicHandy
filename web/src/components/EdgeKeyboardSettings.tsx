@@ -178,7 +178,7 @@ export function EdgeKeyboardSettings({
         <>
           <p className="hint-block">
             {t(
-              "Activate Hotkey mode beside the Edge controls to use shortcuts. Tap a modifier on its own. Holding a key makes one adjustment.",
+              "Hotkeys are active outside text fields, including during hands-free voice. Tap a modifier on its own. Holding a key makes one adjustment.",
             )}
           </p>
           <details

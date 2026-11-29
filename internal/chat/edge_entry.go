@@ -26,7 +26,8 @@ func (s Service) withEdgeEntry(r llm.ChatRequest) llm.ChatRequest {
 		r.Messages[0].Content += "\nEdge and Hold still require eligible motion already playing. If the person asks for either while unavailable, explain this with no motion action."
 		return r
 	}
-	r.Messages[0].Content += "\nFor an explicit request to activate Edge or enter a gentler moving hold, return only {\"edge_action\":\"moving_hold\",\"reply\":\"your brief acknowledgement\"}. For an explicit reversible still hold or pause, use hold_still instead. Neither ends the session. A normal pace or pattern change uses the ordinary contract. A request for Emergency Stop uses the ordinary stop action."
+	r.Messages[0].Content += "\nThe live buttons are named Edge now and Pause. When the person asks for Edge now, edging, or a gentler moving hold now, return only {\"edge_action\":\"moving_hold\",\"reply\":\"your brief acknowledgement\"}. For Pause or a request to hold completely still, use hold_still. Pause is reversible and keeps the session. Questions, previous requests and hypothetical examples do not activate either button. A normal pace or pattern change uses the ordinary contract. Emergency Stop uses the ordinary stop action."
+	r.Messages[0].Content += " A message asking for immediate relief can warrant a button even when it does not name it. Distinguish current need from a reaction to an earlier hold or an instruction for next time. Ask briefly when the intended action is unclear."
 	branches := []json.RawMessage{json.RawMessage(edgeEntrySchema)}
 	if state.NextFeedback {
 		r.Messages[0].Content += " For an explicitly future Edge request only, use edge_action next_note with your reply, its future aspect, an exact short quote from this user message, and next_pace (1..100 only for holding_pace, otherwise 0). Current playback continues."

@@ -100,7 +100,9 @@ func (s *Server) stillEdge(ctx context.Context, returning bool) (modes.Status, e
 	done(state.Paused)
 	if err == nil && state.StillHold {
 		s.edgePaces.reset(false)
-		s.recordEdge(ctx, session, at, seq, "still", 0)
+		if ticket == nil || !ticket.Autonomous() {
+			s.recordEdge(ctx, session, at, seq, "still", 0)
+		}
 	}
 	return s.modes.Status(), err
 }
@@ -208,6 +210,9 @@ func (s *Server) edgeChatAnchor(ctx context.Context) (string, int64) {
 }
 
 func (s *Server) recordMovingEdge(ctx context.Context, input modes.EdgeInput) {
+	if input.Autonomous {
+		return
+	}
 	kind := "moving"
 	if input.TempoOnly {
 		kind = "motor_tempo"
@@ -232,7 +237,7 @@ func (s *Server) chatEdgeObservation(ctx context.Context, session string) *chat.
 }
 
 func (s *Server) recordEdgePlan(ctx context.Context, input modes.EdgeInput, plan modes.EdgeDecision) {
-	if input.ChatSessionID != "" {
+	if input.ChatSessionID != "" && !input.Autonomous {
 		ctx, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
 		defer cancel()
 		if err := s.chatLog.RecordEdgePlan(ctx, input.ChatSessionID, input.PressedAt, chat.EdgePlan(plan)); err != nil {

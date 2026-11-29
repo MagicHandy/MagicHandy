@@ -47,11 +47,11 @@ func TestDynamicEdgeControlRequiresOneValidatedDecision(t *testing.T) {
 		name, response string
 		ok             bool
 	}{
-		{"tune", `{"edge":` + tune + `,"answer":{"reply":"Holding at 32%."}}`, true},
+		{"tune", `{"edge":` + tune + `,"response":{"reply":"Holding at 32%."}}`, true},
 		{"missing decision", `{"reply":"Holding at 32%."}`, false},
-		{"incomplete decision", `{"edge":{"choice":"tune","pace":32},"answer":{"reply":"Holding."}}`, false},
-		{"two outputs", `{"edge":` + tune + `,"answer":{"reply":"Holding.","motion":{"action":"stop"}}}`, false},
-		{"out of range", `{"edge":{"choice":"tune","pace":88,"future":"none","next_pace":0,"quote":""},"answer":{"reply":"Done."}}`, false},
+		{"incomplete decision", `{"edge":{"choice":"tune","pace":32},"response":{"reply":"Holding."}}`, false},
+		{"two outputs", `{"edge":` + tune + `,"response":{"reply":"Holding.","motion":{"action":"stop"}}}`, false},
+		{"out of range", `{"edge":{"choice":"tune","pace":88,"future":"none","next_pace":0,"quote":""},"response":{"reply":"Done."}}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := &scriptedProvider{responses: []string{tc.response}}

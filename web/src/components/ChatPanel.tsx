@@ -56,6 +56,9 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
   const observedControllerGeneration = useRef(state?.controller?.generation);
   const observedMotionOwner = useRef(motionOwner);
   const [voiceActive, setVoiceActive] = useState(false);
+  useEffect(() => {
+    if (voiceActive && document.activeElement === composerRef.current) composerRef.current?.blur();
+  }, [voiceActive]);
   const activeChat = state?.chat?.active_session_id === sessionId ? state.chat : undefined;
   const {
     messages, setMessages, historyLoading, historyError, tailError, historyNotice,

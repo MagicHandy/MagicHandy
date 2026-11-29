@@ -66,23 +66,25 @@ func (m *Manager) ClearEdgeNote(session string, seq int64) bool {
 // EdgeTurn binds a single model answer to a specific control generation.
 // Only the mechanical fields can be sent to the model.
 type EdgeTurn struct {
-	EntryOnly  bool   `json:"-"`
-	NoteSeq    int64  `json:"-"`
-	NoteText   string `json:"-"`
-	State      string `json:"state"`
-	Pace       int    `json:"holding_pace,omitempty"`
-	Previous   int    `json:"previous_pace,omitempty"`
-	Minimum    int    `json:"minimum_pace,omitempty"`
-	Maximum    int    `json:"maximum_pace,omitempty"`
-	Automatic  bool   `json:"automatic_return"`
-	Remaining  int    `json:"seconds_remaining,omitempty"`
-	TempoOnly  bool   `json:"motor_tempo,omitempty"`
-	session    string
-	button     bool
-	activity   uint64
-	generation uint64
-	edge       *edgeState
-	PlanID     string `json:"-"`
+	EntryOnly     bool   `json:"-"`
+	NoteSeq       int64  `json:"-"`
+	NoteText      string `json:"-"`
+	State         string `json:"state"`
+	Pace          int    `json:"holding_pace,omitempty"`
+	Previous      int    `json:"previous_pace,omitempty"`
+	Minimum       int    `json:"minimum_pace,omitempty"`
+	Maximum       int    `json:"maximum_pace,omitempty"`
+	Automatic     bool   `json:"automatic_return"`
+	AutopilotHold bool   `json:"autopilot_chose_this_hold,omitempty"`
+	Remaining     int    `json:"seconds_remaining,omitempty"`
+	TempoOnly     bool   `json:"motor_tempo,omitempty"`
+	session       string
+	button        bool
+	autopilot     bool
+	activity      uint64
+	generation    uint64
+	edge          *edgeState
+	PlanID        string `json:"-"`
 }
 
 func (m *Manager) edgeTurnLocked(session string, state motion.ActiveMotionState, id uint64, now time.Time) *EdgeTurn {
@@ -96,6 +98,7 @@ func (m *Manager) edgeTurnLocked(session string, state motion.ActiveMotionState,
 	}
 	if state.StillHold {
 		t.State = "still"
+		t.AutopilotHold = m.user.autopilotPause != 0 && m.user.autopilotPause == m.user.pauseConfirmed
 	} else if !state.AllowsMovingHold() {
 		t.State = "unavailable"
 	}
@@ -117,6 +120,7 @@ func (m *Manager) edgeTurnLocked(session string, state motion.ActiveMotionState,
 		return t
 	}
 	t.PlanID = e.planID
+	t.AutopilotHold = e.input.Autonomous
 	t.State, t.Automatic = "moving", e.status.Automatic
 	if !e.resumeAt.IsZero() {
 		e.remaining = max(time.Duration(0), e.resumeAt.Sub(now))
@@ -276,6 +280,10 @@ func (m *Manager) ApplyEdgeChat(ctx context.Context, t *EdgeTurn, choice string,
 }
 
 func (m *Manager) validEdgeTurnLocked(t *EdgeTurn) bool {
+	if t != nil && t.autopilot {
+		return m.loop.mode == ModeAutopilot && m.loop.generation == t.generation && m.edge == nil &&
+			!m.user.paused && !m.user.stopped && !m.chat.pending && !m.chat.activity && m.options.AutopilotSettings().AllowEdgeControls
+	}
 	if t == nil || m.chat.activityID != t.activity || !m.chat.activity || m.loop.generation != t.generation || m.edge != t.edge {
 		return false
 	}
@@ -284,6 +292,21 @@ func (m *Manager) validEdgeTurnLocked(t *EdgeTurn) bool {
 	}
 	return m.edge != nil && m.edge.turnID == t.activity && !m.user.paused && !m.edge.editing
 }
+
+// AutopilotEdgeTurn binds a prepared optional button to its original mode
+// generation and engine plan. Both are rechecked at application.
+func (m *Manager) AutopilotEdgeTurn(generation uint64, plan, session string) (*EdgeTurn, error) {
+	t := &EdgeTurn{autopilot: true, generation: generation, State: "ordinary", PlanID: plan, session: session}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if plan == "" || !m.validEdgeTurnLocked(t) {
+		return nil, ErrEdgeChanged
+	}
+	return t, nil
+}
+
+// Autonomous distinguishes a scheduled safety control from an observed human press.
+func (t *EdgeTurn) Autonomous() bool { return t != nil && t.autopilot }
 
 func (m *Manager) dispatchEdgeTurn(ctx context.Context, t *EdgeTurn, choice string, pace int, ordinary func() error) error {
 	switch {

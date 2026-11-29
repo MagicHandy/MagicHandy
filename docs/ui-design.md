@@ -35,8 +35,10 @@ installation, retain an existing choice and offer a collapsed **Preview key
 layout**. Settings → General → Hotkeys adds per-action rebinding, optional
 F/J for Pause, and restore-defaults for the selected preset.
 
-Activate **Hotkey mode** beside the Edge controls to use the shortcuts. It
-reads **Edge hotkeys active** while armed.
+Hotkeys are active automatically in the foreground desktop app. The rail
+reads **Edge hotkeys active**. Focusing a text field returns the keys to
+typing and the rail reads **Hotkey mode**. Moving focus out reactivates the
+keys, including while hands-free voice listens or sends a spoken message.
 The raised 5 on a number pad anchors the hand. The left and right keys adjust
 the moving hold. The wide 0 is Stop. Compact uses the arrow cluster.
 
@@ -50,9 +52,16 @@ the moving hold. The wide 0 is Stop. Compact uses the arrow cluster.
 
 Escape remains the immediate global Stop. A session binding fires once per
 press. Tapping a modifier alone takes effect on release. A chord, loss of
-focus or a hidden window cancels the pending modifier. Leaving Hotkey mode
-releases the keyboard to the next focused control. Space has no session
+focus or a hidden window cancels the pending modifier. Sliders and selectors
+keep their native navigation keys. Space has no session
 action. Each preset retains its own custom bindings.
+
+Settings → General → **Edge controls** defaults to **Only in response to
+a message**. Typed and spoken requests can use the two buttons with an
+Advanced-with-reasoning conversation model. **Also during Advanced Autopilot**
+lets the selected Advanced-with-reasoning motion planner choose either button
+between messages on eligible running motion. A model-initiated Pause waits
+for an explicit resume.
 
 Access → Sessions includes an administrator-only Automatic sign-out group.
 A compact native select applies the installation's idle policy immediately:

@@ -15,18 +15,19 @@ import (
 // LiveEdgeContext is current backend state. A saved button observation has no
 // authority to act on a subsequent hold.
 type LiveEdgeContext struct {
-	EntryOnly    bool   `json:"-"`
-	HasNote      bool   `json:"next_note_present,omitempty"`
-	NoteText     string `json:"quoted_note_for_next_press,omitempty"`
-	State        string `json:"state"`
-	Pace         int    `json:"holding_pace,omitempty"`
-	Previous     int    `json:"previous_pace,omitempty"`
-	Minimum      int    `json:"minimum_pace,omitempty"`
-	Maximum      int    `json:"maximum_pace,omitempty"`
-	Automatic    bool   `json:"automatic_return"`
-	Remaining    int    `json:"seconds_remaining,omitempty"`
-	TempoOnly    bool   `json:"motor_tempo,omitempty"`
-	NextFeedback bool   `json:"next_press_feedback_available"`
+	EntryOnly     bool   `json:"-"`
+	HasNote       bool   `json:"next_note_present,omitempty"`
+	NoteText      string `json:"quoted_note_for_next_press,omitempty"`
+	State         string `json:"state"`
+	Pace          int    `json:"holding_pace,omitempty"`
+	Previous      int    `json:"previous_pace,omitempty"`
+	Minimum       int    `json:"minimum_pace,omitempty"`
+	Maximum       int    `json:"maximum_pace,omitempty"`
+	Automatic     bool   `json:"automatic_return"`
+	AutopilotHold bool   `json:"autopilot_chose_this_hold,omitempty"`
+	Remaining     int    `json:"seconds_remaining,omitempty"`
+	TempoOnly     bool   `json:"motor_tempo,omitempty"`
+	NextFeedback  bool   `json:"next_press_feedback_available"`
 }
 
 // EdgeInstruction describes the current hold action and an independent,
@@ -68,7 +69,7 @@ Independently classify an explicit next-press instruction by its aspect. A bare 
 
 func (s Service) completeEdgeChat(ctx context.Context, request Request, emit func(StreamEvent) error) (Result, error) {
 	scope := s.EdgeHold
-	p := &edgeTurnProvider{Provider: s.Provider, state: scope}
+	p := &edgeTurnProvider{Provider: s.Provider, state: scope, objectRoot: s.capabilities().ActionSchemaObjectRoot}
 	s.EdgeHold = nil
 	s.Provider = p
 	s.SingleAttempt = true
@@ -168,11 +169,45 @@ type edgeTurnProvider struct {
 	state         *LiveEdgeContext
 	decision      *EdgeInstruction
 	dynamicAnswer bool
+	objectRoot    bool
 }
 
-// Dynamic chat ordinarily has no response grammar. Its inner motion JSON
-// stays in its native dialect while the live Edge decision remains required.
-const edgeDynamicAnswerSchema = `{"oneOf":[{"type":"object","properties":{"reply":{"type":"string","minLength":1},"new_mood":{"type":"string"}},"required":["reply"],"additionalProperties":false},{"type":"string","minLength":2}]}`
+const liveEdgeChoices = `["keep","clarify","stay","tune","return_previous","replace","ordinary","stop","moving_hold","hold_still","resume_paused","clear_note"]`
+const edgeTextAnswer = `{"type":"object","properties":{"reply":{"type":"string","minLength":1},"new_mood":{"type":"string"}},"required":["reply"],"additionalProperties":false}`
+const edgePaceAnswer = `{"type":"object","properties":{"reply":{"type":"string","minLength":1},"motion":{"type":"object","properties":{"action":{"type":"string","const":"update"},"speed_percent":{"type":"integer","minimum":1,"maximum":100}},"required":["action","speed_percent"],"additionalProperties":false}},"required":["reply","motion"],"additionalProperties":false}`
+const edgeStopAnswer = `{"type":"object","properties":{"reply":{"type":"string","minLength":1},"motion":{"type":"object","properties":{"action":{"type":"string","const":"stop"}},"required":["action"],"additionalProperties":false}},"required":["reply","motion"],"additionalProperties":false}`
+const nativeDynamicJSON = `{"type":"string","minLength":2}`
+
+func edgeEnvelope(choices string, answer json.RawMessage, answerKey string) json.RawMessage {
+	return json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"edge":{"type":"object","properties":{"choice":{"type":"string","enum":%s},"pace":{"type":"integer","minimum":0,"maximum":100},"future":{"type":"string","enum":["none","holding_pace","duration","return_pace","reaction"]},"next_pace":{"type":"integer","minimum":0,"maximum":100},"quote":{"type":"string","maxLength":384}},"required":["choice","pace","future","next_pace","quote"],"additionalProperties":false},%q:%s},"required":["edge",%q],"additionalProperties":false}`, choices, answerKey, answer, answerKey))
+}
+
+// Dynamic chat has no native grammar. Matching the answer shape to its
+// action prevents an old speed from being copied into a Pause or Edge now.
+func dynamicEdgeEnvelope(scope *LiveEdgeContext, history bool, objectRoot bool) json.RawMessage {
+	text := json.RawMessage(edgeTextAnswer)
+	if history {
+		text = withHistoryLookupSchema(text, false, objectRoot)
+	}
+	controls := []string{"keep", "clarify"}
+	for _, name := range []string{"stay", "tune", "return_previous", "moving_hold", "hold_still", "resume_paused", "clear_note"} {
+		d := EdgeInstruction{Choice: name, Future: "none"}
+		if d.acceptsControl(scope) {
+			controls = append(controls, name)
+		}
+	}
+	choices, _ := json.Marshal(controls)
+	others := []json.RawMessage{edgeEnvelope(`["stop"]`, json.RawMessage(edgeStopAnswer), "response")}
+	switch scope.State {
+	case "ordinary":
+		answer := withResponseChoices(text, false, json.RawMessage(edgePaceAnswer), json.RawMessage(nativeDynamicJSON))
+		others = append(others, edgeEnvelope(`["ordinary"]`, answer, "response"))
+	case "moving":
+		answer := withResponseChoices(json.RawMessage(edgePaceAnswer), false, json.RawMessage(nativeDynamicJSON))
+		others = append(others, edgeEnvelope(`["replace"]`, answer, "response"))
+	}
+	return withResponseChoices(edgeEnvelope(string(choices), text, "response"), objectRoot, others...)
+}
 
 func (p *edgeTurnProvider) StreamChat(ctx context.Context, r llm.ChatRequest, delta func(string) error) (string, error) {
 	// Archive answers have a separate text-only contract. The original lookup
@@ -185,27 +220,36 @@ func (p *edgeTurnProvider) StreamChat(ctx context.Context, r llm.ChatRequest, de
 	}
 	snapshot, _ := json.Marshal(p.state)
 	r.Messages = append([]llm.Message(nil), r.Messages...)
-	r.Messages[0].Content += "\n" + liveEdgeGuide + "\nLive Edge snapshot: " + string(snapshot)
 	p.dynamicAnswer = len(r.JSONSchema) == 0
+	guide := liveEdgeGuide
 	if p.dynamicAnswer {
-		r.Messages[0].Content += ` For a live hold control, put {"reply":"what you say"} in answer. For an ordinary motion command or explicit replacement, put the complete native JSON response in answer as a JSON string. For a saved history lookup, choose the lookup object. Always include edge and answer.`
-		r.JSONSchema = json.RawMessage(edgeDynamicAnswerSchema)
-		if r.HistoryStage == llm.HistoryChoice {
-			r.JSONSchema = withHistoryLookupSchema(r.JSONSchema, false, false)
-		}
+		guide = strings.NewReplacer("edge and answer", "edge and response", "In answer", "In response", "ordinary answer", "ordinary response").Replace(guide)
 	}
-	r.JSONSchema = json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"edge":{"type":"object","properties":{"choice":{"type":"string","enum":["keep","clarify","stay","tune","return_previous","replace","ordinary","stop","moving_hold","hold_still","resume_paused","clear_note"]},"pace":{"type":"integer","minimum":0,"maximum":100},"future":{"type":"string","enum":["none","holding_pace","duration","return_pace","reaction"]},"next_pace":{"type":"integer","minimum":0,"maximum":100},"quote":{"type":"string","maxLength":384}},"required":["choice","pace","future","next_pace","quote"],"additionalProperties":false},"answer":%s},"required":["edge","answer"],"additionalProperties":false}`, r.JSONSchema))
+	r.Messages[0].Content += "\n" + guide + "\nThe button named Edge now starts the moving hold. Pause requests reversible complete stillness. If already paused, acknowledge another Pause with keep. Emergency Stop ends the session. If autopilot_chose_this_hold is true, Autopilot initiated it.\nLive Edge snapshot: " + string(snapshot)
+	if p.dynamicAnswer {
+		r.Messages[0].Content += ` Decide edge first; its matching conversational answer goes in response. “Make this hold gentler” and “edge a little faster” both choose tune with a nearby new holding pace. When the person requests a change to this hold, keep them in it. Only an explicit change away from the hold may choose replace. For a live hold control, put {"reply":"what you say"} in response. For ordinary or replace with a new running pace, put {"reply":"what you say","motion":{"action":"update","speed_percent":N}} in response. Set N to the requested pace. A replacement requires the actual motion command. For more complex ordinary motion use the complete native JSON response as a JSON string. For a saved history lookup, choose the lookup object. Always include edge and response.`
+		r.JSONSchema = dynamicEdgeEnvelope(p.state, r.HistoryStage == llm.HistoryChoice, p.objectRoot)
+	} else {
+		r.JSONSchema = edgeEnvelope(liveEdgeChoices, r.JSONSchema, "answer")
+	}
 	raw, err := p.Provider.StreamChat(ctx, r, func(string) error { return ctx.Err() })
 	if err != nil {
 		return "", err
 	}
 	var out struct {
-		Edge   *EdgeInstruction `json:"edge"`
-		Answer json.RawMessage  `json:"answer"`
+		Edge     *EdgeInstruction `json:"edge"`
+		Answer   json.RawMessage  `json:"answer"`
+		Response json.RawMessage  `json:"response"`
 	}
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&out) != nil || dec.Decode(new(any)) != io.EOF || out.Edge == nil || len(out.Answer) == 0 {
+	if dec.Decode(&out) != nil || dec.Decode(new(any)) != io.EOF || out.Edge == nil {
+		return "", errors.New("invalid combined Edge answer")
+	}
+	if p.dynamicAnswer {
+		out.Answer, out.Response = out.Response, out.Answer
+	}
+	if len(out.Answer) == 0 || len(out.Response) != 0 {
 		return "", errors.New("invalid combined Edge answer")
 	}
 	p.decision = out.Edge

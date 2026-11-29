@@ -12,6 +12,7 @@ import (
 // EdgeInput describes the mechanical state after an immediate holding override.
 // Only the normal mode loop may schedule its automatic return.
 type EdgeInput struct {
+	Autonomous     bool                    `json:"-"`
 	PaceSession    string                  `json:"-"`
 	PaceFeedback   []motion.EdgePaceSample `json:"-"`
 	NextNote       *EdgeNote               `json:"-"`
@@ -139,39 +140,19 @@ func (m *Manager) activateEdgeLocked(ctx context.Context, sessionID string, afte
 		}
 		return m.Status(), err
 	}
-	holding, input, err := m.holdingEntry(ctx, before, sessionID, scoped)
+	autonomous := turn.Autonomous()
+	holding, input, err := m.holdingEntry(ctx, before, sessionID, scoped && !autonomous)
+	if autonomous {
+		input.Autonomous = true
+		input.ScopedFeedback = true
+	}
 	if err != nil {
 		return m.Status(), err
 	}
-	m.mu.Lock()
-	if err := ctx.Err(); err != nil {
-		m.mu.Unlock()
+	e, generation, err := m.reserveMovingHold(ctx, before.Target, holding, input, sessionID, afterSeq, turn)
+	if err != nil {
 		return m.Status(), err
 	}
-	if m.user.paused {
-		m.mu.Unlock()
-		return m.Status(), errors.New("a hold or pause is already active")
-	}
-	m.loop.generation++
-	generation := m.loop.generation
-	m.cancelOperationLocked()
-	keepalive := m.chat.keepalive
-	m.chat.pending, m.chat.keepalive = false, false
-	m.chat.version++
-	m.motion.pending, m.motion.swayPoints = nil, nil
-	m.motion.deadline, m.motion.planAt = time.Time{}, time.Time{}
-	m.speech.deadline, m.speech.waitingID = time.Time{}, ""
-	automatic := m.loop.mode == ModeAutopilot && m.options.DecideEdge != nil
-	e := &edgeState{status: EdgeStatus{Active: true, Phase: "applying", Automatic: automatic}, previous: cloneTarget(before.Target), holding: holding, keepalive: keepalive, chatVersion: m.chat.version}
-	e.input = input
-	e.input.ChatSessionID, e.input.AfterSeq, e.input.PressedAt = sessionID, afterSeq, m.options.Now()
-	e.status.ChatSessionID, e.status.PressedAt = sessionID, e.input.PressedAt
-	e.status.ID = e.input.PressedAt.UTC().Format(time.RFC3339Nano)
-	e.status.HoldingPace, e.status.PreviousPace = input.HoldingSpeed, input.PreviousSpeed
-	e.status.MinimumPace, e.status.MaximumPace, e.status.TempoOnly = input.SpeedMin, input.SpeedMax, input.TempoOnly
-	m.edge = e
-	m.events.decisionSource = "edge_hold"
-	m.mu.Unlock()
 	if turn == nil && m.options.EdgeAdmitted != nil {
 		m.options.EdgeAdmitted()
 	}
@@ -188,6 +169,39 @@ func (m *Manager) activateEdgeLocked(ctx context.Context, sessionID string, afte
 	}
 	m.mu.Unlock()
 	return m.Status(), err
+}
+
+func (m *Manager) reserveMovingHold(ctx context.Context, previous, holding motion.MotionTarget, input EdgeInput, sessionID string, afterSeq int64, turn *EdgeTurn) (*edgeState, uint64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	if m.user.paused || (turn != nil && !m.validEdgeTurnLocked(turn)) {
+		return nil, 0, errors.New("a hold or pause is already active")
+	}
+	m.loop.generation++
+	generation := m.loop.generation
+	if !turn.Autonomous() {
+		m.cancelOperationLocked()
+	}
+	keepalive := m.chat.keepalive
+	m.chat.pending, m.chat.keepalive = false, false
+	m.chat.version++
+	m.motion.pending, m.motion.swayPoints = nil, nil
+	m.motion.deadline, m.motion.planAt = time.Time{}, time.Time{}
+	m.speech.deadline, m.speech.waitingID = time.Time{}, ""
+	automatic := m.loop.mode == ModeAutopilot && m.options.DecideEdge != nil
+	e := &edgeState{status: EdgeStatus{Active: true, Phase: "applying", Automatic: automatic}, previous: cloneTarget(previous), holding: holding, keepalive: keepalive, chatVersion: m.chat.version}
+	e.input = input
+	e.input.ChatSessionID, e.input.AfterSeq, e.input.PressedAt = sessionID, afterSeq, m.options.Now()
+	e.status.ChatSessionID, e.status.PressedAt = sessionID, e.input.PressedAt
+	e.status.ID = e.input.PressedAt.UTC().Format(time.RFC3339Nano)
+	e.status.HoldingPace, e.status.PreviousPace = input.HoldingSpeed, input.PreviousSpeed
+	e.status.MinimumPace, e.status.MaximumPace, e.status.TempoOnly = input.SpeedMin, input.SpeedMax, input.TempoOnly
+	m.edge = e
+	m.events.decisionSource = "edge_hold"
+	return e, generation, nil
 }
 
 func (m *Manager) holdingEntry(ctx context.Context, before motion.ActiveMotionState, session string, scoped bool) (motion.MotionTarget, EdgeInput, error) {

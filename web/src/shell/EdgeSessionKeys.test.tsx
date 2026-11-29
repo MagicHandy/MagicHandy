@@ -1,4 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import {
+  act as reactAct,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { EdgeSessionKeys } from "./EdgeSessionKeys";
 import { defaultEdgeKeyboard } from "../util/edge-keyboard";
@@ -8,11 +13,10 @@ describe("Edge keyboard controls", () => {
   it("uses one press per physical keypad key, including navigation codes with Num Lock off", () => {
     const act = vi.fn();
     render(<EdgeSessionKeys onAction={act} />);
-    const pad = screen.getByRole("button", { name: "Hotkey mode" });
-    expect(pad).toHaveAttribute("aria-pressed","false");
-    fireEvent.keyDown(pad, { key: "5", code: "Numpad5" });
-    expect(act).not.toHaveBeenCalled();
-    fireEvent.click(pad);
+    expect(
+      screen.getByRole("button", { name: "Edge hotkeys active" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    const pad = document.body;
     for (const [code, key] of [
       ["Numpad5", "Clear"],
       ["Numpad4", "ArrowLeft"],
@@ -35,7 +39,7 @@ describe("Edge keyboard controls", () => {
       "return",
       "stop",
     ]);
-    fireEvent.blur(pad);
+    fireEvent.blur(window);
     fireEvent.keyDown(pad, { code: "NumpadEnter", key: "Enter" });
     expect(act).toHaveBeenCalledTimes(6);
   });
@@ -51,8 +55,7 @@ describe("Edge keyboard controls", () => {
         }}
       />,
     );
-    const pad = screen.getByRole("button", { name: "Hotkey mode" });
-    fireEvent.click(pad);
+    const pad = document.body;
     fireEvent.keyDown(pad, {
       code: "ControlRight",
       key: "Control",
@@ -84,7 +87,13 @@ describe("Edge keyboard controls", () => {
   });
   it("keeps the map collapsed, previews the selected preset, and records a shifted key only once", () => {
     const change = vi.fn();
-    render(<EdgeKeyboardSettings onChange={change} />);
+    const motion = vi.fn();
+    render(
+      <>
+        <EdgeSessionKeys onAction={motion} />
+        <EdgeKeyboardSettings onChange={change} />
+      </>,
+    );
     expect(
       screen.getByText("Preview key layout").closest("details"),
     ).not.toHaveAttribute("open");
@@ -107,5 +116,42 @@ describe("Edge keyboard controls", () => {
     fireEvent.keyDown(binding, { code: "KeyR", key: "R", shiftKey: true });
     fireEvent.keyUp(binding, { code: "ShiftRight", key: "Shift" });
     expect(change.mock.lastCall?.[0].numpad.return).toBe("Shift+KeyR");
+    expect(motion).not.toHaveBeenCalled();
+  });
+
+  it("suspends for typing and automatically returns on the hands-free control", () => {
+    const action = vi.fn();
+    render(
+      <>
+        <EdgeSessionKeys onAction={action} />
+        <textarea aria-label="Message" />
+        <button>Hands-free listening</button>
+      </>,
+    );
+    const text = screen.getByRole("textbox");
+    reactAct(() => text.focus());
+    expect(screen.getByRole("button", { name: "Hotkey mode" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    fireEvent.keyDown(text, { code: "Numpad5", key: "5" });
+    fireEvent.keyDown(document, { code: "Numpad0", key: "0" });
+    expect(action).not.toHaveBeenCalled();
+    const mic = screen.getByRole("button", { name: "Hands-free listening" });
+    reactAct(() => mic.focus());
+    expect(
+      screen.getByRole("button", { name: "Edge hotkeys active" }),
+    ).toBeInTheDocument();
+    fireEvent.keyDown(mic, { code: "Numpad2", key: "2" });
+    expect(action.mock.calls.flat()).toEqual(["still"]);
+  });
+
+  it("leaves keypad Enter to a focused Emergency Stop button", () => {
+    const action = vi.fn();
+    render(<><EdgeSessionKeys onAction={action}/><button className="stop-button">Emergency stop</button></>);
+    const stop=screen.getByRole("button",{name:"Emergency stop"});
+    reactAct(()=>stop.focus());
+    expect(fireEvent.keyDown(stop,{key:"Enter",code:"NumpadEnter"})).toBe(true);
+    expect(action).not.toHaveBeenCalled();
   });
 });

@@ -8,8 +8,8 @@ embedded frontend. The keyboard diagram loads with setup or Settings.
 
 | Measurement | Windows alpha.92 | Live Edge controls |
 | --- | ---: | ---: |
-| Stripped executable | 25,814,016 | 25,990,144 |
-| Main JavaScript, raw / gzip | 838,381 / 226,286 | 848,455 / 229,485 |
+| Stripped executable | 25,814,016 | 26,043,904 |
+| Main JavaScript, raw / gzip | 838,381 / 226,286 | 850,391 / 230,071 |
 | Main CSS, raw / gzip | 196,888 / 33,993 | 199,781 / 34,481 |
 
 Signed-in GPT-6.1 Terra at Advanced with reasoning passed all sixteen steps
@@ -38,6 +38,14 @@ entry was 19% on both local models and 18% with Terra. A separate application
 restart test used a single requested change from 20% to 15%. The same saved
 chat then entered at 17% and a different chat entered at 20%. Speculative
 choices and interrupted requests produced no stored feedback.
+
+The live Advanced chat suite exercised the exact messages “Edge now” and
+“Pause”. Pause kept the Emergency Stop sequence and its resume destination.
+With the optional Autopilot permission enabled, Terra separately chose both
+buttons on an already running simulator and correctly attributed each hold to
+Autopilot on readback. With permission off, the choices are absent from the
+model request. Browser and component checks cover automatic hotkeys, text
+entry, shortcut recording, native Stop activation and hands-free listening.
 
 The curves compiled by the shared engine retained their 25–75% travel during
 the 20%, 25% and 42% hold tests. Their four-stroke periods measured 4.456,

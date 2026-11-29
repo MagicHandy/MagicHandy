@@ -289,6 +289,10 @@ previous motion, replace the hold with explicitly requested movement, or
 Stop. It can also save or clear a one-use note when the selected planner
 accepts conversation feedback. A future-only instruction leaves current
 playback alone. Shortcut preferences are edited in setup and Settings.
+The default model authority is message-only. An opt-in in Settings → General
+also lets the Advanced-with-reasoning Autopilot motion planner invoke Edge
+now or Pause on an already running eligible plan. Reversible Pause retains
+its resume destination.
 [Edge feedback and model routing](decisions/0076-edge-feedback-in-the-planning-role.md)
 
 The sidebar and Settings > Model expose the persisted Dynamic / Pattern Library

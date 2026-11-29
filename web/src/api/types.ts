@@ -42,6 +42,7 @@ export interface MotionSettings {
 
 
 export interface AutopilotSettings {
+  allow_edge_controls?: boolean;
   speech_cadence: "off" | "quiet" | "natural" | "talkative" | "custom" | string;
   speech_min_seconds: number;
   speech_max_seconds: number;

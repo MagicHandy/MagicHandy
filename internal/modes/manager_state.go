@@ -27,6 +27,7 @@ type userControlState struct {
 	paused          bool
 	intentID        uint64
 	pauseConfirmed  uint64
+	autopilotPause  uint64
 	resumeConfirmed uint64
 	pending         map[uint64]struct{}
 	stopped         bool

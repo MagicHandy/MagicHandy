@@ -115,6 +115,11 @@ func (s *Server) cloudAutopilotDecide(ctx context.Context, input modes.DecisionI
 		return modes.Decision{}, cloudPlanningOutcome(err)
 	}
 	if candidate.Hold {
+		if candidate.EdgeAction != "" {
+			if err := s.validateCloudAdmission(cloudCtx, admission); err != nil {
+				return modes.Decision{}, err
+			}
+		}
 		candidate.Abstain = true
 		return candidate, nil
 	}
@@ -207,10 +212,19 @@ func (s *Server) cloudComposedCandidate(ctx context.Context, input modes.Decisio
 	}
 	state := s.chatMotionContext(settings.EffectiveMotion(), settings.LLM)
 	capabilities := chatCapabilities(settings.LLM, nil)
+	edgePlan := s.autopilotEdgePlan(settings, planning)
+	var buttons *chat.AutopilotEdgeProvider
+	if edgePlan != "" {
+		buttons = chat.NewAutopilotEdgeProvider(provider, capabilities.ActionSchemaObjectRoot)
+		provider = buttons
+	}
 	raw, err := provider.StreamChat(ctx, llm.ChatRequest{Messages: []llm.Message{
 		{Role: "system", Content: "Compose one bounded semantic movement proposal from the supplied technical intent. Preserve the proposed speed and position envelope. Do not start or stop hardware, infer intimate context, or claim measured device performance. Return the supplied JSON contract. Use intent as a brief technical explanation, motion.action update or none, next normal, variability settled. Omitted values mean unchanged. Never emit device points or timestamps."},
 		{Role: "user", Content: evidence},
 	}, JSONSchema: chat.TechnicalAutopilotSchema(nil, capabilities, &state)}, nil)
+	if buttons != nil && buttons.Selected != "" && ctx.Err() == nil {
+		return modes.Decision{Hold: true, Abstain: true, EdgeAction: buttons.Selected, EdgePlanID: edgePlan}, nil
+	}
 	if err != nil {
 		return modes.Decision{}, err
 	}
@@ -236,6 +250,14 @@ func (s *Server) cloudPatternCandidate(ctx context.Context, input modes.Decision
 	}
 	candidates := []modes.Decision{}
 	choices := []llm.DecisionChoice{{Value: "keep_current", Description: "Keep the current motion or abstain without starting."}}
+	planning, planningErr := settings.LLM.PlanningSettings()
+	edgePlan := ""
+	if planningErr == nil {
+		edgePlan = s.autopilotEdgePlan(settings, planning)
+	}
+	if edgePlan != "" {
+		choices = append(choices, llm.DecisionChoice{Value: chat.EdgeNow, Description: "Use Edge now for a gentler moving hold if the current context warrants relief."}, llm.DecisionChoice{Value: chat.EdgePause, Description: "Use Pause for complete stillness until the person resumes."})
+	}
 	for _, pattern := range patterns {
 		if len(candidates) >= 16 {
 			break
@@ -255,7 +277,7 @@ func (s *Server) cloudPatternCandidate(ctx context.Context, input modes.Decision
 		choices = append(choices, llm.DecisionChoice{Value: fmt.Sprintf("candidate_%d", len(candidates)), Description: string(description)})
 		candidates = append(candidates, candidate)
 	}
-	if len(candidates) == 0 {
+	if len(candidates) == 0 && edgePlan == "" {
 		return modes.Decision{Hold: true, Abstain: true}, nil
 	}
 	evidence := technicalMotionEvidence(input, local, settings)
@@ -265,29 +287,15 @@ func (s *Server) cloudPatternCandidate(ctx context.Context, input modes.Decision
 			return modes.Decision{}, err
 		}
 	}
-	var selected string
-	if settings.LLM.MotionPlanner.Provider == config.MotionPlannerDecisions {
-		options, optionErr := s.cloudOptions(ctx, config.MotionPlannerDecisions, "")
-		if optionErr != nil {
-			return modes.Decision{}, optionErr
-		}
-		selected, err = llm.ChooseOpenAICandidate(ctx, options, evidence, choices)
-	} else {
-		planning, planningErr := settings.LLM.PlanningSettings()
-		if planningErr != nil {
-			return modes.Decision{}, planningErr
-		}
-		provider, providerErr := s.newLLMProvider(ctx, planning)
-		if providerErr != nil {
-			return modes.Decision{}, providerErr
-		}
-		selected, err = chooseResponsesCandidate(ctx, provider, planning.Model, evidence, choices)
-	}
+	selected, err := s.selectCloudPattern(ctx, settings, evidence, choices)
 	if err != nil {
 		return modes.Decision{}, err
 	}
 	if selected == "keep_current" {
 		return modes.Decision{Hold: true, Abstain: true, Next: modes.TimingNormal}, nil
+	}
+	if edgePlan != "" && (selected == chat.EdgeNow || selected == chat.EdgePause) {
+		return modes.Decision{Hold: true, Abstain: true, EdgeAction: selected, EdgePlanID: edgePlan}, nil
 	}
 	for index, candidate := range candidates {
 		if selected == fmt.Sprintf("candidate_%d", index) {
@@ -296,6 +304,25 @@ func (s *Server) cloudPatternCandidate(ctx context.Context, input modes.Decision
 		}
 	}
 	return modes.Decision{}, &llm.CloudError{Kind: "incomplete"}
+}
+
+func (s *Server) selectCloudPattern(ctx context.Context, settings config.Settings, evidence string, choices []llm.DecisionChoice) (string, error) {
+	if settings.LLM.MotionPlanner.Provider == config.MotionPlannerDecisions {
+		options, optionErr := s.cloudOptions(ctx, config.MotionPlannerDecisions, "")
+		if optionErr != nil {
+			return "", optionErr
+		}
+		return llm.ChooseOpenAICandidate(ctx, options, evidence, choices)
+	}
+	planning, planningErr := settings.LLM.PlanningSettings()
+	if planningErr != nil {
+		return "", planningErr
+	}
+	provider, providerErr := s.newLLMProvider(ctx, planning)
+	if providerErr != nil {
+		return "", providerErr
+	}
+	return chooseResponsesCandidate(ctx, provider, planning.Model, evidence, choices)
 }
 
 func chooseResponsesCandidate(ctx context.Context, provider llm.Provider, model string, evidence string, choices []llm.DecisionChoice) (string, error) {
