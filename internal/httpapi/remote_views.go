@@ -81,5 +81,5 @@ func (s *Server) handleRemoteMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, remote.ErrTargetUnavailable)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"session_id": id, "messages": items})
+	writeJSON(w, http.StatusOK, map[string]any{"session_id": id, "messages": items, "next_edge_note": s.modes.EdgeNote(id)})
 }

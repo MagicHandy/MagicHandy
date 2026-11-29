@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -36,10 +37,25 @@ func authorizesPreservedPatternPace(message string, command MotionCommand, capab
 		return false
 	}
 	normalized := normalizeMotionIntent(message)
+	pace := strconv.Itoa(*command.SpeedPercent)
+	if matchesExplicitPatternPace(message, command, capabilities, state) {
+		return true
+	}
 	if !hasIntentPrefix(normalized, "keep ") || motionIntentIsNegated(normalized) || motionIntentIsConversation(normalized) {
 		return false
 	}
-	pace := strconv.Itoa(*command.SpeedPercent)
 	return hasIntentPhrase(normalized, "change only speed to "+pace, "change only pace to "+pace,
 		"change only the speed to "+pace, "change only the pace to "+pace)
+}
+
+var explicitPatternPace = regexp.MustCompile(`(?i)^(?:please )?set (?:the |my )?(?:(?:current|ordinary|normal|running) )*(?:pace|speed) (?:to |at )?(?:exactly )?([0-9]{1,3})(?:%| percent)?(?: now| please)?[.!]?$`)
+
+// A direct pace-only instruction can authorize the matching percentage on
+// running Library motion. Extra shape, area or output fields cannot ride along.
+func matchesExplicitPatternPace(message string, command MotionCommand, caps Capabilities, state *MotionContext) bool {
+	if !caps.AdvancedMotion || caps.MotionMode != MotionModePattern || state == nil || !state.Running || state.Paused || command.Action != MotionActionTarget || command.SpeedPercent == nil {
+		return false
+	}
+	match := explicitPatternPace.FindStringSubmatch(strings.TrimSpace(message))
+	return match != nil && match[1] == strconv.Itoa(*command.SpeedPercent)
 }

@@ -170,6 +170,9 @@ func (s *Server) markChatRepairDispatched(ctx context.Context) {
 }
 
 func (s *Server) applyChatTargetAtRepairBase(ctx context.Context, engine *motion.Engine, target motion.MotionTarget, reason string) (motion.ActiveMotionState, error) {
+	if plan := activeEdgeBase(ctx); plan != "" {
+		return engine.ApplyTargetIfCurrent(ctx, target, reason, plan)
+	}
 	if candidate, ok := ctx.Value(chatRepairContextKey{}).(*chatRepairCandidate); ok && candidate.active.Load() {
 		if engine != candidate.engine || candidate.state.PlanID == "" {
 			return engine.Snapshot(), errChatRepairStale

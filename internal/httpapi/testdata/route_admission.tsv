@@ -11,6 +11,7 @@ self	DELETE /api/auth/profile-image
 self	DELETE /api/auth/recovery-codes
 self	DELETE /api/auth/sessions
 self	DELETE /api/auth/sessions/{id}
+control	DELETE /api/chat/edge-note
 control	DELETE /api/chat/sessions/{id}
 host	DELETE /api/labs/observations/{id}
 host	DELETE /api/labs/tests/{id}
@@ -27,6 +28,7 @@ host	DELETE /api/memory/{id}
 host	DELETE /api/personas/{id}
 host	DELETE /api/personas/{id}/lore/{lore_id}
 host	DELETE /api/personas/{id}/portrait
+control	DELETE /api/remote/chat/edge-note
 host	DELETE /api/prompt-sets/{id}
 control	DELETE /api/remote/presence
 host	DELETE /api/setup/install
@@ -40,6 +42,7 @@ self	GET /api/auth/control-identities
 self	GET /api/auth/sessions
 public	GET /api/auth/status
 self	GET /api/auth/recovery-codes
+shared	GET /api/chat/edge-note
 shared	GET /api/chat/messages
 shared	GET /api/chat/messages/{seq}/content
 shared	GET /api/chat/sessions

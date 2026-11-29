@@ -96,4 +96,5 @@ func (s *Server) remoteClientRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/remote/edge/resume", s.handleRemoteEdgeResume)
 	mux.HandleFunc("GET /api/remote/videos", s.handleRemoteVideos)
 	mux.HandleFunc("GET /api/remote/chat/messages", s.handleRemoteMessages)
+	mux.HandleFunc("DELETE /api/remote/chat/edge-note", s.handleRemoteEdge)
 }

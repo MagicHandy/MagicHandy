@@ -1,99 +1,298 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "../api/client";
+import type {
+  EdgeAction,
+  EdgeHoldView,
+  EdgeKeyboardSettings,
+} from "../api/edge-types";
 import { t, translateKnown } from "../i18n";
 import { useAppState, useMotionState, useToast } from "../state/app-state";
+import { EdgeSessionKeys } from "./EdgeSessionKeys";
 
-/** The backend-owned holding status, as the desktop and the phone receive it. */
-export interface EdgeHoldView {
-  active: boolean;
-  phase: string;
-  automatic: boolean;
-  resume_in_seconds?: number;
-  message?: string;
-}
-
-type EdgeAction = "edge" | "still" | "return";
-
-function edgeCaption(hold: EdgeHoldView | undefined, phase: string | undefined, still: boolean | undefined, pending: EdgeAction | null) {
-  if (pending === "still") return t("Pausing");
-  if (pending === "return") return t("Resuming");
-  if (still) return t("Holding still until you resume");
-  if (hold?.phase === "failed" && hold.message) return translateKnown(hold.message);
-  if (pending === "edge" || phase === "queued" || hold?.phase === "applying") return t("Edge requested");
-  if (phase === "slowing") return t("Slowing");
-  if (!hold?.active) return "";
-  if (hold.phase === "planning") return t("Planning the return…");
-  return hold.automatic ? t("Autopilot will resume") : t("Holding until you resume");
-}
-
-// This control submits semantic intent only. Holding state and return timing
-// come from the backend; Emergency Stop is an independent sibling. The desktop
-// and the phone remote render the same control with their own admission.
-export function EdgeControl({ hold, allowed, phase, still, unavailable, activate, resume, holdStill, resumeStill, onSettled, className }: {
+type Action = Exclude<EdgeAction, "stop">;
+interface Props {
   hold?: EdgeHoldView;
-  /** Live motion that Edge can hold: running, not paused, not video or a program. */
   allowed: boolean;
   phase?: string;
   still?: boolean;
-  /** Read-only, offline or stale: the press could not be admitted now. */
+  targetPace?: number;
   unavailable: boolean;
   activate: () => Promise<unknown>;
-  resume: () => Promise<unknown>;
   holdStill: () => Promise<unknown>;
   resumeStill: () => Promise<unknown>;
+  resume: () => Promise<unknown>;
+  adjust: (
+    action: "gentler" | "faster" | "stay",
+    id: string,
+  ) => Promise<unknown>;
   onSettled?: () => unknown;
   className?: string;
-}) {
-  const active = Boolean(hold?.active);
-  const [pending, setPending] = useState<EdgeAction | null>(null);
-  const { show } = useToast();
-  const busy = pending !== null || unavailable;
-  const disabled = busy || !allowed;
-  const countdown = active && hold?.automatic && hold.phase === "holding" && !still && !pending && (!phase || phase === "holding")
-    ? hold.resume_in_seconds : 0;
-  const detail = countdown ? t("Autopilot returns in {seconds} s", {seconds: countdown}) : edgeCaption(hold, phase, still, pending);
-  const hint = active
-    ? hold?.message ? translateKnown(hold.message) : t("Return to the previous motion. Stop always ends the session.")
-    : t("Switch to a gentle hold without waiting for AI. Queued device motion may briefly continue.");
-  const invoke = async (kind: EdgeAction, action: () => Promise<unknown>) => {
-    setPending(kind);
-    try {
-      await action();
-    } catch (error) {
-      show(translateKnown(error instanceof Error ? error.message : "The holding pattern could not be applied."), "error");
-    } finally {
-      setPending(null);
-      await onSettled?.();
-    }
-  };
-  return <div className={className ? `edge-control ${className}` : "edge-control"} data-active={active || undefined}>
-    <div className="edge-actions">
-    <button type="button" className="edge-button" disabled={disabled} onClick={() => void invoke("edge", activate)}
-      aria-label={t("Edge — gentle hold")} title={active ? t("Holding until you resume") : hint}>
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-        <path d="M2 12c4-10 6-10 10 0s6 10 10 0" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-      <span>{pending === "edge" ? t("Applying…") : t("Edge")}</span>
-    </button>
-    {allowed && <button type="button" className="edge-still" disabled={disabled} onClick={() => void invoke("still", holdStill)}
-      aria-label={t("Hold still")} title={t("Hold still")}>
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2h3v12H4zm5 0h3v12H9z"/></svg>
-      {!active && <span>{t("Hold still")}</span>}
-    </button>}
-    {still ? <button type="button" className="edge-return" disabled={busy} onClick={() => void invoke("return", resumeStill)}
-      title={t("Resume from still hold")}>{t("Return")}</button> : active && <button type="button" className="edge-return" disabled={disabled} onClick={() => void invoke("return", resume)}
-      title={t("Resume from gentle hold")}>{t("Return")}</button>}
-    </div>
-    {detail && <span className="edge-caption" role="status" aria-live={countdown ? "off" : "polite"} title={hint}>{detail}</span>}
-  </div>;
+  keyboard?: EdgeKeyboardSettings;
+  desktop?: boolean;
 }
 
-/** The desktop's Edge, admitted by this tab's control. */
+function caption(
+  hold: EdgeHoldView | undefined,
+  phase: string | undefined,
+  still: boolean | undefined,
+  pending: Action | null,
+) {
+  if (pending === "still") return t("Pausing");
+  if (pending === "return") return t("Resuming");
+  if (still) return t("Holding still until you resume");
+  if (hold?.phase === "failed" && hold.message)
+    return translateKnown(hold.message);
+  if (pending === "moving" || phase === "queued" || hold?.phase === "applying")
+    return t("Edge requested");
+  if (phase === "slowing") return t("Slowing");
+  if (!hold?.active) return "";
+  if (hold.phase === "answering")
+    return hold.automatic
+      ? t("Answering · return timer paused")
+      : t("Answering · manual return");
+  if (hold.phase === "clarifying")
+    return t("Waiting for your answer · holding");
+  if (hold.phase === "planning") return t("Planning the return…");
+  if (hold.automatic && hold.resume_in_seconds)
+    return t("Autopilot returns in {seconds} s", {
+      seconds: hold.resume_in_seconds,
+    });
+  return hold.automatic
+    ? t("Autopilot will resume")
+    : t("Holding until you resume");
+}
+
+function destination(label: string, pace: number | undefined) {
+  return pace ? t("{action} · {pace}%", { action: label, pace }) : label;
+}
+
+function paceText(pace?: number) {
+  return pace ? `${pace}%` : "—";
+}
+
+export function EdgeControl({
+  hold,
+  allowed,
+  unavailable,
+  phase,
+  still,
+  targetPace,
+  activate,
+  holdStill,
+  resumeStill,
+  resume,
+  adjust,
+  onSettled,
+  className,
+  keyboard,
+  desktop,
+}: Props) {
+  const [pending, setPending] = useState<Action | null>(null);
+  const busy = useRef(false);
+  const { show } = useToast();
+  const active = Boolean(hold?.active),
+    moving = active && !still;
+  const canTune =
+    moving &&
+    allowed &&
+    Boolean(hold?.id) &&
+    phase !== "queued" &&
+    phase !== "slowing" &&
+    hold?.phase !== "applying";
+  const disabled = unavailable || pending !== null;
+  const canMove = allowed && !still && (!active || Boolean(hold?.automatic));
+  const canReturn = Boolean(still || (moving && allowed));
+  const canGentle =
+    canTune && (hold?.holding_pace ?? 0) > (hold?.min_pace ?? 1);
+  const canFaster =
+    canTune && (hold?.holding_pace ?? 100) < (hold?.max_pace ?? 100);
+  const status = caption(hold, phase, still, pending);
+  const countdown =
+    moving &&
+    hold?.automatic &&
+    hold.phase === "holding" &&
+    (!phase || phase === "holding") &&
+    Boolean(hold.resume_in_seconds) &&
+    !pending;
+  async function run(action: EdgeAction) {
+    if (action === "stop") {
+      window.dispatchEvent(new Event("magichandy:request-stop"));
+      return;
+    }
+    if (unavailable || busy.current) return;
+    let request: () => Promise<unknown>;
+    switch (action) {
+      case "moving":
+        if (!canMove) return;
+        request =
+          active && hold?.id ? () => adjust("stay", hold.id!) : activate;
+        break;
+      case "still":
+        if (!allowed || still) return;
+        request = holdStill;
+        break;
+      case "return":
+        if (!canReturn) return;
+        request = still ? resumeStill : resume;
+        break;
+      case "gentler":
+      case "faster":
+        if (!hold?.id || !(action === "gentler" ? canGentle : canFaster))
+          return;
+        request = () => adjust(action, hold.id!);
+        break;
+    }
+    busy.current = true;
+    setPending(action);
+    try {
+      await request();
+    } catch (error) {
+      show(
+        translateKnown(
+          error instanceof Error
+            ? error.message
+            : "The holding pattern could not be applied.",
+        ),
+        "error",
+      );
+    } finally {
+      try {
+        await onSettled?.();
+      } finally {
+        busy.current = false;
+        setPending(null);
+      }
+    }
+  }
+  return (
+    <div
+      className={className ? `edge-control ${className}` : "edge-control"}
+      data-active={active || still || undefined}
+    >
+      <div className="edge-header">
+        <strong>{t("Edge")}</strong>
+        {active || still ? (
+          <span>{still ? t("Holding still") : t("Moving hold")}</span>
+        ) : null}
+      </div>
+      <div className="edge-actions">
+        {still ? (
+          <button
+            type="button"
+            className="edge-return"
+            disabled={disabled}
+            onClick={() => void run("return")}
+          >
+            {destination(
+              active ? t("Resume hold") : t("Resume motion"),
+              active ? hold?.holding_pace : targetPace,
+            )}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="edge-button"
+            disabled={disabled || !canMove}
+            onClick={() => void run("moving")}
+          >
+            {active
+              ? hold?.automatic
+                ? t("Stay here")
+                : t("Staying here")
+              : t("Moving hold")}
+          </button>
+        )}
+        <button
+          type="button"
+          className="edge-still"
+          disabled={disabled || !allowed || still}
+          onClick={() => void run("still")}
+        >
+          {still ? t("Holding still") : t("Hold still")}
+        </button>
+      </div>
+      {moving && (
+        <>
+          <div className="edge-readout">
+            <span>
+              {hold?.tempo_only
+                ? t("Hold tempo target")
+                : t("Hold pace target")}
+            </span>
+            <strong>{paceText(hold?.holding_pace)}</strong>
+          </div>
+          <div className="edge-actions">
+            <button
+              type="button"
+              disabled={disabled || !canGentle}
+              onClick={() => void run("gentler")}
+            >
+              {t("Gentler")}
+            </button>
+            <button
+              type="button"
+              disabled={disabled || !canFaster}
+              onClick={() => void run("faster")}
+            >
+              {t("Faster")}
+            </button>
+          </div>
+        </>
+      )}
+      {status && (
+        <span
+          className="edge-caption"
+          role="status"
+          aria-live={countdown ? "off" : "polite"}
+        >
+          {status}
+        </span>
+      )}
+      {moving && (
+        <button
+          type="button"
+          className="edge-return"
+          disabled={disabled || !canReturn}
+          onClick={() => void run("return")}
+        >
+          {destination(t("Return to previous"), hold?.previous_pace)}
+        </button>
+      )}
+      {desktop && (
+        <EdgeSessionKeys
+          settings={keyboard}
+          onAction={(action) => void run(action)}
+        />
+      )}
+    </div>
+  );
+}
+
 export function EdgeButton() {
   const { state, readOnly, stale, backendOnline, refresh } = useAppState();
   const live = useMotionState();
-  const motion = (live ?? state?.motion)?.engine;
-  return <EdgeControl hold={state?.modes?.edge_hold} allowed={Boolean(motion?.edge_allowed)} phase={motion?.edge_phase}
-    still={motion?.still_hold} unavailable={readOnly || stale || !backendOnline}
-    activate={api.activateEdge} resume={api.resumeEdge} holdStill={api.holdStill} resumeStill={api.resumeStillHold} onSettled={refresh} />;
+  const motion = (live ?? state?.motion)?.engine,
+    hold = state?.modes?.edge_hold;
+  return (
+    <EdgeControl
+      hold={hold}
+      allowed={Boolean(motion?.edge_allowed)}
+      phase={motion?.edge_phase}
+      still={motion?.still_hold}
+      targetPace={
+        motion?.target?.tempo_only
+          ? motion.tempo?.level_percent
+          : motion?.target?.speed_percent
+      }
+      unavailable={readOnly || stale || !backendOnline}
+      desktop
+      keyboard={state?.settings?.ui?.edge_keyboard}
+      activate={api.activateEdge}
+      resume={() => api.resumeEdge(hold?.id)}
+      holdStill={api.holdStill}
+      resumeStill={api.resumeStillHold}
+      adjust={api.adjustEdge}
+      onSettled={refresh}
+    />
+  );
 }

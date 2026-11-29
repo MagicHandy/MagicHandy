@@ -1,0 +1,95 @@
+.edge-key-settings {
+  min-width: 0;
+}
+.edge-key-settings details {
+  margin-top: 8px;
+}
+.edge-key-settings summary {
+  color: var(--accent);
+  cursor: pointer;
+  width: fit-content;
+  padding: 6px 0;
+}
+.edge-binding-row,
+.next-edge-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.edge-binding-row {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.edge-key-layout {
+  max-width: 420px;
+  padding: 8px 0;
+}
+.edge-key-map {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.edge-key-map.compact {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.edge-keycap {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  min-height: 44px;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  color: var(--muted);
+}
+.edge-keycap[data-action] {
+  background: var(--surface-2);
+  color: var(--text);
+  border-color: var(--control-line);
+}
+.edge-keycap[data-action="moving"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.edge-keycap[data-action="stop"] {
+  background: var(--stop-fill);
+  color: white;
+}
+.edge-keycap kbd,
+.edge-keycap small {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.edge-keycap[data-code="Numpad5"] kbd {
+  border-bottom: 2px solid currentColor;
+}
+.edge-keycap[data-code="Numpad0"],
+.edge-keycap[data-code="ControlRight"] {
+  grid-column: span 2;
+}
+.edge-keycap[data-code="NumpadAdd"],
+.edge-keycap[data-code="NumpadEnter"] {
+  grid-row: span 2;
+}
+.next-edge-note {
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-label);
+}
+.next-edge-note span {
+  overflow-wrap: anywhere;
+}
+.next-edge-note button {
+  flex-shrink: 0;
+}
+@media (pointer: coarse) {
+  .edge-key-settings summary,
+  .edge-binding-row button {
+    min-height: 44px;
+  }
+}

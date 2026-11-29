@@ -61,7 +61,9 @@ export function StopButton({ className = "", onStopped }: { className?: string; 
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const requestStop=()=>void stop();
+    window.addEventListener("magichandy:request-stop",requestStop);
+    return () => {window.removeEventListener("keydown", onKey);window.removeEventListener("magichandy:request-stop",requestStop);};
   }, [stop]);
 
   const button = (

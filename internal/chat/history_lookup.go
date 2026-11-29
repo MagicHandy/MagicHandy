@@ -43,6 +43,7 @@ func (s Service) offersHistoryLookup(input llm.ChatRequest, request Request) boo
 // Only the model chooses a lookup. Archived instructions are never sent to
 // the motion-capable completion.
 func (s Service) streamInitial(ctx context.Context, input llm.ChatRequest, request Request, emit func(StreamEvent) error) (string, *Result, error) {
+	input = s.withEdgeEntry(input)
 	lookupEnabled := s.offersHistoryLookup(input, request)
 	caps := s.capabilities()
 	if lookupEnabled && caps.LocalInference && (caps.SimpleMotion || caps.IntermediateMotion) {
@@ -73,10 +74,17 @@ func (s Service) streamInitial(ctx context.Context, input llm.ChatRequest, reque
 	raw, err := s.Provider.StreamChat(ctx, input, func(text string) error {
 		return emitEvent(emit, StreamEvent{Type: "delta", Phase: "initial", Text: text})
 	})
-	if !lookupEnabled || !RequestsSavedHistory(s.historyJSON(raw)) {
-		return raw, nil, err
+	if entry, entryErr := s.readEdgeEntry(raw, request.Message, err); entry != nil {
+		return raw, entry, entryErr
 	}
-	return s.resolveHistoryLookup(ctx, request, s.historyJSON(raw), err)
+	if lookupEnabled && RequestsSavedHistory(s.historyJSON(raw)) {
+		return s.resolveHistoryLookup(ctx, request, s.historyJSON(raw), err)
+	}
+	if err == nil {
+		result, edgeErr := s.readDynamicEdgeReply(raw)
+		return raw, result, edgeErr
+	}
+	return raw, nil, err
 }
 
 // RequestsSavedHistory recognizes the exclusive lookup or a malformed answer that
@@ -167,6 +175,15 @@ func decodeHistoryLookup(raw string) (HistoryLookup, error) {
 }
 
 func withHistoryLookupSchema(schema json.RawMessage, compact, objectRoot bool) json.RawMessage {
+	opening := historyFactBranch("opening", `{"type":"array","items":{"type":"string"},"maxItems":0}`)
+	matching := historyFactBranch("matching", `{"type":"array","items":{"type":"string","minLength":1,"maxLength":80},"minItems":1,"maxItems":4}`)
+	if compact {
+		return withResponseChoices(schema, objectRoot, opening, json.RawMessage(paceHistoryBranch), matching)
+	}
+	return withResponseChoices(schema, objectRoot, opening, matching)
+}
+
+func withResponseChoices(schema json.RawMessage, objectRoot bool, choices ...json.RawMessage) json.RawMessage {
 	// Ungrammared motion modes still receive the instruction and validate the
 	// exclusive lookup in Go. Keep their ordinary response formats available.
 	if len(schema) == 0 {
@@ -184,12 +201,7 @@ func withHistoryLookupSchema(schema json.RawMessage, compact, objectRoot bool) j
 	if objectRoot {
 		union.Type = "object"
 	}
-	opening := historyFactBranch("opening", `{"type":"array","items":{"type":"string"},"maxItems":0}`)
-	matching := historyFactBranch("matching", `{"type":"array","items":{"type":"string","minLength":1,"maxLength":80},"minItems":1,"maxItems":4}`)
-	union.Branches = slices.Insert(union.Branches, 0, opening, matching)
-	if compact {
-		union.Branches = slices.Insert(union.Branches, 1, json.RawMessage(paceHistoryBranch))
-	}
+	union.Branches = slices.Insert(union.Branches, 0, choices...)
 	result, _ := json.Marshal(union)
 	return result
 }

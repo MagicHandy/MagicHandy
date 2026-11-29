@@ -44,3 +44,30 @@ existing speed bounds apply. Planner errors, a second Edge press and newer
 user control continue to revoke automatic return. Other models assigned to
 Advanced can be evaluated using the same multi-turn and distractor cases.
 [Evaluation](../edge-feedback-review.md)
+
+### Live conversation during a hold (November 28)
+
+The Advanced conversation role decides whether the current message should
+change the hold. The backend binds that decision to the active control
+generation, saved target and chat activity. An explicit new Edge or still
+request during ordinary playback uses an additional response choice in the
+existing model call. During a hold, the model supplies the live decision and
+its conversational answer together. The host checks both against the current
+state. A delayed answer cannot resume a stopped stream or overwrite a newer
+button press. The engine still owns all targets and motor commands.
+
+A question or a live holding-pace edit pauses the automatic countdown during
+inference, then restores the remaining time. Ambiguous feedback can leave the
+timer suspended while the model asks what the person meant. A failed answer
+leaves a manual hold. Returning from stillness over a moving hold restores
+that hold with manual Return. A second explicit Return restores the saved
+pre-press motion. Diagnostics record the elapsed hold time and distinguish an
+automatic return from a requested return.
+
+When both roles qualify, next-press feedback uses one private, verbatim
+excerpt from the current user turn, scoped to the chat. An explicit next
+entry pace is fitted to the new press's current motion and limits. Other
+feedback goes to the planner with the new mechanical state. Clear removes
+the displayed revision, an accepted moving press consumes it once, and Stop
+discards it. A live nudge does not teach a preference on its own. If only
+the planner qualifies, its existing bounded feedback window still applies.

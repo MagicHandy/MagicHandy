@@ -138,9 +138,9 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	if settings.LLM.AdvancedMotion() {
 		chatCtx = s.guardHostedChat(chatCtx)
 	}
-	activityID, started := s.beginChatActivity(settings.Voice)
+	chatCtx, activityID, started, ordinaryRepair := s.admitInteractiveEdgeChat(chatCtx, settings, motionHolder, sessionID)
 	defer s.modes.NotifyChatActivityComplete(activityID)
-	chatCtx = s.withOptionalChatRepair(chatCtx, settings.LLM.AdvancedMotion(), sessionID, stopSequence, sourceSettings)
+	chatCtx = s.withOptionalChatRepair(chatCtx, settings.LLM.AdvancedMotion() && ordinaryRepair, sessionID, stopSequence, sourceSettings)
 
 	promptContext, err := s.loadInteractiveChatPromptContext(chatCtx, sessionID, settings.LLM, body.Message)
 	if err != nil {
@@ -170,7 +170,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !result.RepairAttempted && shouldRetryDeclinedChat(settings.LLM, completionErr) && !s.chatCanceled(chatCtx, stopSequence) {
+	if ordinaryRepair && !result.RepairAttempted && shouldRetryDeclinedChat(settings.LLM, completionErr) && !s.chatCanceled(chatCtx, stopSequence) {
 		result, ok, completionErr = s.retryDeclinedChat(chatCtx, stopSequence, localDefaults, settings, service, request, promptContext, sessionID, emit, started, &diagnostics)
 		if !ok {
 			return
@@ -219,10 +219,7 @@ func (s *Server) interruptChatSpeech(settings config.VoiceSettings) {
 }
 
 func (s *Server) beginChatActivity(settings config.VoiceSettings) (uint64, time.Time) {
-	s.motionReview.invalidate()
-	activity := s.modes.NotifyChatActivity()
-	started := time.Now()
-	s.interruptChatSpeech(settings)
+	activity, started, _ := s.beginEdgeChatActivity(settings, "")
 	return activity, started
 }
 
@@ -567,8 +564,7 @@ func (s *Server) emitChatCompletionResult(ctx context.Context, stopSequence uint
 		return
 	}
 	replyCommitted = true
-	s.afterLiveChatTurn(sessionID, result.Response)
-	dispatch, motionErr := s.dispatchChatMotionAt(ctx, result.Response.Motion, &stopSequence)
+	dispatch, motionErr := s.dispatchCompletedChat(ctx, sessionID, result, stopSequence)
 	if s.chatCanceled(ctx, stopSequence) {
 		if speech != nil {
 			s.voice.Worker(voice.RoleTTS).Cancel(speech)
@@ -623,6 +619,9 @@ func (s *Server) persistPendingChatCompletion(sessionID string, result chat.Resu
 	diagnostics.InitialMalformed = result.InitialMalformed
 	if result.Response.Motion != nil {
 		diagnostics.MotionAction = result.Response.Motion.Action
+	}
+	if d := result.Edge; d != nil && d.Choice != "ordinary" {
+		diagnostics.MotionAction = d.Choice
 	}
 	if result.Response.NewMood != nil {
 		currentMood = *result.Response.NewMood
@@ -970,8 +969,14 @@ func (s *Server) chatState(ctx context.Context) map[string]any {
 	if state.CurrentMood != "" {
 		mood = state.CurrentMood
 	}
-	return map[string]any{"available": err == nil, "latest_seq": state.LatestSeq, "revision": state.Revision,
+	view := map[string]any{"available": err == nil, "latest_seq": state.LatestSeq, "revision": state.Revision,
 		"active_session_id": state.ActiveSessionID, "current_mood": mood}
+	if s.modes != nil {
+		if note := s.modes.EdgeNote(state.ActiveSessionID); note != nil {
+			view["next_edge_note_seq"] = note.Seq
+		}
+	}
+	return view
 }
 
 func (s *Server) writeChatStorageError(w http.ResponseWriter, err error) {

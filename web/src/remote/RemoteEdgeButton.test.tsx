@@ -33,14 +33,14 @@ describe("phone Edge", () => {
     const refresh = vi.fn();
     const live = { alive: true, running: true, edge_allowed: true };
     const rendered = render(<RemoteEdgeButton remote={view({ session: live }, { refresh })} />);
-    fireEvent.click(screen.getByRole("button", { name: "Edge — gentle hold" }));
+    fireEvent.click(screen.getByRole("button", { name: "Moving hold" }));
     await waitFor(() => expect(refresh).toHaveBeenCalled());
     expect(api.remoteEdge).toHaveBeenCalledWith(7);
-    expect(screen.queryByRole("button", { name: "Return" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Return to previous" })).toBeNull();
 
     rendered.rerender(<RemoteEdgeButton remote={view({ session: { ...live, edge: { active: true, phase: "holding", automatic: false } } }, { refresh })} />);
     expect(screen.getByRole("status")).toHaveTextContent("Holding until you resume");
-    fireEvent.click(screen.getByRole("button", { name: "Return" }));
+    fireEvent.click(screen.getByRole("button", { name: "Return to previous" }));
     await waitFor(() => expect(api.remoteEdgeResume).toHaveBeenCalledWith(7));
   });
 
@@ -48,13 +48,13 @@ describe("phone Edge", () => {
     const state: Partial<RemoteState> = { session: { alive: kind !== "no session", running: true, edge_allowed: kind !== "no live motion" } };
     if (kind === "other account") state.other_account = true;
     render(<RemoteEdgeButton remote={view(state, { stale: kind === "stale" })} />);
-    expect(screen.getByRole("button", { name: "Edge — gentle hold" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Moving hold" })).toBeDisabled();
   });
 
   it("reports a refused press without changing the view", async () => {
     vi.mocked(api.remoteEdge).mockRejectedValueOnce(new Error("no desktop session of this account holds control"));
     render(<RemoteEdgeButton remote={view({ session: { alive: true, running: true, edge_allowed: true } })} />);
-    fireEvent.click(screen.getByRole("button", { name: "Edge — gentle hold" }));
+    fireEvent.click(screen.getByRole("button", { name: "Moving hold" }));
     await waitFor(() => expect(toast.show).toHaveBeenCalledWith(expect.any(String), "error"));
   });
 });

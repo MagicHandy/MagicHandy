@@ -148,6 +148,8 @@ type Manager struct {
 	freestyle     freestyleState
 	events        modeEventState
 	edge          *edgeState
+	edgeSession   string
+	nextEdgeNote  *EdgeNote
 }
 
 // NewManager creates an idle mode manager.

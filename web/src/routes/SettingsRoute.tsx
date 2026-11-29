@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { NotificationCategory, PublicSettings } from "../api/types";
 import { DiagnosticsPanel } from "../components/DiagnosticsPanel";
+import { EdgeKeyboardSettings } from "../components/EdgeKeyboardSettings";
 import { MediaSettingsPanel } from "../components/MediaSettingsPanel";
 import { VoiceSettingsPanel } from "../components/VoiceSettingsPanel";
 import { rebaseSettingsDraft, settingsPatch } from "../util/settings-draft";
@@ -362,6 +363,7 @@ export function SettingsRoute() {
               <p className="hint-block">{t("Hides only the shortcut. The remote remains available at its own address. Applies to every browser after Save settings.")}</p>
             <p className="hint-block"><a href="#/settings/access/profile">{t("Manage hidden informational notices")}</a></p>
             </div>
+            <EdgeKeyboardSettings value={s.ui?.edge_keyboard} disabled={locked} onChange={edge_keyboard => patchUI({ edge_keyboard })} />
             <LabsSettings/>
             <div className="group">
               <h3 className="group-title">{t("Updates")}</h3>

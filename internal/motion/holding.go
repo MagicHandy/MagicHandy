@@ -142,3 +142,34 @@ func fitHoldingPace(flow FlowSpec, limits config.MotionSettings, prior Perceptua
 		flow.SpeedPercent = max(limits.SpeedMinPercent, min(flow.SpeedPercent-1, int(math.Floor(equivalentSpeedPercentForTravelRate(rate, limits.HandyModel)))))
 	}
 }
+
+// TuneHoldingPace changes only the requested pace of an existing hold. The
+// shared engine fits the resulting movement to the device's physical limits.
+func TuneHoldingPace(hold MotionTarget, pace int, limits config.MotionSettings) (MotionTarget, error) {
+	if hold.Source != "edge" || hold.VibrationOnly || pace < 1 || pace > 100 {
+		return MotionTarget{}, ErrEdgeUnavailable
+	}
+	if hold.TempoOnly && hold.Tempo != nil {
+		hold.Tempo = &TempoSpec{Mode: TempoModeSteady, LevelPercent: pace}
+		return hold, nil
+	}
+	if hold.Flow == nil || pace < limits.SpeedMinPercent || pace > limits.SpeedMaxPercent {
+		return MotionTarget{}, ErrEdgeUnavailable
+	}
+	flow := *hold.Flow
+	flow.SpeedPercent = pace
+	target, err := flowTarget(flow, limits, "edge")
+	target.Label = hold.Label
+	return target, err
+}
+
+// FitHoldingEntry also checks reversal rate against the motion being relieved.
+// The first button action must still reduce the load when a note asks for a
+// quicker entry. Later explicit adjustments use the ordinary shared fitter.
+func FitHoldingEntry(hold MotionTarget, pace int, limits config.MotionSettings, prior PerceptualSummary) (MotionTarget, error) {
+	target, err := TuneHoldingPace(hold, pace, limits)
+	if err != nil || target.TempoOnly {
+		return target, err
+	}
+	return fitHoldingPace(*target.Flow, limits, prior)
+}

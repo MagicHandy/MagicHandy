@@ -17,8 +17,18 @@ func (m *Manager) NotifyUserStop() {
 // pause failure. The admission result is false when a newer Pause, Resume, or
 // Stop superseded this request while it waited for another control operation.
 func (m *Manager) BeginUserPause() (func(keepPaused bool), bool) {
+	return m.BeginEdgePause(nil)
+}
+
+// BeginEdgePause adds the chat ticket check to normal pause admission.
+func (m *Manager) BeginEdgePause(t *EdgeTurn) (func(bool), bool) {
 	m.userIntentMu.Lock()
 	m.mu.Lock()
+	if t != nil && !m.validEdgeTurnLocked(t) {
+		m.mu.Unlock()
+		m.userIntentMu.Unlock()
+		return func(bool) {}, false
+	}
 	m.user.intentID++
 	pauseID := m.user.intentID
 	m.suspendEdgeLocked("Paused. Resume the holding motion before returning.")
@@ -73,8 +83,18 @@ func (m *Manager) BeginUserPause() (func(keepPaused bool), bool) {
 // clocks instead of creating a replacement start. A false admission result
 // means the engine call must be skipped because a newer control intent won.
 func (m *Manager) BeginUserResume() (func(resumed bool), bool) {
+	return m.BeginEdgeResume(nil)
+}
+
+// BeginEdgeResume fences a spoken request to resume a particular still pause.
+func (m *Manager) BeginEdgeResume(t *EdgeTurn) (func(bool), bool) {
 	m.userIntentMu.Lock()
 	m.mu.Lock()
+	if t != nil && !m.validEdgeTurnLocked(t) {
+		m.mu.Unlock()
+		m.userIntentMu.Unlock()
+		return func(bool) {}, false
+	}
 	m.user.intentID++
 	resumeID := m.user.intentID
 	m.mu.Unlock()
@@ -130,6 +150,7 @@ func (m *Manager) BeginUserStop() func() {
 	m.lifecycleMu.Lock()
 	m.mu.Lock()
 	m.edge = nil
+	m.edgeSession, m.nextEdgeNote = "", nil
 	m.resetUserPauseLocked()
 	m.user.stopped = true
 	m.chat.target = nil

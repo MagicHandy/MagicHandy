@@ -25,15 +25,35 @@ func (m *Manager) PrepareChatTarget() uint64 {
 // independent speech clock even when the interactive turn does not change
 // motion.
 func (m *Manager) NotifyChatActivity() uint64 {
+	id, _ := m.BeginEdgeChat("")
+	return id
+}
+
+// BeginEdgeChat pauses an eligible hold's clock before model admission. The
+// same activity ticket owns both its decision and any later resumption.
+func (m *Manager) BeginEdgeChat(session string) (uint64, *EdgeTurn) {
+	var state motion.ActiveMotionState
+	if session != "" {
+		m.reconcileEdge()
+		if engine := m.options.Current(); engine != nil {
+			state = engine.Snapshot()
+		}
+	}
 	now := m.options.Now()
 	m.mu.Lock()
 	activityID := m.chat.beginActivity()
-	m.suspendEdgeLocked("New chat received. Resume when ready, or request new motion.")
+	turn := m.edgeTurnLocked(session, state, activityID, now)
+	if turn == nil {
+		m.suspendEdgeLocked("New chat received. Resume when ready, or request new motion.")
+	}
 	if m.loop.mode != ModeAutopilot || m.user.stopped {
 		m.mu.Unlock()
-		return activityID
+		return activityID, turn
 	}
 	m.loop.generation++
+	if turn != nil {
+		turn.generation = m.loop.generation
+	}
 	m.cancelOperationLocked()
 	m.motion.pending = nil
 	m.motion.swayPoints = nil
@@ -43,7 +63,7 @@ func (m *Manager) NotifyChatActivity() uint64 {
 	m.scheduleSpeechLocked(now, TimingNormal)
 	m.mu.Unlock()
 	m.trace(ModeAutopilot, "chat_activity", nil, "autonomous speech postponed")
-	return activityID
+	return activityID, turn
 }
 
 // NotifyChatActivityComplete releases autonomous planning after the canonical
@@ -51,6 +71,9 @@ func (m *Manager) NotifyChatActivity() uint64 {
 // its replacement has started, so completion must carry its activity ID.
 func (m *Manager) NotifyChatActivityComplete(activityID uint64) {
 	m.mu.Lock()
+	if m.edge != nil && m.edge.turnID == activityID && activityID != 0 {
+		m.suspendEdgeLocked("Chat did not complete. Choose Return when ready.")
+	}
 	m.chat.completeActivity(activityID)
 	m.mu.Unlock()
 }
@@ -185,6 +208,7 @@ func (m *Manager) NotifyChatStop() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.edge = nil
+	m.edgeSession, m.nextEdgeNote = "", nil
 	m.resetUserPauseLocked()
 	m.chat.target = nil
 	m.chat.keepalive = false

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { t, translateKnown } from "../i18n";
 // Permanent left navigation rail: product identity, page links, and the pinned
 // Stop footer. The rail is present on every route (docs/ui-navigation-redesign.md).
@@ -28,10 +29,22 @@ export function routeBase(hash: string): string {
 }
 
 export function NavRail({ authenticationLocked = false, remoteURL }: { authenticationLocked?: boolean; remoteURL?: string }) {
+  const rail = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = rail.current;
+    const shell = nav?.parentElement;
+    if (!nav || !shell || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => shell.style.setProperty("--nav-footer-height", `${nav.offsetHeight}px`));
+    observer.observe(nav);
+    return () => {
+      observer.disconnect();
+      shell.style.removeProperty("--nav-footer-height");
+    };
+  }, []);
   const active = routeBase(useHashRoute());
   const { state } = useAppState();
   return (
-    <nav className="nav-rail" aria-label={t("Primary navigation")}>
+    <nav ref={rail} className="nav-rail" aria-label={t("Primary navigation")}>
       <div className="nav-brand">
         <span className="nav-brand-mark"><BrandMark /></span>
         <span className="nav-brand-copy">

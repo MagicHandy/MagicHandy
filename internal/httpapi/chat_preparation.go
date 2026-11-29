@@ -40,6 +40,7 @@ func (s *Server) prepareInteractiveChatService(ctx context.Context, w http.Respo
 	s.addManualVibrationResumeContext(ctx, &motionContext)
 	_, repairAvailable := ctx.Value(chatRepairContextKey{}).(*chatRepairCandidate)
 	return chat.Service{
+		EdgeHold: s.liveEdgeContext(ctx),
 		Provider: provider, Prompt: prompt, Model: settings.LLM.Model,
 		MaxTokens:             settings.LLM.ChatMaxOutputTokens(effectiveReplyLength(settings.LLM, promptContext.Persona)),
 		ReasoningMode:         settings.LLM.ReasoningMode,

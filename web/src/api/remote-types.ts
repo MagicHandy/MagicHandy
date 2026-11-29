@@ -50,13 +50,7 @@ export interface RemotePresence {
 }
 
 /** Edge holding status, as the desktop's Edge button shows it. */
-export interface RemoteEdgeHold {
-  active: boolean;
-  phase: "applying" | "planning" | "holding" | "failed" | string;
-  automatic: boolean;
-  resume_in_seconds?: number;
-  message?: string;
-}
+export type RemoteEdgeHold = import("./edge-types").EdgeHoldView;
 
 /**
  * The desktop's control session (ADR 0055). It outlives presence: a hidden
@@ -74,6 +68,8 @@ export interface RemoteSession {
   edge_allowed?: boolean;
   edge_phase?: string;
   still_hold?: boolean;
+  target_pace?: number;
+  next_edge_note_seq?: number;
   edge?: RemoteEdgeHold;
 }
 

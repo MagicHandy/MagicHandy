@@ -591,7 +591,16 @@ export const api = {
   activateEdge: () => request("POST", "/api/motion/edge", {}),
   holdStill: () => request("POST", "/api/motion/edge?style=still", {}),
   resumeStillHold: () => request("POST", "/api/motion/edge/resume?style=still", {}),
-  resumeEdge: () => request("POST", "/api/motion/edge/resume", {}),
+  resumeEdge: (id?: string) => request("POST", "/api/motion/edge/resume" + (id ? "?hold_id=" + encodeURIComponent(id) : ""), {}),
+  adjustEdge: (action: "gentler" | "faster" | "stay", id: string) =>
+    request("POST", "/api/motion/edge?" + new URLSearchParams({ action, hold_id: id }), {}),
+  nextEdgeNote: (sessionID: string, signal?: AbortSignal) =>
+    request<{ note: import("./edge-types").NextEdgeNote | null }>("GET", "/api/chat/edge-note?session_id=" + encodeURIComponent(sessionID), undefined, signal),
+  clearEdgeNote: (sessionID: string, seq: number, remoteSequence?: number) => {
+    const path = remoteSequence === undefined ? "/api/chat/edge-note" : "/api/remote/chat/edge-note";
+    const headers = remoteSequence === undefined ? undefined : { [STOP_SEQUENCE_HEADER]: String(remoteSequence) };
+    return request("DELETE", path + "?" + new URLSearchParams({ session_id: sessionID, note_seq: String(seq) }), undefined, undefined, headers);
+  },
   applyQuick: (patch: Partial<{
     speed_min_percent: number;
     speed_max_percent: number;
@@ -657,7 +666,7 @@ export const api = {
     request<{ remote: RemoteState }>("POST", "/api/remote/presence", presence, signal),
   withdrawRemotePresence: () => request<{ status: string }>("DELETE", "/api/remote/presence", undefined, undefined, undefined, true),
   remoteVideos: (query: string, offset = 0, signal?: AbortSignal) => request<{ videos: import("./remote-types").RemoteVideoItem[]; has_more: boolean; next_offset: number }>("GET", `/api/remote/videos?q=${encodeURIComponent(query)}&offset=${offset}`, undefined, signal),
-  remoteMessages: (sessionID: string, signal?: AbortSignal) => request<{ messages: import("./remote-types").RemoteDisplayMessage[] }>("GET", `/api/remote/chat/messages?session_id=${encodeURIComponent(sessionID)}`, undefined, signal),
+  remoteMessages: (sessionID: string, signal?: AbortSignal) => request<{ messages: import("./remote-types").RemoteDisplayMessage[]; next_edge_note?: import("./edge-types").NextEdgeNote|null }>("GET", `/api/remote/chat/messages?session_id=${encodeURIComponent(sessionID)}`, undefined, signal),
   remoteState: (signal?: AbortSignal) => request<{ remote: RemoteState }>("GET", "/api/remote/state", undefined, signal),
   sendRemoteCommand: (command: RemoteCommandInput, stopSequence: number) =>
     request<{ command: RemoteCommand }>("POST", "/api/remote/commands", command, undefined, { [STOP_SEQUENCE_HEADER]: String(stopSequence) }),
@@ -668,8 +677,15 @@ export const api = {
     request<{ keepalive: { renewed: boolean; lease_expires_in_ms?: number } }>("POST", "/api/remote/keepalive", {}, signal),
   remoteEdge: (stopSequence: number, still = false) =>
     request<{ session: RemoteSession }>("POST", still ? "/api/remote/edge?style=still" : "/api/remote/edge", {}, undefined, { [STOP_SEQUENCE_HEADER]: String(stopSequence) }),
-  remoteEdgeResume: (stopSequence: number, still = false) =>
-    request<{ session: RemoteSession }>("POST", still ? "/api/remote/edge/resume?style=still" : "/api/remote/edge/resume", {}, undefined, { [STOP_SEQUENCE_HEADER]: String(stopSequence) }),
+  remoteEdgeResume: (stopSequence: number, still = false, id?: string) => {
+    const query = new URLSearchParams();
+    if (still) query.set("style", "still");
+    if (id) query.set("hold_id", id);
+    const path = "/api/remote/edge/resume" + (query.size ? "?" + query : "");
+    return request<{ session: RemoteSession }>("POST", path, {}, undefined, { [STOP_SEQUENCE_HEADER]: String(stopSequence) });
+  },
+  remoteAdjustEdge: (sequence: number, action: "gentler" | "faster" | "stay", id: string) =>
+    request("POST", "/api/remote/edge?" + new URLSearchParams({ action, hold_id: id }), {}, undefined, { [STOP_SEQUENCE_HEADER]: String(sequence) }),
   saveMediaPlayback: (patch: Partial<{
     script_smoothing_percent: number;
     peak_rounding_ms: number;
@@ -857,6 +873,7 @@ export const api = {
     request<{ duration_ms: number }>("POST", "/api/setup/qwen/reference/check", { wav }, signal),
   setupFailureReport: (id: string) => download(`/api/setup/install/${encodeURIComponent(id)}/report`, "magichandy-install-failure.json"),
   saveSetupPreferences: (body: {
+    edge_keyboard_preset?: import("./edge-types").EdgePreset;
     ui_locale?: string;
     chat_locale?: string;
     device_owner?: string;

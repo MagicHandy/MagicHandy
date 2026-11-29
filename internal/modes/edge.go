@@ -12,16 +12,18 @@ import (
 // EdgeInput describes the mechanical state after an immediate holding override.
 // Only the normal mode loop may schedule its automatic return.
 type EdgeInput struct {
-	ChatSessionID string    `json:"-"`
-	AfterSeq      int64     `json:"-"`
-	PressedAt     time.Time `json:"-"`
-	TempoOnly     bool      `json:"tempo_only,omitempty"`
-	PreviousSpeed int       `json:"previous_speed_percent"`
-	HoldingSpeed  int       `json:"holding_speed_percent"`
-	SpeedMin      int       `json:"speed_min_percent"`
-	SpeedMax      int       `json:"resume_speed_max_percent"`
-	RangeMin      int       `json:"holding_range_min_percent"`
-	RangeMax      int       `json:"holding_range_max_percent"`
+	NextNote       *EdgeNote `json:"-"`
+	ScopedFeedback bool      `json:"-"`
+	ChatSessionID  string    `json:"-"`
+	AfterSeq       int64     `json:"-"`
+	PressedAt      time.Time `json:"-"`
+	TempoOnly      bool      `json:"tempo_only,omitempty"`
+	PreviousSpeed  int       `json:"previous_speed_percent"`
+	HoldingSpeed   int       `json:"holding_speed_percent"`
+	SpeedMin       int       `json:"speed_min_percent"`
+	SpeedMax       int       `json:"resume_speed_max_percent"`
+	RangeMin       int       `json:"holding_range_min_percent"`
+	RangeMax       int       `json:"holding_range_max_percent"`
 }
 
 // EdgeDecision chooses a bounded duration and return, never raw device commands.
@@ -41,6 +43,12 @@ func (d EdgeDecision) Validate(input EdgeInput) error {
 
 // EdgeStatus is the backend-owned holding control snapshot.
 type EdgeStatus struct {
+	ID              string    `json:"id,omitempty"`
+	HoldingPace     int       `json:"holding_pace,omitempty"`
+	PreviousPace    int       `json:"previous_pace,omitempty"`
+	MinimumPace     int       `json:"min_pace,omitempty"`
+	MaximumPace     int       `json:"max_pace,omitempty"`
+	TempoOnly       bool      `json:"tempo_only,omitempty"`
 	ChatSessionID   string    `json:"-"`
 	PressedAt       time.Time `json:"-"`
 	Active          bool      `json:"active"`
@@ -52,6 +60,9 @@ type EdgeStatus struct {
 }
 
 type edgeState struct {
+	remaining   time.Duration
+	turnID      uint64
+	editing     bool
 	status      EdgeStatus
 	previous    motion.MotionTarget
 	holding     motion.MotionTarget
@@ -77,8 +88,32 @@ func (m *Manager) ActivateEdge(ctx context.Context) (Status, error) {
 
 // ActivateChatEdge binds observations to the conversation active at the press.
 func (m *Manager) ActivateChatEdge(ctx context.Context, sessionID string, afterSeq int64) (Status, error) {
+	return m.ActivateScopedEdge(ctx, sessionID, afterSeq, false)
+}
+
+// ActivateScopedEdge consumes an explicit next-press note only after a fresh
+// hold has been accepted. Repeated presses only latch the existing hold.
+func (m *Manager) ActivateScopedEdge(ctx context.Context, sessionID string, afterSeq int64, scoped bool) (Status, error) {
 	m.userControlMu.Lock()
 	defer m.userControlMu.Unlock()
+	return m.activateEdgeLocked(ctx, sessionID, afterSeq, scoped, nil)
+}
+
+// EnterEdgeFromChat performs the button action against the motion that the
+// answering model saw, without interrupting its own accepted reply.
+func (m *Manager) EnterEdgeFromChat(ctx context.Context, t *EdgeTurn, seq int64, scoped bool) (Status, error) {
+	m.userControlMu.Lock()
+	defer m.userControlMu.Unlock()
+	m.mu.Lock()
+	valid := m.validEdgeTurnLocked(t) && t.State == "ordinary" && m.edge == nil
+	m.mu.Unlock()
+	if !valid {
+		return m.Status(), ErrEdgeChanged
+	}
+	return m.activateEdgeLocked(ctx, t.session, seq, scoped, t)
+}
+
+func (m *Manager) activateEdgeLocked(ctx context.Context, sessionID string, afterSeq int64, scoped bool, turn *EdgeTurn) (Status, error) {
 	if err := ctx.Err(); err != nil {
 		return m.Status(), err
 	}
@@ -88,6 +123,9 @@ func (m *Manager) ActivateChatEdge(ctx context.Context, sessionID string, afterS
 		return m.Status(), errors.New("start motion before using Edge")
 	}
 	before := engine.Snapshot()
+	if turn != nil && before.PlanID != turn.PlanID {
+		return m.Status(), ErrEdgeChanged
+	}
 	if !before.AllowsMovingHold() {
 		return m.Status(), motion.ErrEdgeUnavailable
 	}
@@ -97,8 +135,7 @@ func (m *Manager) ActivateChatEdge(ctx context.Context, sessionID string, afterS
 		}
 		return m.Status(), err
 	}
-	settings := m.options.Settings()
-	holding, err := motion.HoldingTarget(before, settings)
+	holding, input, err := m.holdingEntry(before, sessionID, scoped)
 	if err != nil {
 		return m.Status(), err
 	}
@@ -122,13 +159,16 @@ func (m *Manager) ActivateChatEdge(ctx context.Context, sessionID string, afterS
 	m.speech.deadline, m.speech.waitingID = time.Time{}, ""
 	automatic := m.loop.mode == ModeAutopilot && m.options.DecideEdge != nil
 	e := &edgeState{status: EdgeStatus{Active: true, Phase: "applying", Automatic: automatic}, previous: cloneTarget(before.Target), holding: holding, keepalive: keepalive, chatVersion: m.chat.version}
-	e.input = edgeInput(before, holding, settings.SpeedMinPercent, settings.SpeedMaxPercent)
+	e.input = input
 	e.input.ChatSessionID, e.input.AfterSeq, e.input.PressedAt = sessionID, afterSeq, m.options.Now()
 	e.status.ChatSessionID, e.status.PressedAt = sessionID, e.input.PressedAt
+	e.status.ID = e.input.PressedAt.UTC().Format(time.RFC3339Nano)
+	e.status.HoldingPace, e.status.PreviousPace = input.HoldingSpeed, input.PreviousSpeed
+	e.status.MinimumPace, e.status.MaximumPace, e.status.TempoOnly = input.SpeedMin, input.SpeedMax, input.TempoOnly
 	m.edge = e
 	m.events.decisionSource = "edge_hold"
 	m.mu.Unlock()
-	if m.options.EdgeAdmitted != nil {
+	if turn == nil && m.options.EdgeAdmitted != nil {
 		m.options.EdgeAdmitted()
 	}
 	state, err := engine.ApplyTargetIfCurrent(ctx, holding, "edge_hold", before.PlanID)
@@ -144,6 +184,29 @@ func (m *Manager) ActivateChatEdge(ctx context.Context, sessionID string, afterS
 	}
 	m.mu.Unlock()
 	return m.Status(), err
+}
+
+func (m *Manager) holdingEntry(before motion.ActiveMotionState, session string, scoped bool) (motion.MotionTarget, EdgeInput, error) {
+	settings := m.options.Settings()
+	holding, err := motion.HoldingTarget(before, settings)
+	if err != nil {
+		return holding, EdgeInput{}, err
+	}
+	in := edgeInput(before, holding, settings.SpeedMinPercent, settings.SpeedMaxPercent)
+	in.ScopedFeedback = scoped
+	if scoped {
+		in.NextNote = m.EdgeNote(session)
+	}
+	if n := in.NextNote; n != nil && n.EntryPace > 0 {
+		holding, err = motion.FitHoldingEntry(holding, max(in.SpeedMin, min(in.SpeedMax, n.EntryPace)), settings, before.Perceptual)
+		if err == nil {
+			in.HoldingSpeed = holding.SpeedPercent
+			if holding.TempoOnly {
+				in.HoldingSpeed = holding.Tempo.LevelPercent
+			}
+		}
+	}
+	return holding, in, err
 }
 
 func (m *Manager) finishEdgeApplyLocked(ctx context.Context, e *edgeState, previousPlan string, generation uint64, state motion.ActiveMotionState, err error) {
@@ -172,6 +235,11 @@ func (m *Manager) finishEdgeApplyLocked(ctx context.Context, e *edgeState, previ
 		return
 	}
 	e.applied, e.planID = true, state.PlanID
+	m.edgeSession = e.input.ChatSessionID
+	if e.input.NextNote != nil {
+		m.nextEdgeNote = nil
+	}
+	e.status.ID = state.PlanID
 	e.status.Phase = "holding"
 	if m.loop.generation != generation {
 		m.suspendEdgeLocked("The session changed. Resume when ready.")
@@ -206,6 +274,7 @@ func (m *Manager) suspendEdgeLocked(message string) {
 		return
 	}
 	m.edge.status.Automatic = false
+	m.edge.turnID, m.edge.remaining = 0, 0
 	m.edge.status.Phase, m.edge.status.Message = "holding", message
 	m.edge.resumeAt, m.edge.status.ResumeAt = time.Time{}, ""
 }
@@ -239,7 +308,7 @@ func (m *Manager) tickEdge(ctx context.Context) bool {
 		m.mu.Unlock()
 		return true
 	}
-	if !e.applied || state.Paused || m.user.paused || m.chat.pending || m.chat.activity {
+	if !e.applied || e.editing || e.status.Phase == "clarifying" || state.Paused || m.user.paused || m.chat.pending || m.chat.activity {
 		m.mu.Unlock()
 		return true
 	}
@@ -295,10 +364,24 @@ func (m *Manager) planEdgeReturn(ctx context.Context, e *edgeState, generation u
 
 // ResumeEdge returns to the saved motion without starting a stopped device.
 func (m *Manager) ResumeEdge(ctx context.Context) (Status, error) {
+	return m.ResumeEdgeFor(ctx, "")
+}
+
+// ResumeEdgeFor returns only the hold identified by the displayed control.
+func (m *Manager) ResumeEdgeFor(ctx context.Context, id string) (Status, error) {
+	m.userControlMu.Lock()
+	defer m.userControlMu.Unlock()
 	m.mu.Lock()
 	e, generation := m.edge, m.loop.generation
+	valid := e != nil && e.applied && !m.user.paused && (id == "" || id == e.status.ID) && ctx.Err() == nil
 	m.mu.Unlock()
-	return m.resumeEdge(ctx, e, generation, false)
+	if !valid {
+		return m.Status(), ErrEdgeChanged
+	}
+	if m.options.EdgeAdmitted != nil {
+		m.options.EdgeAdmitted()
+	}
+	return m.resumeEdgeLocked(ctx, e, generation, false)
 }
 
 func (m *Manager) resumeEdge(ctx context.Context, expected *edgeState, generation uint64, automatic bool) (Status, error) {
@@ -310,6 +393,10 @@ func (m *Manager) resumeEdge(ctx context.Context, expected *edgeState, generatio
 		m.userControlMu.Lock()
 	}
 	defer m.userControlMu.Unlock()
+	return m.resumeEdgeLocked(ctx, expected, generation, automatic)
+}
+
+func (m *Manager) resumeEdgeLocked(ctx context.Context, expected *edgeState, generation uint64, automatic bool) (Status, error) {
 	m.mu.Lock()
 	if expected == nil || m.edge != expected || generation != m.loop.generation || !expected.applied || m.user.paused || (automatic && !expected.status.Automatic) {
 		m.mu.Unlock()
@@ -341,6 +428,7 @@ func (m *Manager) resumeEdge(ctx context.Context, expected *edgeState, generatio
 	}
 	state, err := engine.ApplyTargetIfCurrent(operation, target, "edge_resume", planID)
 	m.mu.Lock()
+	returned := m.edge == e && err == nil
 	if m.edge == e {
 		if err == nil {
 			m.edge = nil
@@ -352,6 +440,17 @@ func (m *Manager) resumeEdge(ctx context.Context, expected *edgeState, generatio
 		}
 	}
 	m.mu.Unlock()
+	if returned {
+		event := "edge_returned_manually"
+		if automatic {
+			event = "edge_returned_automatically"
+		}
+		pace := target.SpeedPercent
+		if target.TempoOnly && target.Tempo != nil {
+			pace = target.Tempo.LevelPercent
+		}
+		m.trace(ModeAutopilot, event, &diagnostics.MotionTracePlanner{Mode: ModeAutopilot, Event: event, SpeedPercent: pace, DurationMillis: m.options.Now().Sub(e.input.PressedAt).Milliseconds()}, "")
+	}
 	return m.Status(), err
 }
 
@@ -417,7 +516,7 @@ func (m *Manager) adoptEdgeReturnLocked(e *edgeState, state motion.ActiveMotionS
 func (m *Manager) reconcileEdge() {
 	m.mu.Lock()
 	expected := m.edge
-	if expected == nil || !expected.applied || m.user.paused {
+	if expected == nil || !expected.applied || expected.editing || m.user.paused {
 		m.mu.Unlock()
 		return
 	}
@@ -433,11 +532,12 @@ func (m *Manager) reconcileEdge() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e := m.edge
-	if e != expected || e.planID != planID || m.loop.generation != generation || m.user.paused || state.Paused {
+	if e != expected || e.editing || e.planID != planID || m.loop.generation != generation || m.user.paused || state.Paused {
 		return
 	}
 	if !state.Running {
 		m.edge, m.chat.target, m.chat.keepalive = nil, nil, false
+		m.edgeSession, m.nextEdgeNote = "", nil
 		m.user.stopped = true
 		m.cancelOperationLocked()
 		return
@@ -447,6 +547,10 @@ func (m *Manager) reconcileEdge() {
 	}
 	if state.Target.Source == "edge" {
 		e.planID, e.holding = state.PlanID, cloneTarget(state.Target)
+		e.status.HoldingPace = state.Target.SpeedPercent
+		if state.Target.TempoOnly && state.Target.Tempo != nil {
+			e.status.HoldingPace = state.Target.Tempo.LevelPercent
+		}
 		m.suspendEdgeLocked("Hold updated. Choose Return when ready.")
 	} else {
 		m.edge = nil

@@ -102,7 +102,8 @@ func TestLiveEdgeConversation(t *testing.T) {
 	}
 	events, _ := qualityChat(t, s, "Change the current pace to 42 percent now. Keep the same range.")
 	state := qualityState(s)
-	rows = append(rows, map[string]any{"case": "current_edit", "pass": events.deliveredReply() && !events.Repaired && state.Target.SpeedPercent == 42, "reply": events.Reply, "action": events.Action, "pace": state.Target.SpeedPercent})
+	period, positions := edgeReviewCurve(s, state)
+	rows = append(rows, map[string]any{"case": "current_edit", "pass": events.deliveredReply() && !events.Repaired && state.Target.SpeedPercent == 42, "reply": events.Reply, "action": events.Action, "pace": state.Target.SpeedPercent, "period": period, "positions": positions})
 	qualityChat(t, s, "Stop.")
 	if qualityState(s).Running {
 		t.Fatal("still running after Stop")

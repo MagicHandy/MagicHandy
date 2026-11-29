@@ -31,7 +31,7 @@ describe("EdgeButton", () => {
     app.state.motion.engine.still_hold = true;
     view.rerender(<EdgeButton />);
     expect(screen.getByRole("status")).toHaveTextContent("Holding still");
-    fireEvent.click(screen.getByRole("button", { name: "Return" }));
+    fireEvent.click(screen.getByRole("button", { name: "Resume hold" }));
     await waitFor(() => expect(api.resumeStillHold).toHaveBeenCalledTimes(1));
   });
   beforeEach(() => {
@@ -41,20 +41,20 @@ describe("EdgeButton", () => {
   });
   it("submits once and waits for backend holding state", async () => {
     const view = render(<EdgeButton />);
-    fireEvent.click(screen.getByRole("button", { name: "Edge — gentle hold" }));
+    fireEvent.click(screen.getByRole("button", { name: "Moving hold" }));
     await waitFor(() => expect(app.refresh).toHaveBeenCalled());
     expect(api.activateEdge).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: "Return" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Return to previous" })).toBeNull();
     app.state.modes.edge_hold = { active: true, phase: "holding", automatic: true };
     view.rerender(<EdgeButton />);
     expect(screen.getByRole("status")).toHaveTextContent("Autopilot will resume");
-    fireEvent.click(screen.getByRole("button", { name: "Return" }));
+    fireEvent.click(screen.getByRole("button", { name: "Return to previous" }));
     await waitFor(() => expect(api.resumeEdge).toHaveBeenCalledTimes(1));
   });
   it("uses the manager's ownership for Return and mutes only countdown ticks", () => {
     app.state.motion.engine.edge_phase = "holding";
     const view = render(<EdgeButton />);
-    expect(screen.queryByRole("button", { name: "Return" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Return to previous" })).toBeNull();
     expect(screen.queryByText("Holding until you resume")).toBeNull();
     app.state.modes.edge_hold = { active: true, phase: "holding", automatic: true, resume_in_seconds: 15 };
     view.rerender(<EdgeButton />);
@@ -62,7 +62,7 @@ describe("EdgeButton", () => {
     app.state.motion.engine.edge_phase = "slowing";
     view.rerender(<EdgeButton />);
     expect(screen.getByRole("status")).toHaveAttribute("aria-live", "polite");
-    expect(screen.getByRole("button", { name: "Return" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Return to previous" })).toBeEnabled();
   });
   it("names the still request while waiting for transport confirmation", async () => {
     let finish!: (value: object) => void;
@@ -70,7 +70,7 @@ describe("EdgeButton", () => {
     render(<EdgeButton />);
     fireEvent.click(screen.getByRole("button", { name: "Hold still" }));
     expect(screen.getByRole("status")).toHaveTextContent("Pausing");
-    expect(screen.getByRole("button", { name: "Edge — gentle hold" })).toHaveTextContent("Edge");
+    expect(screen.getByRole("button", { name: "Moving hold" })).toHaveTextContent("Moving hold");
     finish({});
     await waitFor(() => expect(app.refresh).toHaveBeenCalled());
   });
@@ -84,17 +84,17 @@ describe("EdgeButton", () => {
     if (kind === "program") app.state.motion.engine.target = { program_id: "finite" };
     if (["paused", "stopped", "media", "program"].includes(kind)) app.state.motion.engine.edge_allowed = false;
     render(<><EdgeButton /><StopButton /></>);
-    expect(screen.getByRole("button", { name: "Edge — gentle hold" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Moving hold" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Emergency stop all motion" })).toBeEnabled();
   });
   it("keeps Stop usable while an Edge request is pending", async () => {
     let release!: (value: object) => void;
     vi.mocked(api.activateEdge).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
     render(<><EdgeButton /><StopButton /></>);
-    fireEvent.click(screen.getByRole("button", { name: "Edge — gentle hold" }));
-    expect(screen.getByRole("button", { name: "Edge — gentle hold" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Moving hold" }));
+    expect(screen.getByRole("button", { name: "Moving hold" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Emergency stop all motion" }));
     await waitFor(() => expect(api.stopMotion).toHaveBeenCalledTimes(1));
-    release({}); await waitFor(() => expect(screen.getByRole("button", { name: "Edge — gentle hold" })).toBeEnabled());
+    release({}); await waitFor(() => expect(screen.getByRole("button", { name: "Moving hold" })).toBeEnabled());
   });
 });

@@ -12,5 +12,6 @@ export function RemoteEdgeButton({ remote }: { remote: RemoteView }) {
   const unavailable = remote.stale || !session?.alive || sequence === undefined || Boolean(state?.other_account);
   return <EdgeControl className="remote-edge" hold={session?.edge} allowed={Boolean(session?.edge_allowed)} phase={session?.edge_phase} still={session?.still_hold} unavailable={unavailable}
     holdStill={() => api.remoteEdge(sequence ?? 0, true)} resumeStill={() => api.remoteEdgeResume(sequence ?? 0, true)}
-    activate={() => api.remoteEdge(sequence ?? 0)} resume={() => api.remoteEdgeResume(sequence ?? 0)} onSettled={remote.refresh} />;
+    targetPace={session?.target_pace} adjust={(action,id)=>api.remoteAdjustEdge(sequence??0,action,id)}
+    activate={() => api.remoteEdge(sequence ?? 0)} resume={() => session?.edge?.id?api.remoteEdgeResume(sequence??0,false,session.edge.id):api.remoteEdgeResume(sequence??0)} onSettled={remote.refresh} />;
 }

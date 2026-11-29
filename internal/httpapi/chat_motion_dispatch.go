@@ -9,6 +9,9 @@ import (
 )
 
 func (s *Server) dispatchChatMotionStart(ctx context.Context, command *chat.MotionCommand, stopSequence *uint64) (chatMotionDispatch, error) {
+	if activeEdgeBase(ctx) != "" {
+		return s.dispatchChatMotionUpdate(ctx, command)
+	}
 	engine, admission, err := s.motionEngineForStart()
 	if err != nil {
 		return chatMotionDispatch{Action: command.Action}, err

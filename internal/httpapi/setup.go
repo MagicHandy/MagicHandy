@@ -90,12 +90,13 @@ type setupVoiceInstallRequest struct {
 }
 
 type setupPreferencesRequest struct {
-	UILocale      string              `json:"ui_locale"`
-	ChatLocale    string              `json:"chat_locale"`
-	DeviceOwner   string              `json:"device_owner"`
-	HandyModel    string              `json:"handy_model"`
-	ConnectionKey *string             `json:"connection_key,omitempty"`
-	LLM           *config.LLMSettings `json:"llm,omitempty"`
+	EdgeKeyboardPreset string              `json:"edge_keyboard_preset,omitempty"`
+	UILocale           string              `json:"ui_locale"`
+	ChatLocale         string              `json:"chat_locale"`
+	DeviceOwner        string              `json:"device_owner"`
+	HandyModel         string              `json:"handy_model"`
+	ConnectionKey      *string             `json:"connection_key,omitempty"`
+	LLM                *config.LLMSettings `json:"llm,omitempty"`
 }
 
 type setupCompleteRequest struct {
@@ -705,6 +706,14 @@ func (s *Server) handleSetupPreferences(w http.ResponseWriter, r *http.Request) 
 		if request.LLM != nil {
 			current.LLM = *request.LLM
 		}
+		if request.EdgeKeyboardPreset != "" {
+			keyboard := config.DefaultEdgeKeyboard()
+			if current.UI.EdgeKeyboard != nil {
+				keyboard = *current.UI.EdgeKeyboard
+			}
+			keyboard.Preset = request.EdgeKeyboardPreset
+			current.UI.EdgeKeyboard = &keyboard
+		}
 		if request.UILocale != "" {
 			promptSet, _ := config.PromptSetForLocale(request.ChatLocale)
 			current.UI.Locale = request.UILocale
@@ -735,6 +744,9 @@ func (s *Server) handleSetupPreferences(w http.ResponseWriter, r *http.Request) 
 // normalizeSetupPreferences trims the request and rejects values outside the
 // closed choices the wizard offers.
 func normalizeSetupPreferences(request *setupPreferencesRequest) (int, error) {
+	if request.EdgeKeyboardPreset != "" && request.EdgeKeyboardPreset != "numpad" && request.EdgeKeyboardPreset != "compact" {
+		return http.StatusBadRequest, errors.New("unknown Edge keyboard layout")
+	}
 	request.UILocale = strings.TrimSpace(request.UILocale)
 	request.ChatLocale = strings.TrimSpace(request.ChatLocale)
 	request.DeviceOwner = strings.TrimSpace(request.DeviceOwner)

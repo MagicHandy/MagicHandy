@@ -2,12 +2,20 @@
 
 ## Holding control
 
-Edge sits above permanent Stop. A press requests gentler live movement through
-the shared engine. **Hold still** pauses the stream and requires an explicit
-**Return**. A second moving Edge press requests a manual hold. The desktop and
-phone use the backend’s eligibility decision. Vibration-only playback, video
-and finite programs are ineligible. Stop stays reachable for offline and
-read-only clients and while either Edge action is pending.
+The desktop rail and the phone controller keep **Moving hold**, **Hold still**,
+**Gentler** and **Faster** in consistent positions above permanent Stop. Their
+enabled states follow the shared engine. During a moving hold, the pace row
+shows the commanded target. Gentler and Faster adjust it by five percentage
+points within the displayed hold's bounds. **Stay here** cancels automatic
+return. **Return to previous** shows the saved pace and restores that movement.
+During Hold still, **Resume hold** or **Resume motion** identifies exactly
+which layer will run. A pace nudge leaves a still hold paused.
+
+The desktop and phone use the backend’s eligibility decision. Vibration-only
+playback, video and finite programs are ineligible. Stop stays reachable for
+offline and read-only clients and during an outstanding action. Short desktop
+windows scroll the rail contents above Stop. On phones the measured footer
+height reserves room for the live controls and navigation.
 
 The control shows **Edge requested** while previously queued movement may
 still play, **Slowing** during the estimated transition, and the holding
@@ -19,6 +27,30 @@ The phone acts through its own authenticated controller session.
 [Edge measurements](edge-feedback-review.md) · [Phone control](decisions/0055-phone-remote-keepalive-and-edge.md)
 
 ## Setup and settings
+
+Easy setup introduces **Keyboard layout** after **Your Handy** on **Your setup**.
+Custom setup puts it on **Device**. Both default to **Number pad** on a new
+installation, retain an existing choice and offer a collapsed **Preview key
+layout**. Settings → General adds per-action rebinding, optional F/J for Hold
+still, and restore-defaults for the selected preset.
+
+Activate **Session keys** beside the Edge controls to use the shortcuts.
+The raised 5 on a number pad anchors the hand. The left and right keys adjust
+the moving hold. The wide 0 is Stop. Compact uses the arrow cluster.
+
+| Live action | Number pad | Compact keyboard |
+| --- | --- | --- |
+| Moving hold / Stay here | 5 | Down arrow |
+| Hold still | 2 | Up arrow |
+| Gentler / Faster | 4 / 6 | Left / Right arrow |
+| Return one layer | Keypad Enter | Shift + Up arrow |
+| Emergency Stop | 0 | Tap right Ctrl alone |
+
+Escape remains the immediate global Stop. A session binding fires once per
+press. Tapping a modifier alone takes effect on release. A chord, loss of
+focus or a hidden window cancels the pending modifier. Leaving Session keys
+releases the keyboard to the next focused control. Space has no session
+action. Each preset retains its own custom bindings.
 
 Access → Sessions includes an administrator-only Automatic sign-out group.
 A compact native select applies the installation's idle policy immediately:

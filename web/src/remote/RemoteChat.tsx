@@ -4,6 +4,8 @@ import { api } from "../api/client";
 import type { RemoteChatPresence, RemoteState } from "../api/remote-types";
 import type { RemoteDisplayMessage } from "../api/remote-types";
 import { outcomeFor, type RemoteSend } from "./useRemoteCommands";
+import { EdgeNoteView } from "../components/NextEdgeNote";
+import type { NextEdgeNote } from "../api/edge-types";
 
 const SHOWN_MESSAGES = 40;
 // Matches the desktop composer and remote.MaxChatRunes.
@@ -28,11 +30,12 @@ export function RemoteChat({ state, send }: Props) {
       </section>
     );
   }
-  return <RemoteChatSession chat={chat} state={state} send={send} />;
+  return <RemoteChatSession key={chat.session_id} chat={chat} state={state} send={send} />;
 }
 
 function RemoteChatSession({ chat, state, send }: Props & { chat: RemoteChatPresence }) {
   const [messages, setMessages] = useState<RemoteDisplayMessage[]>([]);
+  const [note, setNote] = useState<NextEdgeNote | null>(null);
   const [loadError, setLoadError] = useState("");
   const [draft, setDraft] = useState("");
   const [sent, setSent] = useState<{ id: string; text: string } | null>(null);
@@ -45,12 +48,13 @@ function RemoteChatSession({ chat, state, send }: Props & { chat: RemoteChatPres
     api.remoteMessages(chat.session_id, abort.signal).then((page) => {
       if (abort.signal.aborted) return;
       setMessages(page.messages.slice(-SHOWN_MESSAGES));
+      setNote(page.next_edge_note ?? null);
       setLoadError("");
     }, (reason: unknown) => {
       if (!abort.signal.aborted) setLoadError(reason instanceof Error ? translateKnown(reason.message) : t("Conversation history request failed."));
     });
     return () => abort.abort();
-  }, [chat.session_id, chat.busy, chat.latest_seq, chat.revision]);
+  }, [chat.session_id, chat.busy, chat.latest_seq, chat.revision, state.session?.next_edge_note_seq]);
 
   useEffect(() => {
     const log = logRef.current;
@@ -98,6 +102,11 @@ function RemoteChatSession({ chat, state, send }: Props & { chat: RemoteChatPres
         })}
         {chat.busy && <p className="remote-chat-busy" role="status">{t("The desktop is answering…")}</p>}
       </div>
+      {note && note.seq === state.session?.next_edge_note_seq && <EdgeNoteView note={note}
+        disabled={state.stop_sequence === undefined || !state.session.alive}
+        clear={async () => {
+          if (state.stop_sequence !== undefined) await api.clearEdgeNote(chat.session_id, note.seq, state.stop_sequence);
+        }} />}
       <form
         className="chat-form remote-chat-form"
         onSubmit={(event) => {

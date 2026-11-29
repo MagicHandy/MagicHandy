@@ -1,4 +1,5 @@
 import { t, translateKnown } from "../i18n";
+import { NextEdgeNote } from "./NextEdgeNote";
 // Streaming chat over the server-side shared message log (ADR 0003): history
 // loads from the canonical log, other tabs' messages arrive via the state
 // poll, and this client advances only its own cursor. Keeps near-bottom
@@ -456,6 +457,8 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
           <button type="button" className="btn btn-secondary chat-jump" onClick={jump}>{t("Jump to latest")}</button>
         )}
       </div>
+      {activeChat?.next_edge_note_seq && sessionId ? <NextEdgeNote session={sessionId}
+        seq={activeChat.next_edge_note_seq} disabled={readOnly || !backendOnline} refresh={refresh} /> : null}
       <form
         className="chat-form"
         onSubmit={(e) => {

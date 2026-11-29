@@ -165,11 +165,19 @@ type Session struct {
 	EdgeAllowed  bool      `json:"edge_allowed,omitempty"`
 	EdgePhase    string    `json:"edge_phase,omitempty"`
 	StillHold    bool      `json:"still_hold,omitempty"`
+	TargetPace   int       `json:"target_pace,omitempty"`
+	EdgeNoteSeq  int64     `json:"next_edge_note_seq,omitempty"`
 	Edge         *EdgeHold `json:"edge,omitempty"`
 }
 
 // EdgeHold mirrors the backend-owned Edge holding status.
 type EdgeHold struct {
+	ID              string `json:"id,omitempty"`
+	HoldingPace     int    `json:"holding_pace,omitempty"`
+	PreviousPace    int    `json:"previous_pace,omitempty"`
+	MinimumPace     int    `json:"min_pace,omitempty"`
+	MaximumPace     int    `json:"max_pace,omitempty"`
+	TempoOnly       bool   `json:"tempo_only,omitempty"`
 	Active          bool   `json:"active"`
 	Phase           string `json:"phase"`
 	Automatic       bool   `json:"automatic"`
@@ -182,7 +190,7 @@ func (s *Session) Equal(other *Session) bool {
 	if s == nil || other == nil {
 		return s == other
 	}
-	if s.Alive != other.Alive || s.Running != other.Running || s.Paused != other.Paused || s.EdgeAllowed != other.EdgeAllowed || s.EdgePhase != other.EdgePhase || s.StillHold != other.StillHold {
+	if s.Alive != other.Alive || s.Running != other.Running || s.Paused != other.Paused || s.EdgeAllowed != other.EdgeAllowed || s.EdgePhase != other.EdgePhase || s.StillHold != other.StillHold || s.TargetPace != other.TargetPace || s.EdgeNoteSeq != other.EdgeNoteSeq {
 		return false
 	}
 	if s.Edge == nil || other.Edge == nil {

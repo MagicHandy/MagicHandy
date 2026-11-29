@@ -47,6 +47,13 @@ func (state *MotionContext) edgeInstructions() string {
 		return ""
 	}
 	edge, _ := json.Marshal(state.RecentEdge)
+	if state.RecentEdge.Active == "" {
+		guide := "The selected planner uses mechanical state only. Do not promise it will use feedback."
+		if state.EdgePlannerReadsFeedback {
+			guide = "Feedback explicitly about the NEXT press applies only to that press."
+		}
+		return "Historical Edge record: " + string(edge) + ". The earlier plan may have ended early. Interpret fresh requests against the current live motion. " + guide
+	}
 	if !state.EdgePlannerReadsFeedback {
 		return "The button has already acted. Its recorded settings are " + string(edge) + ". Use these facts for read-back. The selected planner uses mechanical state only. Acknowledge feedback without promising it will be applied to the next press. Change current motion only on an explicit request."
 	}
@@ -87,8 +94,11 @@ func (s EdgeService) complete(ctx context.Context, state EdgeContext, purpose st
 			quoted.WriteString("\n- ")
 			quoted.Write(encoded)
 		}
-		messages[0].Content += " Use the latest applicable human request for the next Edge, including exact seconds and pace within the current bounds. Corrections take priority. A close call or a return that felt too soon calls for more settling time and a gentler return. Unrelated remarks have no bearing. The earlier plan describes what happened, never what you must choose."
-		messages[1].Content += "\nEarlier button record: " + string(previous) + "\nQuoted human remarks, oldest to newest:" + quoted.String()
+		messages[0].Content += " Use the latest applicable human request for the next Edge, including exact seconds and return pace within current bounds. A close call may warrant more settling time or a gentler return. The earlier plan was proposed, and may have ended early. Use your judgment for this press."
+		if feedback.Observation.Kind != "" {
+			messages[1].Content += "\nEarlier button record: " + string(previous)
+		}
+		messages[1].Content += "\nQuoted human remarks, oldest to newest:" + quoted.String()
 	}
 	schema, _ := json.Marshal(map[string]any{"type": "object", "additionalProperties": false, "required": required, "properties": properties})
 	limit := s.MaxTokens
