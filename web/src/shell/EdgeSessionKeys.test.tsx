@@ -209,15 +209,32 @@ describe("Edge keyboard controls", () => {
 
   it("keeps Return in the current run of keypad controls until focus or pointer navigation", () => {
     const action = vi.fn();
-    render(<><EdgeSessionKeys onAction={action} /><button>Start Autopilot</button></>);
+    let canReturn = true;
+    render(<><EdgeSessionKeys onAction={action} canRun={(key) => key !== "return" || canReturn} /><button>Start Autopilot</button></>);
     const other = screen.getByRole("button", { name: "Start Autopilot" });
     reactAct(() => other.focus());
     expect(fireEvent.keyDown(other, { code: "NumpadEnter", key: "Enter" })).toBe(true);
     fireEvent.keyDown(other, { code: "Numpad2", key: "ArrowDown" });
     fireEvent.keyUp(other, { code: "Numpad2", key: "ArrowDown" });
+    fireEvent.wheel(other);
+    fireEvent.keyDown(other, { code: "KeyQ", key: "q" });
+    fireEvent.keyUp(other, { code: "KeyQ", key: "q" });
+    fireEvent.blur(window);
+    fireEvent.focus(window);
     expect(fireEvent.keyDown(other, { code: "NumpadEnter", key: "Enter" })).toBe(false);
+    fireEvent.keyUp(other, { code: "NumpadEnter", key: "Enter" });
+    canReturn = false;
+    // The hold is over. A second tap or repeat must not start Autopilot.
+    expect(fireEvent.keyDown(other, { code: "NumpadEnter", key: "Enter" })).toBe(false);
+    expect(fireEvent.keyDown(other, { code: "NumpadEnter", key: "Enter", repeat: true })).toBe(false);
+    fireEvent.keyUp(other, { code: "NumpadEnter", key: "Enter" });
     expect(action.mock.calls.flat()).toEqual(["still", "return"]);
     fireEvent.pointerDown(other);
+    expect(fireEvent.keyDown(other, { code: "NumpadEnter", key: "Enter" })).toBe(true);
+    fireEvent.keyDown(other, { code: "Numpad2", key: "ArrowDown" });
+    fireEvent.keyUp(other, { code: "Numpad2", key: "ArrowDown" });
+    reactAct(() => screen.getByRole("button", { name: "Edge hotkeys active" }).focus());
+    reactAct(() => other.focus());
     expect(fireEvent.keyDown(other, { code: "NumpadEnter", key: "Enter" })).toBe(true);
   });
 });

@@ -81,17 +81,20 @@ export function EdgeSessionKeys({
     const available = (target: EventTarget | null) =>
       foreground && !document.hidden && !textEntry(target);
     function refresh(target: EventTarget | null) {
-      shortcutTarget = null;
       consumed.clear();
       pressed.clear();
       modifier.current = "";
       setActive(available(target));
     }
-    const focusIn = (event: FocusEvent) => refresh(event.target);
+    function focusChanged(target: EventTarget | null) {
+      if (target !== shortcutTarget) shortcutTarget = null;
+      refresh(target);
+    }
+    const focusIn = (event: FocusEvent) => focusChanged(event.target);
     const focusOut = (event: FocusEvent) => refresh(event.relatedTarget);
     const focus = () => {
       foreground = true;
-      refresh(document.activeElement);
+      focusChanged(document.activeElement);
     };
     const blur = () => {
       foreground = false;
@@ -119,7 +122,6 @@ export function EdgeSessionKeys({
     }
     function down(e: KeyboardEvent) {
       if (skip(e)) {
-        shortcutTarget = null;
         modifier.current = "";
         return;
       }
@@ -141,13 +143,14 @@ export function EdgeSessionKeys({
       }
       modifier.current = "";
       const action = lookup(edgeBinding(e));
-      if (!action) shortcutTarget = null;
-      if (action && latest.current.canRun?.(action) !== false) {
-        e.preventDefault();
-        consumed.add(e.code);
-        // Keep a keypad sequence on the Edge controls even when the last Tab
-        // left focus on another button. A new focus or click restores that
-        // button's native Enter. Emergency Stop always keeps native priority.
+      if (!action) return;
+      const runnable = latest.current.canRun?.(action) !== false;
+      // Once a keypad sequence owns Enter, even an extra tap after the last
+      // Return must not activate a previously focused button.
+      if (!runnable && !(e.code === "NumpadEnter" && e.target === shortcutTarget)) return;
+      e.preventDefault();
+      consumed.add(e.code);
+      if (runnable) {
         shortcutTarget = e.target;
         latest.current.onAction(action);
       }
@@ -161,10 +164,17 @@ export function EdgeSessionKeys({
       const action = lookup(solo);
       if (action && latest.current.canRun?.(action) !== false) {
         e.preventDefault();
+        shortcutTarget = e.target;
         latest.current.onAction(action);
       }
     }
-    const pointerChord = () => { modifier.current = ""; shortcutTarget = null; };
+    const cancelModifier = () => { modifier.current = ""; };
+    const pointerDown = (event: PointerEvent) => {
+      cancelModifier();
+      if (shortcutTarget instanceof Element && event.target instanceof Node && shortcutTarget.contains(event.target)) {
+        shortcutTarget = null;
+      }
+    };
     refresh(document.activeElement);
     document.addEventListener("focusin", focusIn);
     document.addEventListener("focusout", focusOut);
@@ -173,8 +183,8 @@ export function EdgeSessionKeys({
     window.addEventListener("focus", focus);
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
-    window.addEventListener("pointerdown", pointerChord, true);
-    window.addEventListener("wheel", pointerChord, { capture: true, passive: true });
+    window.addEventListener("pointerdown", pointerDown, true);
+    window.addEventListener("wheel", cancelModifier, { capture: true, passive: true });
     return () => {
       modifier.current = "";
       document.removeEventListener("focusin", focusIn);
@@ -184,8 +194,8 @@ export function EdgeSessionKeys({
       window.removeEventListener("focus", focus);
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
-      window.removeEventListener("pointerdown", pointerChord, true);
-      window.removeEventListener("wheel", pointerChord, true);
+      window.removeEventListener("pointerdown", pointerDown, true);
+      window.removeEventListener("wheel", cancelModifier, true);
     };
   }, []);
 

@@ -27,7 +27,10 @@ Private session data was used only for the maintainer's local replay.
 - A queued change to Autopilot timing previously resent a stale value for
   its Edge permission. Timing saves now omit that field. Keyboard tests
   cover Num Lock off in selectors and radio groups, native button activation,
-  and Ctrl-click and Ctrl-scroll.
+  and Ctrl-click and Ctrl-scroll. An extra keypad Return after the last hold
+  ends no longer activates an unrelated button left focused before the hold.
+  Opus 5.5 Max also caught accidental activation after a trackpad scroll.
+  Scrolling now preserves the keypad sequence while cancelling a solo modifier.
 - A failed speculative nudge no longer prevents preparing another choice
   for the same hold. Preloading uses the capability of the model actually
   answering the button. A restarted return planner receives the accepted
