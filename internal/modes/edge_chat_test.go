@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/mapledaemon/MagicHandy/internal/motion"
 )
 
 func TestScopedEdgeKeepsRemainingTimeAndReturnTarget(t *testing.T) {
@@ -112,6 +114,52 @@ func TestEdgeControlsFenceLateChatAndNotes(t *testing.T) {
 	m.NotifyChatActivityComplete(activity)
 	if m.EdgeNote("one") != nil {
 		t.Fatal("Stop retained note")
+	}
+}
+
+func TestEdgeReturnPlannerUsesAcceptedNudgeWhileInitialPlanIsOutstanding(t *testing.T) {
+	m, _, _ := edgeManager(t)
+	m.loop.mode = ModeAutopilot
+	started, interrupted := make(chan struct{}), make(chan struct{})
+	var received EdgeInput
+	m.options.DecideEdge = func(ctx context.Context, input EdgeInput) (EdgeDecision, error) {
+		select {
+		case <-started:
+			received = input
+			return EdgeDecision{HoldSeconds: 40, ResumeSpeed: 30, ResumeStyle: "gentle"}, nil
+		default:
+			close(started)
+			<-ctx.Done()
+			return EdgeDecision{}, ctx.Err()
+		}
+	}
+	var samples []motion.EdgePaceSample
+	m.options.EdgePaceApplied = func(_ string, _ bool, sample motion.EdgePaceSample) {
+		samples = append([]motion.EdgePaceSample{sample}, samples...)
+	}
+	m.options.EdgePaceHistory = func(_ context.Context, session string, _ bool) (string, []motion.EdgePaceSample) {
+		return session, samples
+	}
+	status, err := m.ActivateScopedEdge(t.Context(), "one", 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		defer close(interrupted)
+		m.tickEdge(t.Context())
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("return planning did not start")
+	}
+	if err = applyTestEdgeButton(t, m, status.EdgeHold.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-interrupted
+	m.tickEdge(t.Context())
+	if received.HoldingSpeed != 25 || len(received.PaceFeedback) != 1 || received.PaceFeedback[0] != (motion.EdgePaceSample{Before: 20, After: 25}) {
+		t.Fatalf("planner got pace %d and adjustments %+v", received.HoldingSpeed, received.PaceFeedback)
 	}
 }
 

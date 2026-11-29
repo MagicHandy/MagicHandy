@@ -174,6 +174,7 @@ func (t *CloudRESTTransport) ReadMotionStartupState(ctx context.Context) (Motion
 	}
 
 	return MotionStartupState{
+		AbsoluteInMillimetres:       true,
 		PositionWithinStrokePercent: position * 100,
 		PositionAbsolute:            positionAbsolute,
 		SpeedAbsolute:               speed,

@@ -47,7 +47,7 @@ func TestLiveEdgeActions(t *testing.T) {
 		Case, Action, Reply                            string
 		Before, Pace, Calls                            int
 		Held, Still, Running, Pass, Repaired, Fallback bool
-		Latency, Period                                int64
+		Latency, HandlerMillis, Period                 int64
 		Positions                                      []float64
 		Attempts                                       []qualityAttempt
 	}
@@ -56,12 +56,14 @@ func TestLiveEdgeActions(t *testing.T) {
 		t.Helper()
 		before := qualityState(s)
 		attempt := len(provider.attempts)
+		requested := time.Now()
 		ev, stream := qualityChat(t, s, message)
+		handlerMillis := time.Since(requested).Milliseconds()
 		state := qualityState(s)
 		hold := s.modes.Status().EdgeHold
 		r := sample{Case: label, Action: ev.Action, Reply: ev.Reply, Before: before.Target.SpeedPercent, Pace: state.Target.SpeedPercent,
 			Calls: ev.Diagnostics.ProviderCalls, Held: hold != nil && hold.Active, Still: state.StillHold, Running: state.Running,
-			Repaired: ev.Repaired, Fallback: ev.Fallback, Latency: ev.Diagnostics.RequestMillis}
+			Repaired: ev.Repaired, Fallback: ev.Fallback, Latency: ev.Diagnostics.RequestMillis, HandlerMillis: handlerMillis}
 		r.Attempts = provider.attempts[attempt:]
 		r.Calls = len(r.Attempts)
 		r.Period, r.Positions = edgeReviewCurve(s, state)
@@ -86,10 +88,14 @@ func TestLiveEdgeActions(t *testing.T) {
 		run("clear", "Clear that next Edge note. Keep this hold.", func(r sample) bool { return r.Held && s.modes.EdgeNote(session) == nil })
 		stopSequence := s.stopSequence.Load()
 		run("still", "Pause", func(r sample) bool {
-			return r.Action == "hold_still" && r.Calls == 1 && r.Still && s.stopSequence.Load() == stopSequence
+			return r.Action == "hold_still" && r.Calls == 0 && r.Still && s.stopSequence.Load() == stopSequence
 		})
 		run("still_nudge", "A little faster.", func(r sample) bool { return r.Still })
 		run("resume", "Resume the suspended moving hold now.", func(r sample) bool { return r.Action == "resume_paused" && !r.Still && r.Held && r.Running })
+		run("model_pause", "Keep this session and hold completely still until I ask to resume.", func(r sample) bool {
+			return r.Action == "hold_still" && r.Calls == 1 && r.Still && s.stopSequence.Load() == stopSequence
+		})
+		run("model_resume", "Resume just the moving hold.", func(r sample) bool { return r.Action == "resume_paused" && r.Held && r.Running })
 		run("return", "Leave Edge now and return to the exact motion from before the hold.", func(r sample) bool { return !r.Held && r.Pace == 80 })
 		run("ordinary", "Set the ordinary running pace to exactly 64 percent now.", func(r sample) bool { return !r.Held && r.Pace == 64 })
 		run("reenter", "Enter the moving Edge hold now.", func(r sample) bool { return r.Held && r.Pace < r.Before })

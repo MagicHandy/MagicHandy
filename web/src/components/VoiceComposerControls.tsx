@@ -30,7 +30,10 @@ interface VoiceComposerControlsProps {
   preferences: VoiceInputPreferences;
   stopSequence?: number;
   onActivityChange: (active: boolean) => void;
-  onTranscript: (transcript: string, stopSequence?: number) => Promise<void>;
+  // Handoff ends when the composer accepts the words. Recognition of the
+  // next phrase can start even while the conversation model is answering.
+  onTranscript: (transcript: string, stopSequence?: number) => void | Promise<void>;
+  queuedTranscripts?: number;
   showError: (message: string) => void;
 }
 
@@ -54,6 +57,7 @@ export function VoiceComposerControls({
   stopSequence,
   onActivityChange,
   onTranscript,
+  queuedTranscripts = 0,
   showError,
 }: VoiceComposerControlsProps) {
   const [mode, setMode] = useState<CaptureMode>(normalizeMode(preferences.input_mode));
@@ -73,6 +77,7 @@ export function VoiceComposerControls({
   const [recordingSecondsLeft, setRecordingSecondsLeft] = useState(HOLD_RECORDING_LIMIT_SECONDS);
   const [inputLevel, setInputLevel] = useState(0);
   const [queuedSegments, setQueuedSegments] = useState(0);
+  const queued = queuedSegments + queuedTranscripts;
   const mounted = useRef(true);
   const wantsCapture = useRef(false);
   const recorder = useRef<MediaRecorder | null>(null);
@@ -695,7 +700,7 @@ export function VoiceComposerControls({
         <div className="voice-level" aria-label={t("Microphone level {percent} percent", { percent: Math.round(inputLevel * 100) })}>
           <span style={{ width: `${Math.round(inputLevel * 100)}%` }} />
         </div>
-        {queuedSegments > 0 && <span className="voice-queue-status" role="status">{queuedSegments === 1 ? t("1 phrase queued") : t("{count} phrases queued", { count: queuedSegments })}</span>}
+        {queued > 0 && <span className="voice-queue-status" role="status">{queued === 1 ? t("1 phrase queued") : t("{count} phrases queued", { count: queued })}</span>}
         {microphoneReady && <button type="button" className="voice-release-button" disabled={active} onClick={abortCapture}>{t("Release microphone")}</button>}
       </div>
     </div>

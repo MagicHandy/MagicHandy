@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/mapledaemon/MagicHandy/internal/chat"
 	"github.com/mapledaemon/MagicHandy/internal/chatapp"
@@ -55,16 +54,21 @@ func (s *Server) admitChatTurn(w http.ResponseWriter, r *http.Request, requested
 		writeError(w, http.StatusConflict, err)
 		return "", 0, false
 	}
+	sequence, ok := s.requireChatStopSequence(w, r)
+	return sessionID, sequence, ok
+}
+
+func (s *Server) requireChatStopSequence(w http.ResponseWriter, r *http.Request) (uint64, bool) {
 	if strings.TrimSpace(r.Header.Get(stopSequenceHeader)) == "" {
 		writeError(w, http.StatusConflict, errors.New("chat requires the current Emergency Stop sequence"))
-		return "", 0, false
+		return 0, false
 	}
 	stopSequence, err := s.requestStopSequence(r)
 	if err != nil {
 		writeError(w, http.StatusConflict, err)
-		return "", 0, false
+		return 0, false
 	}
-	return sessionID, stopSequence, true
+	return stopSequence, true
 }
 
 // chatMotionHolder maps a request's motion owner onto the prompt layer.
@@ -118,8 +122,13 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	settings.LLM = settings.LLM.ConversationSettings()
 	// Stop is a global safety action. It must not depend on chat storage, the
 	// selected tab, controller ownership, or an available model.
-	if isChatStopMessage(body.Message) && !s.usesReversibleChatPause(settings, body) {
-		s.handleChatStopFastPath(w, r, body.SessionID, body.Message, settings.LLM)
+	if isChatStopMessage(body.Message) {
+		if s.usesReversibleChatPause(settings, body) {
+			s.handleChatPauseFastPath(w, r, body, settings.LLM)
+		} else {
+			dispatch, err := s.stopFromChat(r.Context())
+			s.writeChatControlReply(w, r, body, settings.LLM, dispatch, err, s.stopSequence.Load())
+		}
 		return
 	}
 	settings, motionHolder := chatTurnSettings(settings, body.MotionOwner)
@@ -552,7 +561,7 @@ func (s *Server) emitChatCompletionResult(ctx context.Context, stopSequence uint
 		return
 	}
 
-	committed, speech, commitErr := s.commitPendingChatReply(ctx, stopSequence, replySeq, result.Response.Reply)
+	committed, commitErr := s.commitPendingChatReply(ctx, stopSequence, replySeq)
 	if commitErr != nil {
 		s.logger.Warn("chat log commit failed", "role", chat.MessageRoleAssistant, "error", commitErr)
 		_ = emit("error", map[string]string{"message": "Chat history is unavailable; the reply was not applied."})
@@ -564,8 +573,21 @@ func (s *Server) emitChatCompletionResult(ctx context.Context, stopSequence uint
 		return
 	}
 	replyCommitted = true
+	return s.applyCommittedChatReply(ctx, stopSequence, emit, result, sessionID)
+}
+
+// Only a committed reply may be spoken or change motion. Report a later
+// interruption without contradicting the message already in the transcript.
+func (s *Server) applyCommittedChatReply(ctx context.Context, stopSequence uint64, emit sseEmitter, result chat.Result, sessionID string) bool {
+	var speech *voice.PendingRequest
+	if result.Response.Motion == nil || result.Response.Motion.Action != chat.MotionActionStop {
+		speech = s.enqueueSpeechAt(ctx, stopSequence, result.Response.Reply)
+	}
 	dispatch, motionErr := s.dispatchCompletedChat(ctx, sessionID, result, stopSequence)
-	if s.chatCanceled(ctx, stopSequence) {
+	// An accepted global Stop invalidates its own turn. Its device result
+	// remains the acknowledgement, including a failed or unconfirmed Stop.
+	globalStop := dispatch.Applied && dispatch.Action == chat.MotionActionStop
+	if !globalStop && s.chatCanceled(ctx, stopSequence) {
 		if speech != nil {
 			s.voice.Worker(voice.RoleTTS).Cancel(speech)
 		}
@@ -573,7 +595,7 @@ func (s *Server) emitChatCompletionResult(ctx context.Context, stopSequence uint
 		// whole-turn cancellation here would contradict what a reload shows.
 		// Only the motion and speech that followed it were canceled.
 		s.emitChatCancellationAt(ctx, stopSequence, emit, true)
-		return
+		return false
 	}
 	if speech != nil {
 		_ = emit("speech", map[string]any{"request_id": speech.ID})
@@ -584,7 +606,7 @@ func (s *Server) emitChatCompletionResult(ctx context.Context, stopSequence uint
 	}
 	if dispatch.Applied || dispatch.Error != "" {
 		if err := emit("motion", dispatch); err != nil {
-			return
+			return false
 		}
 	}
 
@@ -632,15 +654,15 @@ func (s *Server) persistPendingChatCompletion(sessionID string, result chat.Resu
 	return seq, currentMood, diagnostics, err
 }
 
-func (s *Server) commitPendingChatReply(ctx context.Context, stopSequence uint64, seq int64, reply string) (bool, *voice.PendingRequest, error) {
+func (s *Server) commitPendingChatReply(ctx context.Context, stopSequence uint64, seq int64) (bool, error) {
 	if s.chatCanceled(ctx, stopSequence) {
-		return false, nil, nil
+		return false, nil
 	}
 	if err := s.chatLog.CommitPending(seq); err != nil {
-		return false, nil, err
+		return false, err
 	}
 	s.markChatRepairPublished(ctx)
-	return true, s.enqueueSpeechAt(ctx, stopSequence, reply), nil
+	return true, nil
 }
 
 func (s *Server) chatCanceled(ctx context.Context, stopSequence uint64) bool {
@@ -653,7 +675,7 @@ func (s *Server) dispatchChatMotion(ctx context.Context, command *chat.MotionCom
 
 func (s *Server) dispatchChatMotionAt(ctx context.Context, command *chat.MotionCommand, stopSequence *uint64) (chatMotionDispatch, error) {
 	if command != nil && (command.Vibration != nil || command.VibrationLevel != nil || command.Tempo != nil || command.AirSteps != nil ||
-		(command.Action != "" && command.Action != chat.MotionActionNone && command.Action != chat.MotionActionStop)) {
+		(command.Action != "" && command.Action != chat.MotionActionNone)) {
 		release, err := s.beginDeferredMotion(ctx)
 		if err != nil {
 			return chatMotionDispatch{Action: command.Action}, err
@@ -679,6 +701,17 @@ func (s *Server) dispatchChatMotionAt(ctx context.Context, command *chat.MotionC
 // engine admission so a Stop that lands during admission cannot be overtaken
 // by the motion it was meant to prevent.
 func (s *Server) dispatchChatMotionLocked(ctx context.Context, command *chat.MotionCommand, stopSequence *uint64) (chatMotionDispatch, error) {
+	if command != nil && command.Action == chat.MotionActionStop {
+		// A model proposal is still bound to its turn. Only a fresh exact user
+		// Stop bypasses motion admission and an expired controller generation.
+		if err := ctx.Err(); err != nil {
+			return chatMotionDispatch{Action: chat.MotionActionStop}, err
+		}
+		if stopSequence != nil && s.chatCanceled(ctx, *stopSequence) {
+			return chatMotionDispatch{Action: chat.MotionActionStop}, errors.New("the Stop proposal was superseded")
+		}
+		return s.stopFromChat(ctx)
+	}
 	if result, handled, err := s.dispatchChatScalars(ctx, command, stopSequence); handled {
 		return result, err
 	}
@@ -694,26 +727,6 @@ func (s *Server) dispatchChatMotionLocked(ctx context.Context, command *chat.Mot
 		return s.dispatchChatMotionStart(ctx, command, stopSequence)
 	case chat.MotionActionTarget, chat.MotionActionUpdate:
 		return s.dispatchChatMotionUpdate(ctx, command)
-	case chat.MotionActionStop:
-		// A chat stop is a user stop: modes end and keepalive stands down.
-		finishModeStop := func() {}
-		if s.modes != nil {
-			s.modes.NotifyChatStop()
-			finishModeStop = s.modes.BeginUserStop()
-		}
-		defer finishModeStop()
-		// Keep no-engine transport Stop and engine Stop serialized against new
-		// engine admission. The global Stop epoch was already advanced by the
-		// deterministic fast path before this lock can wait.
-		releaseOwner := s.motion.life.Hold()
-		defer releaseOwner()
-		engine := s.currentMotionEngine()
-		if engine == nil {
-			_, err := s.stopSelectedTransport(ctx, "chat_stop_no_engine")
-			return chatMotionDispatch{Applied: true, Action: command.Action}, err
-		}
-		state, err := engine.Stop(ctx, "chat_stop")
-		return chatMotionDispatch{Applied: true, Action: command.Action, Engine: state}, err
 	default:
 		return chatMotionDispatch{Action: command.Action}, fmt.Errorf("unsupported motion action %q", command.Action)
 	}
@@ -843,62 +856,6 @@ func (s *Server) notifyChatTarget(generation uint64, target motion.MotionTarget)
 	if s.modes != nil {
 		s.modes.NotifyChatTarget(generation, target)
 	}
-}
-
-func (s *Server) handleChatStopFastPath(w http.ResponseWriter, r *http.Request, requestedSessionID string, message string, settings config.LLMSettings) {
-	finishInvalidation, _ := s.invalidateWorkForStop("chat_stop", r.Context())
-	defer finishInvalidation()
-	command := &chat.MotionCommand{Action: chat.MotionActionStop}
-	stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
-	dispatch, motionErr := s.dispatchChatMotion(stopCtx, command)
-	stopCancel()
-	reply := chatStopReply(settings.PromptSet)
-	diagnostics := chat.MessageDiagnostics{
-		Source: "deterministic_stop", Provider: settings.Provider, Model: settings.Model,
-		MotionAction: chat.MotionActionStop,
-	}
-	// Device Stop has completed or timed out before entering conversation storage.
-	record, historyErr := s.chatWorkspace.RecordStoppedReply(requestedSessionID, message, reply,
-		clientIDFromRequest(r), chatVoiceLevel(settings.ChatVoice) != chat.VoiceUtility, diagnostics)
-	if historyErr != nil {
-		s.logger.Warn("deterministic Stop chat history unavailable", "error", historyErr)
-	}
-	sessionID, userSeq, replySeq := record.SessionID, record.UserSeq, record.ReplySeq
-	diagnostics = record.Diagnostics
-	setSSEHeaders(w)
-	emit := s.clientChatEmitter(w, r)
-	if err := emit("status", map[string]any{
-		"state":         "deterministic_stop",
-		"provider":      settings.Provider,
-		"model":         settings.Model,
-		"session_id":    sessionID,
-		"user_seq":      userSeq,
-		"current_mood":  diagnostics.Mood,
-		"stop_sequence": s.stopSequence.Load(),
-	}); err != nil {
-		return
-	}
-	if err := emit("message", map[string]any{
-		"reply":             reply,
-		"repaired":          false,
-		"initial_malformed": false,
-		"motion":            command,
-		"current_mood":      diagnostics.Mood,
-		"diagnostics":       diagnostics,
-		"seq":               replySeq,
-	}); err != nil {
-		return
-	}
-	if motionErr != nil {
-		dispatch.Error = s.safeMotionErrorMessage(motionErr)
-		s.logger.Warn("chat deterministic stop failed", "error", dispatch.Error)
-	}
-	if err := emit("motion", dispatch); err != nil {
-		return
-	}
-	_ = emit("done", map[string]any{
-		"ok": motionErr == nil,
-	})
 }
 
 func (s *Server) deletePendingChatReply(seq int64) {
@@ -1277,58 +1234,6 @@ func chatReactionStyle(style string) chat.ReactionStyle {
 		return chat.StyleTeasing
 	default:
 		return chat.StyleNeutral
-	}
-}
-
-func isChatStopMessage(message string) bool {
-	normalized := normalizedChatControl(message)
-	switch normalized {
-	case "pause", "pause motion", "pause the motion", "pausa", "pausa el movimiento", "pause o movimento", "暂停", "暂停运动", "一時停止":
-		return true
-	}
-	return isTerminalChatStop(normalized)
-}
-
-func normalizedChatControl(message string) string {
-	normalized := strings.ToLower(strings.TrimSpace(message))
-	normalized = strings.Join(strings.FieldsFunc(normalized, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
-	}), " ")
-	normalized = strings.TrimSuffix(normalized, " right now")
-	normalized = strings.TrimSuffix(normalized, " now")
-	return normalized
-}
-
-func isTerminalChatStop(normalized string) bool {
-	switch normalized {
-	case "stop", "stop motion", "stop the motion",
-		"end", "end motion", "end the motion", "emergency stop", "please stop", "stop please",
-		"please stop motion", "please stop the motion", "stop motion please", "stop the motion please", "stop everything",
-		"stop moving", "please stop moving", "stop the device", "turn motion off", "turn off motion", "enough", "that s enough", "thats enough",
-		"para", "detén", "deten", "detener", "detén el movimiento", "deten el movimiento", "detener el movimiento", "para el movimiento", "detener todo",
-		"parada de emergencia", "por favor detén el movimiento",
-		"pare", "parar", "pare o movimento", "parar o movimento", "parar tudo",
-		"parada de emergência", "por favor pare o movimento",
-		"停止", "停止运动", "全部停止", "停下", "停下运动", "紧急停止", "请停止运动",
-		"止めて", "動きを止めて", "モーションを止めて", "モーションを停止", "停止して", "すべて停止", "緊急停止", "動きを止めてください":
-		return true
-	default:
-		return false
-	}
-}
-
-func chatStopReply(promptSet string) string {
-	switch promptSet {
-	case chat.PromptSetIDSpanish:
-		return "Deteniendo el movimiento."
-	case chat.PromptSetIDPortugueseBrazil:
-		return "Parando o movimento."
-	case chat.PromptSetIDSimplifiedChinese:
-		return "正在停止运动。"
-	case chat.PromptSetIDJapanese:
-		return "モーションを停止します。"
-	default:
-		return "Stopping motion."
 	}
 }
 

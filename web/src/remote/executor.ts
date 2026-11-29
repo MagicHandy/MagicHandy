@@ -6,6 +6,7 @@
 
 import type { RemoteChatPresence, RemoteClaim, RemoteCommand, RemoteOutcome, RemotePresence, RemoteVideoPresence } from "../api/remote-types";
 import type { MessageKey } from "../i18n";
+import { immediateChatControl } from "../util/chat-control";
 import type { VideoPlayerHandle } from "../media/playbackController";
 import type { MotionSource } from "../videos/motionSource";
 import { videoRoute } from "../videos/route";
@@ -287,7 +288,7 @@ export class RemoteExecutor {
     const text = command.text?.trim() ?? "";
     if (!chat) return failure(REMOTE_OUTCOMES.noChat);
     if (command.session_id !== chat.sessionId) return failure(REMOTE_OUTCOMES.chatUnavailable);
-    if (chat.busy) return failure(REMOTE_OUTCOMES.chatBusy);
+    if (chat.busy && !immediateChatControl(text)) return failure(REMOTE_OUTCOMES.chatBusy);
     if (!chat.ready || !text) return failure(REMOTE_OUTCOMES.chatUnavailable);
     return chat.send(text, command.stop_sequence) ? done : failure(REMOTE_OUTCOMES.chatUnavailable);
   }

@@ -125,6 +125,9 @@ type PlaybackStartTimeProvider interface {
 // The absolute fields share one device coordinate system and are authoritative
 // for reconstructing full-travel position, independent of semantic direction.
 type MotionStartupState struct {
+	// AbsoluteInMillimetres identifies calibrated linear units suitable for
+	// display. Other owners can use their native units for startup alignment.
+	AbsoluteInMillimetres       bool
 	PositionWithinStrokePercent float64
 	PositionAbsolute            float64
 	SpeedAbsolute               float64

@@ -3,7 +3,7 @@ import { motionPhase } from "../state/motion-phase";
 // mix. It says what plays, who chose it, one pace or tempo bar, and which
 // devices take part, from the backend snapshot only. Controls live elsewhere;
 // every value is a commanded estimate, never a measurement.
-import { isHandy, playbackDevices } from "../api/devices";
+import { isHandy, playbackDevices, playsPositions } from "../api/devices";
 import type { EngineSnapshot, PublicSettings } from "../api/types";
 import { useDeviceContext, useDeviceWatch } from "../devices/runtime";
 import type { DeviceContext } from "../devices/types";
@@ -15,6 +15,7 @@ import { routineName, showsTempo, tempoModeLabel } from "./TempoReadout";
 import { StartupRecoveryNotice } from "./StartupRecoveryNotice";
 import { showsVibration } from "./VibrationReadout";
 import { visualizerDeviceFor } from "./visualizer/device";
+import { physicalStrokePosition } from "./visualizer/useStrokePlayback";
 
 type PlayState = "playing" | "paused" | "starting" | "stopping" | "stopped" | "unavailable";
 
@@ -61,7 +62,11 @@ function stateLabel(state: PlayState): string {
 
 function sourceLabel(engine: EngineSnapshot | undefined, autopilot: boolean): string | undefined {
   if (!engine?.running && !engine?.paused) return undefined;
-  if (engine?.target?.source === "edge") return t("Edge hold");
+  if (engine?.target?.source === "edge") {
+    if (engine.edge_phase === "queued") return t("Edge requested");
+    if (engine.edge_phase === "slowing") return t("Slowing");
+    return t("Edge hold");
+  }
   if (autopilot) return t("Autopilot is choosing");
   switch (engine?.target?.source) {
     case "chat": return t("From chat");
@@ -86,7 +91,11 @@ function deviceName(id: string, settings: PublicSettings | undefined): string {
 }
 
 function deviceLines(engine: EngineSnapshot | undefined, settings: PublicSettings | undefined, ctx: DeviceContext, tempo: boolean, running: boolean): DeviceLine[] {
-  const position = engine?.current_sample?.position_percent;
+  const sample = engine?.current_sample?.position_percent;
+  const bounds = engine?.settings;
+  const position = sample === undefined ? undefined : physicalStrokePosition(
+    sample, bounds?.stroke_min_percent ?? 0, bounds?.stroke_max_percent ?? 100, bounds?.reverse_direction === true,
+  );
   return playbackDevices(settings?.device).map((id) => {
     const name = deviceName(id, settings);
     if (engine?.linked_session?.retired_devices.includes(id)) return { id, name, value: t("Unavailable") };
@@ -102,6 +111,7 @@ function deviceLines(engine: EngineSnapshot | undefined, settings: PublicSetting
       return { id, name, value: running ? t("{n}%", { n: Math.round(level) }) : "–" };
     }
     if (id === "coyote") return { id, name, value: running ? t("follows") : "–" };
+    if (id === "autoblow" && engine?.stroke_direction_transition) return { id, name, value: "–" };
     return { id, name, value: running && position !== undefined ? t("{n}%", { n: Math.round(position) }) : "–" };
   });
 }
@@ -169,7 +179,13 @@ export function useNowPlaying(): NowPlayingView {
   view.meterLabel = t("Pace: {percent}%", { percent: view.level });
   const min = Math.max(0, Math.min(100, engine?.settings?.stroke_min_percent ?? 0));
   const max = Math.max(min, Math.min(100, engine?.settings?.stroke_max_percent ?? 100));
-  view.stroke = { min, max, position: running ? engine?.current_sample?.position_percent : undefined };
+  const positionOutput = playbackDevices(settings?.device).some(id => playsPositions(id) &&
+    !engine?.linked_session?.retired_devices.includes(id) && !engine?.linked_session?.idle_devices?.includes(id));
+  if (positionOutput) {
+    const sample = engine?.current_sample?.position_percent;
+    view.stroke = { min, max, position: running && sample !== undefined
+      ? physicalStrokePosition(sample, min, max, engine?.settings?.reverse_direction === true) : undefined };
+  }
   if (pace) {
     view.details = pace.limited && pace.limiters?.length
       ? t("Effective pace {effective}% of {requested}% asked; limited by {limiters}.", { effective: Math.round(pace.effective_percent), requested: Math.round(pace.requested_percent), limiters: pace.limiters.join(", ").replaceAll("_", " ") })
@@ -182,7 +198,7 @@ export function useNowPlaying(): NowPlayingView {
 function PositionGraphic() {
   const motion = useMotionState();
   const { state } = useAppState();
-  return <MotionVisualizer motion={motion} graphicOnly device={visualizerDeviceFor(state?.settings)} />;
+  return <MotionVisualizer motion={motion} graphicOnly device={visualizerDeviceFor(state?.settings, motion?.engine?.linked_session)} />;
 }
 
 function StateDot({ state }: { state: PlayState }) {

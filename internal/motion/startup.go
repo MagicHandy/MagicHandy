@@ -91,13 +91,13 @@ func (e *Engine) prepareMotionStartup(ctx context.Context, runEpoch uint64, pref
 			return err
 		}
 		for _, participant := range group.MotionStartupParticipants() {
-			if err := e.prepareMotionStartupOwner(ctx, runEpoch, prefix+"_"+participant.ID, participant.Transport); err != nil {
+			if err := e.prepareMotionStartupOwner(ctx, runEpoch, prefix+"_"+participant.ID, participant.ID, participant.Transport); err != nil {
 				return fmt.Errorf("%s: %w", participant.Label, err)
 			}
 		}
 		return nil
 	}
-	return e.prepareMotionStartupOwner(ctx, runEpoch, prefix, e.transport)
+	return e.prepareMotionStartupOwner(ctx, runEpoch, prefix, "primary", e.transport)
 }
 
 func startupTransport(fallback transport.Transport, owners []transport.Transport) transport.Transport {
@@ -107,7 +107,7 @@ func startupTransport(fallback transport.Transport, owners []transport.Transport
 	return fallback
 }
 
-func (e *Engine) prepareMotionStartupOwner(ctx context.Context, runEpoch uint64, prefix string, owner transport.Transport) error {
+func (e *Engine) prepareMotionStartupOwner(ctx context.Context, runEpoch uint64, prefix, deviceID string, owner transport.Transport) error {
 	provider, ok := owner.(transport.MotionStartupStateProvider)
 	if !ok {
 		return e.setStrokeWindow(ctx, runEpoch, prefix+"_stroke_window", false, owner)
@@ -120,7 +120,7 @@ func (e *Engine) prepareMotionStartupOwner(ctx context.Context, runEpoch uint64,
 	if err != nil {
 		return err
 	}
-	profile, err := e.buildStartupMotionProfile(runEpoch, state, owner)
+	profile, err := e.buildStartupMotionProfile(runEpoch, state, deviceID, owner)
 	if err != nil {
 		return err
 	}
@@ -276,7 +276,7 @@ func (e *Engine) readStationaryStartupState(
 	return transport.MotionStartupState{}, fmt.Errorf("%w: %w", ErrStartupArrival, errStartupMoving)
 }
 
-func (e *Engine) buildStartupMotionProfile(runEpoch uint64, state transport.MotionStartupState, owners ...transport.Transport) (startupMotionProfile, error) {
+func (e *Engine) buildStartupMotionProfile(runEpoch uint64, state transport.MotionStartupState, deviceID string, owner transport.Transport) (startupMotionProfile, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := e.validateRunLocked(runEpoch); err != nil {
@@ -310,7 +310,8 @@ func (e *Engine) buildStartupMotionProfile(runEpoch uint64, state transport.Moti
 	// Arrival must match the point the owner can encode in the temporary
 	// window. Keep the semantic point and lead-in timing unchanged; quantizing
 	// early would discard precision for other owners and alter authored motion.
-	commandedFullPercent := e.startupCommandFullPercent(targetSemantic, union, owners...)
+	commandedFullPercent := e.startupCommandFullPercent(targetSemantic, union, owner)
+	e.rememberStrokeCalibrationLocked(deviceID, state, calibration)
 	delta := math.Abs(targetFullPercent - observedFullPercent)
 	return startupMotionProfile{
 		settings:              settings,
@@ -318,7 +319,7 @@ func (e *Engine) buildStartupMotionProfile(runEpoch uint64, state transport.Moti
 		currentFullPercent:    currentFullPercent,
 		targetFullPercent:     commandedFullPercent,
 		targetAbsolute:        calibration.absoluteAt(commandedFullPercent),
-		mainTargetFullPercent: e.startupCommandFullPercent(first, settings, owners...),
+		mainTargetFullPercent: e.startupCommandFullPercent(first, settings, owner),
 		finalMinAbsolute:      calibration.absoluteAt(float64(settings.MinPercent)),
 		finalMaxAbsolute:      calibration.absoluteAt(float64(settings.MaxPercent)),
 		fullTravelAbsolute:    calibration.fullTravelAbsolute,

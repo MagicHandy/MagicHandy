@@ -6,6 +6,7 @@ import type { RemoteDisplayMessage } from "../api/remote-types";
 import { outcomeFor, type RemoteSend } from "./useRemoteCommands";
 import { EdgeNoteView } from "../components/NextEdgeNote";
 import type { NextEdgeNote } from "../api/edge-types";
+import { immediateChatControl } from "../util/chat-control";
 
 const SHOWN_MESSAGES = 40;
 // Matches the desktop composer and remote.MaxChatRunes.
@@ -71,7 +72,7 @@ function RemoteChatSession({ chat, state, send }: Props & { chat: RemoteChatPres
 
   async function submit() {
     const text = draft.trim();
-    if (!text || chat.busy || !chat.ready || sent || submitting.current) return;
+    if (!text || (chat.busy && !immediateChatControl(text)) || !chat.ready || sent || submitting.current) return;
     submitting.current = true;
     setSending(true);
     setDraft("");
@@ -82,7 +83,7 @@ function RemoteChatSession({ chat, state, send }: Props & { chat: RemoteChatPres
     setSending(false);
   }
 
-  const blocked = chat.busy || !chat.ready || sending || Boolean(sent);
+  const blocked = (chat.busy && !immediateChatControl(draft)) || !chat.ready || sending || Boolean(sent);
   return (
     <section className="remote-chat" aria-label={t("Desktop chat")}>
       <div className="chat-log remote-chat-log" ref={logRef} role="log" aria-live="polite">

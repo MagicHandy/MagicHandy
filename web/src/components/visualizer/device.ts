@@ -4,7 +4,7 @@
 // a Handy, whose model is the one chosen in the connection panel.
 
 import { isHandy, playbackDevices } from "../../api/devices";
-import type { PublicSettings } from "../../api/types";
+import type { EngineSnapshot, PublicSettings } from "../../api/types";
 
 export type VisualizerKind =
   | "handy-dots" // Handy 2 Standard and Pro: the device's own dot display.
@@ -14,6 +14,7 @@ export type VisualizerKind =
   | "ribbon"; // Intiface ribbon timeline. Published, not enabled.
 
 export interface VisualizerDevice {
+  id?: string;
   /** settings.device.hsp_dispatch_owner */
   owner?: string;
   /** The Handy model (engine settings first, then saved settings). */
@@ -38,8 +39,11 @@ export function handyTravelMillimetres(model: string | undefined): number {
 
 /** The dispatch owner and saved Handy model, which pick the visualizer drawing.
  * Playback with an Autoblow device and no Handy draws a generic track. */
-export function visualizerDeviceFor(settings: PublicSettings | undefined): VisualizerDevice {
-  const playing = playbackDevices(settings?.device);
+export function visualizerDeviceFor(settings: PublicSettings | undefined, session?: EngineSnapshot["linked_session"]): VisualizerDevice {
+  const playing = playbackDevices(settings?.device).filter(id => !session?.retired_devices.includes(id) && !session?.idle_devices?.includes(id));
+  const handy = playing.find(isHandy);
+  const connection = settings?.device?.handy_connections?.find(item => item.id === handy);
+  if (connection) return { id: connection.id, owner: connection.method, model: connection.handy_model };
   const generic = !playing.some(isHandy) && playing.some((id) => id === "autoblow" || id === "vacuglide");
-  return { owner: settings?.device?.hsp_dispatch_owner, model: settings?.motion?.handy_model, generic };
+  return { id: handy ?? playing[0], owner: settings?.device?.hsp_dispatch_owner, model: settings?.motion?.handy_model, generic };
 }

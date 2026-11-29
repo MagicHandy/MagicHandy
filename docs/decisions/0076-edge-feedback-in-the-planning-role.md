@@ -78,8 +78,9 @@ The selected motion model chooses both hypothetical paces in one bounded
 request. When the planning role supports advance preparation, the app requests
 them upon entering a hold and again after an applied change. Otherwise the
 first press requests the pair on demand. The Decisions route delegates these
-interactive controls to the conversation model. With model motion switched
-off, the manual control uses a five-point step.
+interactive controls to the conversation model and uses that model's capability
+to determine whether it can preload them. With model motion switched off, the
+manual control uses a five-point step.
 
 Each model-selected nudge can span up to a quarter of the current pace,
 rounded up with a minimum available step range of two points, within the
@@ -87,6 +88,12 @@ hold's existing bounds. Only the pressed direction can take effect. A new
 press, Pause, Return, Stop, a changed model or a different plan invalidates
 older authority. Preparation by itself issues no motion. A rejected answer
 leaves the current hold available.
+
+If a pace edit interrupts the first return proposal, its replacement uses
+the accepted holding pace and the current chat's applied button feedback.
+Saving new stroke-speed limits also updates the two button bounds and the
+displayed Return destination. Widening the limits can make the original
+pre-hold pace available again.
 
 SQLite retains the four most recent **applied** button adjustments per chat
 and output family. Stop and restart preserve this feedback. Deleting the chat

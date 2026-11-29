@@ -73,7 +73,11 @@ func (s *Server) edgePaceKey(input modes.EdgePaceInput) edgePaceKey {
 
 func (s *Server) prepareEdgePaces() {
 	cfg, _ := s.store.Snapshot()
-	if !prepareAutopilotDecisions(cfg) || s.quiescing.Load() || s.modes == nil {
+	if cfg.LLM.MotionGenerationMode == config.LLMMotionModeOff || s.quiescing.Load() || s.modes == nil {
+		return
+	}
+	model, err := edgePaceModel(cfg.LLM)
+	if err != nil || !model.ModelFeatures().PrepareDecisions {
 		return
 	}
 	input, ok := s.modes.EdgePaceSnapshot()
@@ -106,6 +110,15 @@ func (s *Server) prepareEdgePaces() {
 		defer close(w.done)
 		defer cancel()
 		w.choices, w.err = s.proposeEdgePaces(ctx, input, llmRequestAutonomous)
+		if w.err != nil {
+			// The next preparation can retry this hold after a provider error or
+			// preemption. A canceled older worker must leave its successor alone.
+			c.mu.Lock()
+			if c.work == w {
+				c.work = nil
+			}
+			c.mu.Unlock()
+		}
 	}()
 }
 
@@ -132,12 +145,18 @@ func (s *Server) buttonPaces(ctx context.Context, key edgePaceKey) (chat.EdgePac
 	return s.proposeEdgePaces(ctx, key.input, llmRequestInteractive)
 }
 
+// The Decisions service does not generate button paces. Its delegated
+// conversation connection owns both the request and its preload capability.
+func edgePaceModel(settings config.LLMSettings) (config.LLMSettings, error) {
+	if settings.MotionPlanner.Provider == config.MotionPlannerDecisions {
+		return settings.ConversationSettings(), nil
+	}
+	return settings.PlanningSettings()
+}
+
 func (s *Server) proposeEdgePaces(ctx context.Context, input modes.EdgePaceInput, priority llmRequestPriority) (chat.EdgePaceChoices, error) {
 	cfg, _ := s.store.Snapshot()
-	model, err := cfg.LLM.PlanningSettings()
-	if cfg.LLM.MotionPlanner.Provider == config.MotionPlannerDecisions {
-		model, err = cfg.LLM.ConversationSettings(), nil
-	}
+	model, err := edgePaceModel(cfg.LLM)
 	if err != nil {
 		return chat.EdgePaceChoices{}, err
 	}

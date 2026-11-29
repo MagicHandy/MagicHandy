@@ -156,7 +156,7 @@ func (m *Manager) applyAutopilotChoice(
 ) {
 	if choice.edgeAction != "" && m.options.ApplyAutopilotEdge != nil {
 		if err := m.options.ApplyAutopilotEdge(ctx, choice.edgeAction, choice.edgePlanID, generation); err != nil {
-			m.backoff(ModeAutopilot, generation, "autopilot_edge_unavailable", err)
+			m.backoffAutopilotChoice(ctx, generation, "autopilot_edge_unavailable", err)
 		} else {
 			m.trace(ModeAutopilot, "autopilot_edge_control", nil, choice.edgeAction)
 		}
@@ -177,16 +177,7 @@ func (m *Manager) applyAutopilotChoice(
 	}
 	state, err := engine.ApplyTarget(ctx, m.choiceTarget(ModeAutopilot, choice), reason)
 	if err != nil {
-		if ctx.Err() == nil {
-			m.backoff(ModeAutopilot, generation, "segment_failed", err)
-			m.mu.Lock()
-			if m.loop.mode == ModeAutopilot && m.loop.generation == generation {
-				m.motion.pending = nil
-				m.motion.deadline = m.motion.nextRetry
-				m.motion.planAt = m.motion.nextRetry
-			}
-			m.mu.Unlock()
-		}
+		m.backoffAutopilotChoice(ctx, generation, "segment_failed", err)
 		return
 	}
 	choice.appliedPerceptual = clonePerceptualSummary(state.Perceptual)
@@ -206,6 +197,19 @@ func (m *Manager) applyAutopilotChoice(
 		}
 		m.mu.Unlock()
 	}
+}
+
+func (m *Manager) backoffAutopilotChoice(ctx context.Context, generation uint64, event string, err error) {
+	m.mu.Lock()
+	if ctx.Err() != nil || m.loop.mode != ModeAutopilot || m.loop.generation != generation || m.user.stopped || m.chat.pending {
+		m.mu.Unlock()
+		return
+	}
+	m.motion.nextRetry = m.options.Now().Add(restartBackoff)
+	m.motion.pending = nil
+	m.motion.deadline, m.motion.planAt = m.motion.nextRetry, m.motion.nextRetry
+	m.mu.Unlock()
+	m.trace(ModeAutopilot, event, nil, err.Error())
 }
 
 func (m *Manager) armAutopilotChoice(mode string, choice *segmentChoice, generation uint64) bool {

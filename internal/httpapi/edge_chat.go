@@ -14,19 +14,6 @@ import (
 
 type edgeChatKey struct{}
 
-func (s *Server) usesReversibleChatPause(settings config.Settings, body chatStreamRequest) bool {
-	if isTerminalChatStop(normalizedChatControl(body.Message)) || !edgeFeedbackEnabled(settings.LLM) ||
-		settings.LLM.MotionGenerationMode == config.LLMMotionModeOff || body.MotionOwner != "" {
-		return false
-	}
-	engine := s.currentMotionEngine()
-	if engine == nil {
-		return false
-	}
-	state := engine.Snapshot()
-	return state.StillHold || state.AllowsMovingHold()
-}
-
 func (s *Server) admitInteractiveEdgeChat(ctx context.Context, settings config.Settings, holder chat.MotionHolder, session string) (context.Context, uint64, time.Time, bool) {
 	if !edgeFeedbackEnabled(settings.LLM) || settings.LLM.MotionGenerationMode == config.LLMMotionModeOff || holder != chat.MotionHolderSettings {
 		session = ""

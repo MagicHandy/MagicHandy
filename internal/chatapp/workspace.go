@@ -207,6 +207,18 @@ func (w *Workspace) ResolveActive(ctx context.Context, requested string) (string
 	return w.resolveActive(ctx, requested)
 }
 
+// WithinActiveSession prevents a concurrent chat switch from reassigning a
+// direct control while it is being applied. A pending reply can be interrupted.
+func (w *Workspace) WithinActiveSession(ctx context.Context, requested string, apply func(string) error) error {
+	w.lifecycleMu.Lock()
+	defer w.lifecycleMu.Unlock()
+	active, err := w.resolveActive(ctx, requested)
+	if err != nil {
+		return err
+	}
+	return apply(active)
+}
+
 func (w *Workspace) resolveActive(ctx context.Context, requested string) (string, error) {
 	activeID, err := w.sessions.ActiveSessionIDContext(ctx)
 	if err != nil {

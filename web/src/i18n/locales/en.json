@@ -1,4 +1,5 @@
 {
+  "Earlier voice phrases are in the message box for review.": "Earlier voice phrases are in the message box for review.",
   "Edge controls": "Edge controls",
   "When the model can use Edge now or Pause": "When the model can use Edge now or Pause",
   "Only in response to a message": "Only in response to a message",
@@ -808,6 +809,9 @@
   "Motion style": "Motion style",
   "Motion unavailable": "Motion unavailable",
   "Motion {motion} · Speech {speech}": "Motion {motion} · Speech {speech}",
+  "Motion {state} · pattern {pattern} · position unavailable": "Motion {state} · pattern {pattern} · position unavailable",
+  "{n}% of nominal travel for this model": "{n}% of nominal travel for this model",
+  "{n}% of device-calibrated travel": "{n}% of device-calibrated travel",
   "Motion {state}; pattern {pattern}; commanded position estimate {position} percent; stroke range {minimum} to {maximum} percent": "Motion {state}; pattern {pattern}; commanded position estimate {position} percent; stroke range {minimum} to {maximum} percent",
   "Move view earlier (Left arrow)": "Move view earlier (Left arrow)",
   "Move view later (Right arrow)": "Move view later (Right arrow)",

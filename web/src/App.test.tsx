@@ -1388,7 +1388,7 @@ describe("app shell safety invariants", () => {
     // The fixture's original Handy reads millimetres of its 110 mm travel; the percent stays in the title.
     expect(detailed).toHaveAttribute("data-kind", "handy-original");
     expect(within(detailed as HTMLElement).getByText("70 mm")).toBeInTheDocument();
-    expect(detailed?.querySelector(".viz-commanded")).toHaveAttribute("title", "63%");
+    expect(detailed?.querySelector(".viz-commanded")).toHaveAttribute("title", "63% of nominal travel for this model");
     const card = container.querySelector(".now-playing") as HTMLElement;
     expect(within(card).getByText("Stroke")).toBeInTheDocument();
     expect(within(card).getByText("From chat")).toBeInTheDocument();

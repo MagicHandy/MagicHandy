@@ -54,8 +54,18 @@ describe("Now playing", () => {
     expect(screen.getByRole("img", { name: "Device drawing" })).toBeInTheDocument();
     const devices = screen.getByRole("list", { name: "In this run" });
     expect(within(devices).getByText("follows the pace")).toBeInTheDocument();
+    expect(within(devices).getByText("60%")).toBeInTheDocument();
     expect(within(devices).getByText("motor at 52%")).toBeInTheDocument();
     expect(within(devices).getByText("40%")).toBeInTheDocument();
+  });
+
+  it("omits stroke artwork after the last position device retires from a mixed run", () => {
+    app.state = { settings: { device: { playback_devices: ["handy", "coyote"] } } };
+    app.motion = { available: true, engine: { running: true, target: { speed_percent: 50 },
+      linked_session: { status: "degraded", retired_devices: ["handy"] } } };
+    render(<NowPlayingCard />);
+    expect(screen.queryByRole("img", { name: "Device drawing" })).not.toBeInTheDocument();
+    expect(screen.getByText("Unavailable")).toBeInTheDocument();
   });
 
   it.each([[true, "Idle", "idle"], [false, "Unavailable", "unavailable"]] as const)("agrees with diagnostics when readiness is %s and the engine is absent", (available, label, phase) => {
@@ -119,6 +129,17 @@ describe("Now playing", () => {
     render(<NowPlayingCard />);
     expect(screen.getByText("Edge hold")).toBeInTheDocument();
     expect(screen.queryByText("Autopilot is choosing")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["queued", "Edge requested"],
+    ["slowing", "Slowing"],
+    ["holding", "Edge hold"],
+  ])("shows the backend's %s handoff phase in Now playing", (phase, label) => {
+    app.motion = { available: true, engine: { running: true, edge_phase: phase, target: { source: "edge", tempo_only: true }, tempo: { mode: "steady", level_percent: 10 } } };
+    render(<NowPlayingCard />);
+    expect(screen.getByText(label)).toBeInTheDocument();
+    if (phase !== "holding") expect(screen.queryByText("Edge hold")).not.toBeInTheDocument();
   });
 
   it("keeps position status for an Ultra with a vibrator", () => {

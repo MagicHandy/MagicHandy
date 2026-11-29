@@ -322,6 +322,6 @@ describe("MotionVisualizer", () => {
 
     expect(screen.getByText("En marcha")).toBeInTheDocument();
     expect(screen.getByText("Paused")).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: /Movimiento En marcha; patrón Paused/i })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Movimiento En marcha · patrón Paused · posición no disponible/i })).toBeInTheDocument();
   });
 });

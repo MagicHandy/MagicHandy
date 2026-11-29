@@ -82,18 +82,24 @@ func (s *Server) stillEdge(ctx context.Context, returning bool) (modes.Status, e
 	if returning {
 		return s.resumeStillEdge(ctx, engine, before, ticket)
 	}
-	if !before.AllowsMovingHold() {
+	if !before.AllowsMovingHold() && !before.StillHold {
 		return modes.Status{}, motion.ErrEdgeUnavailable
 	}
 	session, seq := s.edgeChatAnchor(ctx)
 	done, ok := s.modes.BeginEdgePause(ticket)
 	current := engine.Snapshot()
-	if !ok || !current.AllowsMovingHold() || current.PlanID != before.PlanID || ctx.Err() != nil {
+	if !ok || (!current.AllowsMovingHold() && !current.StillHold) || current.PlanID != before.PlanID || ctx.Err() != nil {
 		done(false)
 		return modes.Status{}, errors.New("the running motion changed")
 	}
 	if ticket == nil {
 		s.interruptForEdge()
+	}
+	if current.StillHold {
+		// Reaffirming a pause cancels a pending reply that could resume it.
+		// Keep the original pause receipt and its resume destination.
+		done(false)
+		return s.modes.Status(), nil
 	}
 	at := time.Now()
 	state, err := engine.HoldStill(ctx, current.PlanID)

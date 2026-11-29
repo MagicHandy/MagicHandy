@@ -15,7 +15,7 @@ describe("Edge keyboard controls", () => {
     render(<EdgeSessionKeys onAction={act} />);
     expect(
       screen.getByRole("button", { name: "Edge hotkeys active" }),
-    ).toHaveAttribute("aria-pressed", "true");
+    ).not.toHaveAttribute("aria-pressed");
     const pad = document.body;
     for (const [code, key] of [
       ["Numpad5", "Clear"],
@@ -65,6 +65,7 @@ describe("Edge keyboard controls", () => {
     fireEvent.keyUp(pad, { code: "KeyC", ctrlKey: true });
     fireEvent.keyUp(pad, { code: "ControlRight" });
     fireEvent.keyDown(pad, { code: "Space", key: " " });
+    fireEvent.keyUp(pad, { code: "Space", key: " " });
     expect(act).not.toHaveBeenCalled();
     fireEvent.keyDown(pad, {
       code: "ControlRight",
@@ -130,10 +131,7 @@ describe("Edge keyboard controls", () => {
     );
     const text = screen.getByRole("textbox");
     reactAct(() => text.focus());
-    expect(screen.getByRole("button", { name: "Hotkey mode" })).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
+    expect(screen.getByRole("button", { name: "Hotkey mode" })).not.toHaveAttribute("data-active");
     fireEvent.keyDown(text, { code: "Numpad5", key: "5" });
     fireEvent.keyDown(document, { code: "Numpad0", key: "0" });
     expect(action).not.toHaveBeenCalled();
@@ -146,12 +144,66 @@ describe("Edge keyboard controls", () => {
     expect(action.mock.calls.flat()).toEqual(["still"]);
   });
 
+  it("preserves native arrows on selectors, radios and sliders with Num Lock off", () => {
+    const action = vi.fn();
+    const view = render(
+      <>
+        <EdgeSessionKeys onAction={action} />
+        <select aria-label="Language"><option>English</option></select>
+        <input type="radio" aria-label="Nearby device" />
+        <input type="range" aria-label="Volume" />
+      </>,
+    );
+    for (const role of ["combobox", "radio", "slider"] as const) {
+      const widget = screen.getByRole(role);
+      reactAct(() => widget.focus());
+      expect(fireEvent.keyDown(widget, { code: "Numpad2", key: "ArrowDown" })).toBe(true);
+    }
+    expect(action).not.toHaveBeenCalled();
+    view.rerender(
+      <>
+        <EdgeSessionKeys settings={{ ...defaultEdgeKeyboard, preset: "compact" }} onAction={action} />
+        <input type="radio" aria-label="Nearby device" />
+      </>,
+    );
+    const radio = screen.getByRole("radio");
+    expect(fireEvent.keyDown(radio, { code: "ArrowDown", key: "ArrowDown" })).toBe(true);
+    expect(action).not.toHaveBeenCalled();
+  });
+
   it("leaves keypad Enter to a focused Emergency Stop button", () => {
     const action = vi.fn();
     render(<><EdgeSessionKeys onAction={action}/><button className="stop-button">Emergency stop</button></>);
     const stop=screen.getByRole("button",{name:"Emergency stop"});
     reactAct(()=>stop.focus());
     expect(fireEvent.keyDown(stop,{key:"Enter",code:"NumpadEnter"})).toBe(true);
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it("leaves form activation and unavailable shortcuts to the browser", () => {
+    const action = vi.fn();
+    render(<><EdgeSessionKeys onAction={action} canRun={(a) => a !== "gentler"} /><button>Save settings</button></>);
+    const save = screen.getByRole("button", { name: "Save settings" });
+    expect(fireEvent.keyDown(save, { code: "NumpadEnter", key: "Enter" })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { code: "Numpad4", key: "ArrowLeft" })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { code: "Numpad4", key: "ArrowLeft", repeat: true })).toBe(true);
+    expect(action).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(document.body, { code: "NumpadEnter", key: "Enter" })).toBe(false);
+    expect(action).toHaveBeenCalledWith("return");
+  });
+
+  it("treats a Ctrl click or scroll as a chord", () => {
+    const action = vi.fn();
+    render(<EdgeSessionKeys settings={{ ...defaultEdgeKeyboard, preset: "compact" }} onAction={action} />);
+    for (const gesture of [fireEvent.pointerDown, fireEvent.wheel]) {
+      fireEvent.keyDown(document.body, { code: "ControlRight", key: "Control", ctrlKey: true });
+      gesture(document.body, { ctrlKey: true });
+      fireEvent.keyUp(document.body, { code: "ControlRight", key: "Control" });
+    }
+    fireEvent.keyDown(document.body, { code: "KeyC", key: "c" });
+    fireEvent.keyDown(document.body, { code: "ControlRight", key: "Control", ctrlKey: true });
+    fireEvent.keyUp(document.body, { code: "ControlRight", key: "Control" });
+    fireEvent.keyUp(document.body, { code: "KeyC", key: "c" });
     expect(action).not.toHaveBeenCalled();
   });
 });

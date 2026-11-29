@@ -62,6 +62,9 @@ func (e *Engine) dispatchThrough(
 	e.mu.Unlock()
 	result, err := e.transport.AppendPoints(commandCtx, appendCommand)
 	cleanup()
+	if err == nil && !appendCommand.VibrationOnly && !appendCommand.TempoOnly && result.Confirms(transport.CommandKindPointsAdd) {
+		e.rememberStrokeCommands(runEpoch, points)
+	}
 	if err == nil && edgeFrame {
 		e.acknowledgeEdgeFrame(runEpoch, result, appendCommand.Tempo, lastSample)
 	}
@@ -186,6 +189,9 @@ func (e *Engine) setStrokeWindowCommand(
 	}
 	result, err := startupTransport(e.transport, owners).SetStrokeWindow(commandCtx, strokeCommand)
 	cleanup()
+	if err == nil && result.Confirms(transport.CommandKindStrokeWindow) {
+		e.rememberDisplayWindow(runEpoch, strokeCommand)
+	}
 	e.recordTransportResult(reason, nil, transport.Command{
 		Kind:         transport.CommandKindStrokeWindow,
 		StrokeWindow: &strokeCommand,

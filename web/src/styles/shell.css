@@ -124,7 +124,7 @@
 .edge-header,.edge-readout {display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:var(--fs-label)}
 .edge-header span,.edge-readout span {color:var(--muted)}
 .edge-session-keys {color:var(--muted);background:transparent;border:0;min-height:26px;font-size:var(--fs-hint)}
-.edge-session-keys[aria-pressed="true"] {color:var(--accent);background:var(--accent-tint)}
+.edge-session-keys[data-active] {color:var(--accent);background:var(--accent-tint)}
 .edge-still { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 32px; flex: 0 0 auto; padding: 0 5px; background: transparent; color: var(--accent); border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: var(--fs-label); }
 .edge-return { flex: 0 0 auto; min-height: 40px; padding: 4px 6px; color: var(--accent); background: transparent; border: 0; font-size: var(--fs-label); }
 .edge-return:disabled { opacity: .5; cursor: not-allowed; }

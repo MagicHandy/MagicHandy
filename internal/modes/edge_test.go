@@ -133,6 +133,61 @@ func TestEdgeImmediateHoldAndManualReturn(t *testing.T) {
 	}
 }
 
+func TestAutopilotEdgeYieldsWhileModeSwitchOwnsControls(t *testing.T) {
+	for _, pause := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pause=%t", pause), func(t *testing.T) {
+			m, engine, _ := edgeManager(t)
+			m.loop.mode = ModeAutopilot
+			m.options.AutopilotSettings = func() config.AutopilotSettings {
+				return config.AutopilotSettings{AllowEdgeControls: true}
+			}
+			turn, err := m.AutopilotEdgeTurn(m.loop.generation, engine.Snapshot().PlanID, "active")
+			if err != nil {
+				t.Fatal(err)
+			}
+			finishSwitch, admitted := m.beginModeStart()
+			if !admitted {
+				finishSwitch()
+				t.Fatal("mode switch did not own the controls")
+			}
+			result := make(chan bool, 1)
+			go func() {
+				if pause {
+					finishPause, granted := m.BeginEdgePause(turn)
+					finishPause(false)
+					result <- granted
+					return
+				}
+				_, err := m.EnterEdgeFromChat(t.Context(), turn, 0, false)
+				result <- err == nil
+			}()
+			select {
+			case granted := <-result:
+				finishSwitch()
+				if granted {
+					t.Fatal("an autonomous control overtook a mode switch")
+				}
+			case <-time.After(time.Second):
+				finishSwitch()
+				<-result
+				t.Fatal("the mode loop waited on the switch that must drain it")
+			}
+			m.NotifyUserStop()
+		})
+	}
+}
+
+func TestRejectedAutopilotEdgeDefersNextPlanningBoundary(t *testing.T) {
+	m, engine, clock := edgeManager(t)
+	m.loop.mode = ModeAutopilot
+	m.options.ApplyAutopilotEdge = func(context.Context, string, string, uint64) error { return ErrEdgeChanged }
+	m.applyAutopilotChoice(t.Context(), engine, segmentChoice{edgeAction: "hold_still"}, m.loop.generation, "test")
+	want := clock.Now().Add(restartBackoff)
+	if !m.motion.planAt.Equal(want) || !m.motion.deadline.Equal(want) {
+		t.Fatalf("running plan retries at %v with deadline %v, want %v", m.motion.planAt, m.motion.deadline, want)
+	}
+}
+
 func TestEdgeAutopilotChoosesDurationAndReturn(t *testing.T) {
 	for _, style := range []string{"previous", "gentle"} {
 		t.Run(style, func(t *testing.T) {

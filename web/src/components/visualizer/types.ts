@@ -11,8 +11,8 @@ export interface DrawingProps {
   active: boolean;
   /** The status-bar form. */
   mini: boolean;
-  /** Full travel of the device, for drawings that read in millimetres. */
-  travelMillimetres: number;
+  /** Commanded coordinate using startup calibration or nominal model travel. */
+  millimetres: number;
   /** data-* attributes and classes for the drawing's root <svg>. */
   svgProps: SVGProps<SVGSVGElement>;
 }

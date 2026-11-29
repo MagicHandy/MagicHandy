@@ -98,6 +98,11 @@ type Engine struct {
 	nextSampleMillis               int64
 	lastSample                     *MotionSample
 	currentSample                  *MotionSample
+	strokeCommands                 []transport.TimedPoint
+	displayStrokeWindow            transport.StrokeWindowCommand
+	directionChangeTail            int64
+	directionChangePending         bool
+	strokeCalibrationMM            map[string][2]float64
 	lastResult                     *transport.CommandResult
 	lastError                      string
 	startupRecovery                *StartupRecoveryState
@@ -146,6 +151,9 @@ type ActiveMotionState struct {
 	NextSampleMillis           int64                          `json:"next_sample_ms"`
 	RecentCommandLatencyMillis int64                          `json:"recent_command_latency_ms"`
 	CurrentSample              *MotionSample                  `json:"current_sample,omitempty"`
+	StrokePlayback             *StrokePlayback                `json:"stroke_playback,omitempty"`
+	StrokeDirectionTransition  bool                           `json:"stroke_direction_transition,omitempty"`
+	StrokeCalibrationMM        map[string][2]float64          `json:"stroke_calibration_mm,omitempty"`
 	LastSample                 *MotionSample                  `json:"last_sample,omitempty"`
 	LastResult                 *transport.CommandResult       `json:"last_result,omitempty"`
 	LastError                  string                         `json:"last_error,omitempty"`
@@ -589,7 +597,7 @@ func (e *Engine) beginResume(loopCtx context.Context, reason string, cancel cont
 	e.streamID = fmt.Sprintf("%s-%06d", e.streamIDPrefix, e.generation)
 	e.startedAt = e.now()
 	e.nextSampleMillis = 0
-	e.edgeFrameAccepted, e.edgeHandoffMillis = false, 0
+	e.resetStrokeObservationLocked()
 	e.pendingEdit = nil
 	e.lastResult = nil
 	e.lastError = ""
@@ -643,6 +651,7 @@ func (e *Engine) restorePaused(runEpoch uint64, stopAdmission uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.runEpoch == runEpoch && e.stopGeneration == stopAdmission && !e.running && e.stopBarriers == 0 {
+		e.strokeCalibrationMM = nil
 		e.paused = true
 	}
 }
@@ -709,7 +718,9 @@ func (e *Engine) Observation() ActiveMotionState {
 	defer e.mu.Unlock()
 	target := e.plan.Target
 	target.Pattern, target.Program, target.Media, target.prepared = nil, nil, nil, nil
-	return e.snapshotLocked(target)
+	state := e.snapshotLocked(target)
+	e.addStrokePlaybackLocked(&state)
+	return state
 }
 
 func (e *Engine) begin(ctx context.Context, loopCtx context.Context, target MotionTarget, settings config.MotionSettings, cancel context.CancelFunc, admission uint64, promoting bool) (uint64, error) {
@@ -743,7 +754,7 @@ func (e *Engine) begin(ctx context.Context, loopCtx context.Context, target Moti
 	e.settings = settings
 	e.startedAt = e.now()
 	e.nextSampleMillis = 0
-	e.edgeFrameAccepted, e.edgeHandoffMillis = false, 0
+	e.resetStrokeObservationLocked()
 	e.pendingEdit = nil
 	e.lastSample = nil
 	e.currentSample = nil

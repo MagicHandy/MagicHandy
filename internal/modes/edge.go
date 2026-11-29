@@ -107,7 +107,14 @@ func (m *Manager) ActivateScopedEdge(ctx context.Context, sessionID string, afte
 // EnterEdgeFromChat performs the button action against the motion that the
 // answering model saw, without interrupting its own accepted reply.
 func (m *Manager) EnterEdgeFromChat(ctx context.Context, t *EdgeTurn, seq int64, scoped bool) (Status, error) {
-	m.userControlMu.Lock()
+	if t.Autonomous() {
+		// A mode switch holds this lock while it drains the calling loop.
+		if !m.userControlMu.TryLock() {
+			return m.Status(), ErrEdgeChanged
+		}
+	} else {
+		m.userControlMu.Lock()
+	}
 	defer m.userControlMu.Unlock()
 	m.mu.Lock()
 	valid := m.validEdgeTurnLocked(t) && t.State == "ordinary" && m.edge == nil
@@ -362,9 +369,24 @@ func (m *Manager) planEdgeReturn(ctx context.Context, e *edgeState, generation u
 	defer finish()
 	bounded, cancel := context.WithTimeout(operation, 25*time.Second)
 	defer cancel()
-	plan, err := m.options.DecideEdge(bounded, e.input)
+	// A button can cancel the first proposal and retune the same hold while
+	// inference is outstanding. Keep the entry observation immutable and use
+	// the latest accepted target and same-chat feedback for the replacement.
+	m.mu.Lock()
+	input := e.input
+	input.HoldingSpeed, input.PreviousSpeed = e.status.HoldingPace, e.status.PreviousPace
+	input.SpeedMin, input.SpeedMax = e.status.MinimumPace, e.status.MaximumPace
+	retuned := e.planID != e.status.ID
+	m.mu.Unlock()
+	if retuned && input.PaceSession != "" && m.options.EdgePaceHistory != nil {
+		_, recent := m.options.EdgePaceHistory(bounded, input.PaceSession, input.TempoOnly)
+		if len(recent) > 0 {
+			input.PaceFeedback = recent
+		}
+	}
+	plan, err := m.options.DecideEdge(bounded, input)
 	if err == nil {
-		err = plan.Validate(e.input)
+		err = plan.Validate(input)
 	}
 	accepted := false
 	m.mu.Lock()
@@ -381,7 +403,7 @@ func (m *Manager) planEdgeReturn(ctx context.Context, e *edgeState, generation u
 	m.mu.Unlock()
 	if accepted {
 		if m.options.EdgePlanned != nil {
-			m.options.EdgePlanned(operation, e.input, plan)
+			m.options.EdgePlanned(operation, input, plan)
 		}
 		m.trace(ModeAutopilot, "edge_return_planned", &diagnostics.MotionTracePlanner{Mode: ModeAutopilot, Event: "edge_return_planned", SpeedPercent: plan.ResumeSpeed, DurationMillis: int64(plan.HoldSeconds) * 1000}, plan.ResumeStyle)
 	} else if err != nil && operation.Err() == nil {
@@ -577,6 +599,12 @@ func (m *Manager) reconcileEdge() {
 		e.status.HoldingPace = state.Target.SpeedPercent
 		if state.Target.TempoOnly && state.Target.Tempo != nil {
 			e.status.HoldingPace = state.Target.Tempo.LevelPercent
+		} else if limits := state.Settings; limits.SpeedMinPercent > 0 && limits.SpeedMaxPercent >= limits.SpeedMinPercent {
+			// The saved return recipe is still available if the limits widen
+			// again. Display its destination within the current engine envelope.
+			e.status.MinimumPace = limits.SpeedMinPercent
+			e.status.MaximumPace = max(limits.SpeedMinPercent, min(limits.SpeedMaxPercent, e.input.PreviousSpeed))
+			e.status.PreviousPace = e.status.MaximumPace
 		}
 		m.suspendEdgeLocked("Hold updated. Choose Return when ready.")
 	} else {

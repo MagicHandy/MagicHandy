@@ -34,6 +34,35 @@ func serveObservationRequest(s *Server, path string) *httptest.ResponseRecorder 
 	return w
 }
 
+func TestMotionStreamSharesConcurrentCapturesWithoutRepeatingTheNextTick(t *testing.T) {
+	s := newTestServer(t)
+	revision := func() uint64 {
+		return s.motionObservation(true)["observation"].(observationStamp).Revision
+	}
+	setCaptureAge := func(age time.Duration) {
+		s.observations.motionMu.Lock()
+		s.observations.motionCaptured = time.Now().Add(-age)
+		s.observations.motionMu.Unlock()
+	}
+	first := revision()
+	setCaptureAge(5 * time.Millisecond)
+	if got := revision(); got != first {
+		t.Fatal("nearby subscribers did not share a capture", first, got)
+	}
+	// A dispatch that ran 25 ms late precedes the next scheduled 125 ms
+	// tick by only 100 ms. Its frozen playback cursor cannot serve both.
+	setCaptureAge(motionEventInterval - 25*time.Millisecond)
+	second := revision()
+	if second <= first {
+		t.Fatal("the next stream tick repeated the earlier playback cursor", first, second)
+	}
+	setCaptureAge(5 * time.Millisecond)
+	s.stopSequence.Add(1)
+	if got := revision(); got <= second {
+		t.Fatal("a Stop inside the sharing window did not invalidate the old observation")
+	}
+}
+
 func TestSlowFullStateDoesNotBlockMotionObservationAndRetainsCaptureOrder(t *testing.T) {
 	diagnostics := &heldObservationDiagnostics{Fake: transport.NewFake(), entered: make(chan struct{}), resume: make(chan struct{})}
 	s := newTestServerWithRuntime(t, Runtime{Transport: diagnostics, MotionTransport: transport.NewFake()})

@@ -35,13 +35,17 @@ func (p *edgeButtonProvider) StreamChat(_ context.Context, req llm.ChatRequest, 
 	return `{"gentler":15,"faster":24}`, nil
 }
 
-func newEdgeButtonFixture(t *testing.T, p llm.Provider, level string) (*Server, string) {
+func newEdgeButtonFixture(t *testing.T, p llm.Provider, level, planner string) (*Server, string) {
 	t.Helper()
 	fake := transport.NewFake()
 	s := newTestServerWithRuntime(t, Runtime{LLMProvider: p, Transport: fake, MotionTransport: fake, MotionSimulated: true})
 	saveSettings(t, s.store, func(c config.Settings) config.Settings {
 		c.Motion.SpeedMinPercent, c.Motion.SpeedMaxPercent = 1, 100
 		c.LLM.LocalCapabilityLevel = level
+		c.LLM.MotionPlanner.Provider = planner
+		if planner == config.MotionPlannerDecisions {
+			c.LLM.MotionPlanner.ContextPolicy = config.ContextTechnical
+		}
 		c.LLM.LlamaCPPContextSize, c.LLM.MaxOutputTokens = 65536, 1024
 		return c
 	})
@@ -56,7 +60,7 @@ func newEdgeButtonFixture(t *testing.T, p llm.Provider, level string) (*Server, 
 
 func TestPreparedEdgeButtonsRemainHypotheticalUntilPressed(t *testing.T) {
 	p := &edgeButtonProvider{}
-	s, id := newEdgeButtonFixture(t, p, config.ModelCapabilityAdvanced)
+	s, id := newEdgeButtonFixture(t, p, config.ModelCapabilityAdvanced, "conversation")
 	s.edgePaces.mu.Lock()
 	work := s.edgePaces.work
 	s.edgePaces.mu.Unlock()
@@ -98,11 +102,74 @@ func TestPreparedEdgeButtonsRemainHypotheticalUntilPressed(t *testing.T) {
 	}
 }
 
+func TestFailedEdgePreparationCanRecoverOnTheSameHold(t *testing.T) {
+	p := &scriptedLLMProvider{responses: []string{"{}", `{"gentler":18,"faster":22}`}}
+	s, _ := newEdgeButtonFixture(t, p, config.ModelCapabilityAdvanced, "conversation")
+	s.edgePaces.wg.Wait()
+	s.prepareEdgePaces()
+	s.edgePaces.wg.Wait()
+	if p.callCount() != 2 {
+		t.Fatalf("next preparation did not retry the failed proposal: %d provider calls", p.callCount())
+	}
+	s.edgePaces.mu.Lock()
+	work := s.edgePaces.work
+	s.edgePaces.mu.Unlock()
+	if work == nil || work.err != nil || work.choices.Faster != 22 || s.currentMotionEngine().Snapshot().Target.SpeedPercent != 20 {
+		t.Fatal("the retry must prepare a usable choice and leave the current hold alone")
+	}
+}
+
+func TestDecisionsEdgeButtonsUseConversationCapabilityForPreparation(t *testing.T) {
+	for _, level := range config.ModelCapabilityLevels() {
+		t.Run(level, func(t *testing.T) {
+			p := &edgeButtonProvider{}
+			s, id := newEdgeButtonFixture(t, p, level, config.MotionPlannerDecisions)
+			s.edgePaces.wg.Wait()
+			var expected int32
+			if level == config.ModelCapabilityAdvanced || level == config.ModelCapabilityAdvancedNoReasoning {
+				expected = 1
+			}
+			if got := p.calls.Load(); got != expected {
+				t.Fatalf("got %d speculative requests for %s conversation model", got, level)
+			}
+			resp := personalizationRequest(t, s, http.MethodPost, "/api/motion/edge/pace?action=faster&hold_id="+id, "{}")
+			if resp.Code != http.StatusOK || s.currentMotionEngine().Snapshot().Target.SpeedPercent != 24 {
+				t.Fatalf("button did not use the conversation model: %d %s", resp.Code, resp.Body.String())
+			}
+		})
+	}
+}
+
+func TestEdgeControlsFollowChangedRunningSpeedLimits(t *testing.T) {
+	s, id := newEdgeButtonFixture(t, &edgeButtonProvider{}, config.ModelCapabilitySimple, "conversation")
+	for _, tc := range []struct {
+		limits                           string
+		minimum, maximum, pace, previous int
+	}{
+		{`{"speed_min_percent":12,"speed_max_percent":18}`, 12, 18, 18, 18},
+		{`{"speed_min_percent":27,"speed_max_percent":60}`, 27, 60, 27, 60},
+		{`{"speed_min_percent":1,"speed_max_percent":100}`, 1, 80, 27, 80},
+	} {
+		resp := personalizationRequest(t, s, http.MethodPost, "/api/motion/quick", tc.limits)
+		if resp.Code != http.StatusOK {
+			t.Fatal(resp.Body.String())
+		}
+		hold := s.modes.Status().EdgeHold
+		if hold == nil || hold.ID != id || hold.MinimumPace != tc.minimum || hold.MaximumPace != tc.maximum || hold.HoldingPace != tc.pace || hold.PreviousPace != tc.previous {
+			t.Fatalf("limits %s produced %+v", tc.limits, hold)
+		}
+		input, ok := s.modes.EdgePaceSnapshot()
+		if !ok || input.Minimum != tc.minimum || input.Maximum != tc.maximum || input.Previous != tc.previous {
+			t.Fatalf("button planner limits %s produced %+v", tc.limits, input)
+		}
+	}
+}
+
 func TestPauseAndStopWinWhileEdgeButtonWaitsForModel(t *testing.T) {
 	for _, route := range []string{"/api/motion/edge?style=still", "/api/motion/stop", "/api/motion/edge/resume"} {
 		t.Run(route, func(t *testing.T) {
 			p := &edgeButtonProvider{started: make(chan struct{}), release: make(chan struct{})}
-			s, id := newEdgeButtonFixture(t, p, config.ModelCapabilitySimple)
+			s, id := newEdgeButtonFixture(t, p, config.ModelCapabilitySimple, "conversation")
 			if p.calls.Load() != 0 {
 				t.Fatal("unexpected speculative inference")
 			}
@@ -138,7 +205,7 @@ func TestPauseAndStopWinWhileEdgeButtonWaitsForModel(t *testing.T) {
 }
 
 func TestEdgeEntryUsesSameChatFeedbackAfterAppRestart(t *testing.T) {
-	s, id := newEdgeButtonFixture(t, &edgeButtonProvider{}, config.ModelCapabilitySimple)
+	s, id := newEdgeButtonFixture(t, &edgeButtonProvider{}, config.ModelCapabilitySimple, "conversation")
 	session, err := s.chatLog.ActiveSessionIDContext(t.Context())
 	if err != nil {
 		t.Fatal(err)

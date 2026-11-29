@@ -16,8 +16,17 @@ import { useRemoteChatSurface } from "../remote/RemoteExecutorProvider";
 import { useVoicePlayback } from "../state/voice-playback";
 import { VoiceComposerControls } from "./VoiceComposerControls";
 import { useChatHistory, type ChatDisplayMessage } from "./useChatHistory";
+import { immediateChatControl } from "../util/chat-control";
 
 type Msg = ChatDisplayMessage;
+type ChatTurn = {
+  controller: AbortController;
+  control: ReturnType<typeof immediateChatControl>;
+  stopsMotion: boolean;
+  started: boolean;
+  stopRequested: boolean;
+};
+const MAX_QUEUED_TRANSCRIPTS = 3;
 
 interface Props {
   sessionId: string;
@@ -48,9 +57,12 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
   const restoreRepairFocus = useRef(false);
   const stick = useRef(true);
   const mounted = useRef(false);
-  const streamGeneration = useRef(0);
-  const activeStream = useRef<AbortController | null>(null);
-  const activeTurn = useRef({ started: false, stopRequested: false });
+  const activeTurns = useRef(new Set<ChatTurn>());
+  const needsFullHistory = useRef(false);
+  const needsTailHistory = useRef(false);
+  const voiceQueue = useRef<Array<{ text: string; stopSequence?: number }>>([]);
+  const voiceOverflow = useRef(false);
+  const [queuedVoice, setQueuedVoice] = useState(0);
   const observedStopSequence = useRef(state?.stop_sequence);
   const observedEpoch = useRef(state?.observation?.epoch);
   const observedControllerGeneration = useRef(state?.controller?.generation);
@@ -77,26 +89,44 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
   useEffect(() => {
     mounted.current = true;
     return () => {
-      streamGeneration.current += 1;
       mounted.current = false;
-      activeStream.current?.abort();
-      activeStream.current = null;
+      abortStreams();
+      activeTurns.current.clear();
+      voiceQueue.current = [];
       busyRef.current = false;
       onBusyChange?.(false);
     };
   }, [onBusyChange]);
+
+  function abortStreams(reason?: string) {
+    for (const turn of activeTurns.current) turn.controller.abort(reason);
+  }
+
+  // Keep recognized, unsent words editable. Playing an earlier request after
+  // a newly spoken Pause or Stop could reverse what the person just asked.
+  function returnQueuedVoiceToDraft(extra?: string) {
+    const hadQueue = voiceQueue.current.length > 0;
+    if (!hadQueue && !extra) return;
+    const words = voiceQueue.current.splice(0).map(item => item.text);
+    if (extra) words.push(extra);
+    setQueuedVoice(0);
+    setDraft(current => [current, ...words].filter(Boolean).join("\n"));
+    if (hadQueue) show(t("Earlier voice phrases are in the message box for review."), "info");
+  }
 
   // Stop cancels the active reply once its stream has begun. The first event
   // names the request it answers, so a Stop pressed earlier waits for it and
   // the notice stays under that request instead of beside a duplicate of it.
   // The backend ends a canceled turn within moments; never wait long.
   function cancelForStop() {
-    const controller = activeStream.current;
-    const turn = activeTurn.current;
-    if (controller && !turn.started) {
-      if (!turn.stopRequested) window.setTimeout(() => controller.abort("Chat canceled by Emergency Stop."), 2000);
-      turn.stopRequested = true;
-    } else controller?.abort("Chat canceled by Emergency Stop.");
+    returnQueuedVoiceToDraft();
+    for (const turn of activeTurns.current) {
+      if (turn.stopsMotion) continue;
+      if (!turn.started) {
+        if (!turn.stopRequested) window.setTimeout(() => turn.controller.abort("Chat canceled by Emergency Stop."), 2000);
+        turn.stopRequested = true;
+      } else turn.controller.abort("Chat canceled by Emergency Stop.");
+    }
     clearRepairOffers();
   }
 
@@ -130,7 +160,8 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
     if (previous !== state?.observation?.epoch || ownershipChanged || authority?.read_only ||
         (authority?.heartbeat_required && !authority.active) || ((!backendOnline || readOnly) && !protectedTurn)) {
       const lostControl = ownershipChanged || authority?.read_only || (authority?.heartbeat_required && !authority.active);
-      activeStream.current?.abort(previous === state?.observation?.epoch && lostControl
+      returnQueuedVoiceToDraft();
+      abortStreams(previous === state?.observation?.epoch && lostControl
         ? "The reply was interrupted because this browser lost control of the session. Take control, then try again."
         : "The reply was interrupted before it finished. Please try again.");
       clearRepairOffers();
@@ -138,7 +169,7 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
   }, [backendOnline, readOnly, state?.observation?.epoch, state?.controller]);
 
   useEffect(() => {
-    if (observedMotionOwner.current !== motionOwner) { activeStream.current?.abort("The model or motion settings changed while the reply was being prepared. Please send your request again."); clearRepairOffers(); }
+    if (observedMotionOwner.current !== motionOwner) { returnQueuedVoiceToDraft(); abortStreams("The model or motion settings changed while the reply was being prepared. Please send your request again."); clearRepairOffers(); }
     observedMotionOwner.current = motionOwner;
   }, [motionOwner]);
 
@@ -147,7 +178,12 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
   const held = useRef(remoteHeld);
   useLayoutEffect(() => { held.current = remoteHeld; });
   useEffect(() => {
-    const hidden = () => { if (document.visibilityState === "hidden" && !held.current) activeStream.current?.abort(); };
+    const hidden = () => {
+      if (document.visibilityState === "hidden" && !held.current) {
+        returnQueuedVoiceToDraft();
+        abortStreams();
+      }
+    };
     document.addEventListener("visibilitychange", hidden);
     return () => document.removeEventListener("visibilitychange", hidden);
   }, []);
@@ -207,7 +243,7 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
   const remoteSend = useRef<(text: string, stopSequence: number) => boolean>(() => false);
   useLayoutEffect(() => {
     remoteSend.current = (text, stopSequence) => {
-      if (locked || busyRef.current || voiceActive || !text.trim() || stopSequence !== state?.stop_sequence) return false;
+      if (locked || !canSubmit(text) || voiceActive || !text.trim() || stopSequence !== state?.stop_sequence) return false;
       void sendText(text, stopSequence);
       return true;
     };
@@ -219,9 +255,50 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
   }), [sessionId, assistantName, busy, remoteReady, activeChat?.latest_seq, activeChat?.revision]);
   useRemoteChatSurface(remoteChat);
 
+  function canSubmit(text: string) {
+    if (!activeTurns.current.size) return true;
+    const control = immediateChatControl(text);
+    return Boolean(control) && !Array.from(activeTurns.current).some(turn => turn.control === control || (turn.stopsMotion && control !== "stop"));
+  }
+
+  function flushVoice() {
+    if (locked || busyRef.current || !voiceQueue.current.length) return;
+    const next = voiceQueue.current.shift()!;
+    setQueuedVoice(voiceQueue.current.length);
+    if (next.stopSequence === state?.stop_sequence) void sendText(next.text, next.stopSequence);
+  }
+
+  useEffect(flushVoice, [busy, locked, queuedVoice, state?.stop_sequence]);
+
+  function acceptTranscript(text: string, stopSequence?: number) {
+    if (!mounted.current || locked || stopSequence !== state?.stop_sequence) return;
+    if (immediateChatControl(text)) {
+      if (!canSubmit(text)) {
+        returnQueuedVoiceToDraft(text);
+        return;
+      }
+      returnQueuedVoiceToDraft();
+      void sendText(text, stopSequence);
+      return;
+    }
+    if (voiceOverflow.current || voiceQueue.current.length >= MAX_QUEUED_TRANSCRIPTS) {
+      // Once a backlog is returned to the editor, later speech from this
+      // burst belongs after it in the same draft.
+      voiceOverflow.current = true;
+      returnQueuedVoiceToDraft(text);
+      return;
+    }
+    voiceQueue.current.push({ text, stopSequence });
+    setQueuedVoice(voiceQueue.current.length);
+    flushVoice();
+  }
+
   async function sendText(input: string, stopSequence?: number, repairMessage?: Msg) {
     const text = input.trim();
-    if ((!text && !repairMessage) || busyRef.current || locked) return;
+    if ((!text && !repairMessage) || !canSubmit(text) || locked || stopSequence !== state?.stop_sequence) return;
+    const control = immediateChatControl(text);
+    if (control) returnQueuedVoiceToDraft();
+    const interrupted = control ? Array.from(activeTurns.current) : [];
     if (repairMessage && (!repairMessage.repair?.available ||
       Boolean(repairMessage.sourceUserSequence && (activeChat?.latest_seq ?? 0) > repairMessage.sourceUserSequence))) return;
     cancelReads();
@@ -236,11 +313,9 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
     setBusy(true);
     onBusyChange?.(true);
     const controller = new AbortController();
-    const requestGeneration = ++streamGeneration.current;
-    activeStream.current = controller;
     // A repair continues a reply whose request is already known.
-    const turn = { started: Boolean(repairMessage), stopRequested: false };
-    activeTurn.current = turn;
+    const turn: ChatTurn = { controller, control, stopsMotion: control === "stop", started: Boolean(repairMessage), stopRequested: false };
+    activeTurns.current.add(turn);
     let raw = "";
     let repairRaw = "";
     let initialReply = "";
@@ -252,7 +327,7 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
     let userSequence = 0;
     try {
       const receive = (ev: ChatStreamEvent) => {
-        if (!mounted.current || streamGeneration.current !== requestGeneration || controller.signal.aborted) return;
+        if (!mounted.current || !activeTurns.current.has(turn) || controller.signal.aborted) return;
         turn.started = true;
         handleEvent(ev);
         if (turn.stopRequested) controller.abort("Chat canceled by Emergency Stop.");
@@ -274,7 +349,18 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
           const userSeq = Number(status.user_seq ?? 0);
           if (Number.isSafeInteger(userSeq) && userSeq > 0) userSequence = userSeq;
           if (Number.isSafeInteger(userSeq) && userSeq > 0) setMessages((m) => m.map((x) => x.id === userId ? { ...x, seq: userSeq } : x));
-          if (status.state === "deterministic_stop") mustRefreshStopState = true;
+          if (status.state === "deterministic_stop") {
+            mustRefreshStopState = true;
+            turn.stopsMotion = true;
+          }
+          if (status.state === "deterministic_pause" || status.state === "deterministic_stop") {
+            // The backend has admitted the control. Release even an older
+            // provider stream that has not yet acknowledged its cancellation.
+            const reason = status.state === "deterministic_pause" ? "Edge interrupted this reply. Send it again if you still want it." : "Chat canceled by Emergency Stop.";
+            for (const previous of interrupted) {
+              if (!previous.stopsMotion && activeTurns.current.has(previous)) previous.controller.abort(reason);
+            }
+          }
           if (status.state === "retrying_local") { raw = ""; repairRaw = ""; initialReply = ""; }
           if (status.state === "repairing_response") {
             repairAttempted = true;
@@ -311,6 +397,7 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
           const finalReply = String(ev.data.reply ?? "");
           const replySeq = Number((ev.data as { seq?: number }).seq ?? 0);
           stagedReplySeen = true;
+          if ((ev.data.motion as { action?: string } | undefined)?.action === "stop") turn.stopsMotion = true;
           setMessages((m) => m.map((x) => (x.id === assistantId ? {
             ...x,
             seq: Number.isSafeInteger(replySeq) && replySeq > 0 ? replySeq : x.seq,
@@ -326,9 +413,7 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
         } else if (ev.event === "motion") {
           const motionError = String(ev.data.error ?? "").trim();
           if (motionError) {
-            // A model-requested stop is not the global Emergency Stop, and a
-            // rejected stop may still have reached the device, so the wording
-            // stays neutral about both.
+            // A failed acknowledgement leaves physical delivery uncertain.
             const prefix = ev.data.action === "stop" ? t("Device Stop could not be confirmed") : t("Motion command failed");
             show(t("{state}: {message}", { state: prefix, message: motionError }), "error");
             setMessages((m) => m.map((x) => (x.id === assistantId ? { ...x, warning: true } : x)));
@@ -361,7 +446,7 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
       if (repairMessage?.repair) await streamChatRepair(sessionId, repairMessage.repair.failure_id, receive, controller.signal, stopSequence, motionOwner);
       else await streamChat(sessionId, text, receive, controller.signal, stopSequence, motionOwner);
     } catch (e) {
-      if (controller.signal.aborted || !mounted.current || streamGeneration.current !== requestGeneration) return;
+      if (controller.signal.aborted || !mounted.current || !activeTurns.current.has(turn)) return;
       // A dropped connection rejects with the browser's own TypeError text,
       // such as "network error"; explain it in the app's words instead.
       const message = turn.stopRequested ? t("Chat canceled by Emergency Stop.")
@@ -374,18 +459,17 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
         sourceUserSequence: userSequence || x.sourceUserSequence,
         repairState: repairAttempted ? staleRepair ? "unavailable" : "failed" : undefined } : x)));
     } finally {
-      if (activeStream.current === controller) activeStream.current = null;
-      if (!mounted.current || streamGeneration.current !== requestGeneration) return;
+      if (!mounted.current || !activeTurns.current.has(turn)) return;
       // A deterministic Chat Stop advances the backend invalidation sequence.
       // Keep composition locked until the authoritative snapshot catches up.
       if (!controller.signal.aborted) {
         if (mustRefreshStopState) await refresh();
         else void refresh();
       }
-      if (!mounted.current || streamGeneration.current !== requestGeneration) return;
-      busyRef.current = false;
-      setBusy(false);
-      onBusyChange?.(false);
+      if (!mounted.current || !activeTurns.current.delete(turn)) return;
+      busyRef.current = activeTurns.current.size > 0;
+      setBusy(busyRef.current);
+      onBusyChange?.(busyRef.current);
       setMessages((m) => m.flatMap((x) => {
         if (x.id !== assistantId) return [x];
         if (controller.signal.aborted && !retainReplyOnAbort) return repairMessage
@@ -395,21 +479,28 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
               : t("The reply was interrupted before it finished. Please try again.") }];
         return [{ ...x, streaming: false }];
       }));
-      if (controller.signal.aborted && stagedReplySeen && !retainReplyOnAbort) {
+      if (controller.signal.aborted && stagedReplySeen && !retainReplyOnAbort) needsFullHistory.current = true;
+      if (!controller.signal.aborted) needsTailHistory.current = true;
+      if (busyRef.current) return;
+      voiceOverflow.current = false;
+      const refreshedChat = needsTailHistory.current;
+      needsTailHistory.current = false;
+      if (needsFullHistory.current) {
+        needsFullHistory.current = false;
         await loadHistory();
-      } else if (!controller.signal.aborted) {
+      } else if (refreshedChat) {
         // Reconcile every committed message since the last delivered page,
         // including replies that committed below the SSE display sequence.
         await reconcileHistory();
       }
-      if (!mounted.current || streamGeneration.current !== requestGeneration) return;
-      if (!controller.signal.aborted) onSessionChanged?.();
+      if (!mounted.current || busyRef.current) return;
+      if (refreshedChat) onSessionChanged?.();
     }
   }
 
   async function send() {
     const text = draft.trim();
-    if (!text || busyRef.current || locked || voiceActive) return;
+    if (!text || !canSubmit(text) || locked || voiceActive) return;
     setDraft("");
     await sendText(text, state?.stop_sequence);
   }
@@ -472,6 +563,7 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
         <div className="chat-compose-row" data-has-voice={asrConfigured || undefined}>
           {asrConfigured && (
             <VoiceComposerControls
+              key={JSON.stringify([state?.observation?.epoch, state?.controller?.generation, motionOwner])}
               disabled={locked}
               ready={asrReady}
               unavailableTitle={asrWorker?.state === "starting" || asrWorker?.model_state === "loading" ? t("Loading...") : t("Start and load the speech-input worker in Settings → Voice")}
@@ -483,7 +575,8 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
               }}
               stopSequence={state?.stop_sequence}
               onActivityChange={setVoiceActive}
-              onTranscript={sendText}
+              onTranscript={acceptTranscript}
+              queuedTranscripts={queuedVoice}
               showError={(message) => show(message, "error")}
             />
           )}
@@ -504,7 +597,7 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
               }
             }}
           />
-          <button type="submit" className="btn btn-primary chat-send" disabled={locked || busy || voiceActive || !draft.trim()}>{t("Send")}</button>
+          <button type="submit" className="btn btn-primary chat-send" disabled={locked || !canSubmit(draft) || voiceActive || !draft.trim()}>{t("Send")}</button>
         </div>
         <span className="visually-hidden" role="status">{busy ? messages.some(message => message.repairState === "repairing") ? t("Repairing response…") : t("Streaming") : voiceActive ? t("Voice input active") : historyError ? t("Conversation history unavailable") : historyLoading ? t("Loading conversation history") : locked ? (readOnly ? t("Read-only") : t("Core offline")) : t("Idle")}</span>
       </form>

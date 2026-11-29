@@ -33,34 +33,36 @@ function textEntry(target: EventTarget | null) {
   );
 }
 
-function nativeNavigation(target: EventTarget | null, code: string) {
-  if (code === "NumpadEnter" && target instanceof Element && target.closest(".stop-button")) return true;
-  // Preserve a focused widget's own navigation. Unrelated keypad actions still work.
-  return (
-    target instanceof Element &&
-    Boolean(
-      target.closest(
-        "select, input[type=range], [role=slider], [role=tablist], [role=listbox], video[controls]",
-      ),
-    ) &&
-    /^(Arrow|Page|Home$|End$|NumpadEnter$)/.test(code)
-  );
+function nativeNavigation(event: KeyboardEvent) {
+  const target = event.target;
+  if (!(target instanceof Element)) return false;
+  if (event.code === "NumpadEnter" && target.closest(".stop-button")) return true;
+  if (event.code === "NumpadEnter" && target.closest("button, a[href], summary, input[type=button], input[type=submit]") &&
+      !target.closest(".edge-control, .voice-mic-button[data-active=true]")) return true;
+  // Num Lock changes a key's meaning to the focused widget, while its physical
+  // code still identifies the same session shortcut elsewhere.
+  const navigates = event.code === "NumpadEnter" || /^(Arrow|Page|Home$|End$)/.test(event.key || event.code);
+  return navigates && Boolean(target.closest(
+    "select, input[type=range], input[type=radio], [role=slider], [role=radiogroup], [role=tablist], [role=listbox], video[controls]",
+  ));
 }
 
 export function EdgeSessionKeys({
   settings = defaultEdgeKeyboard,
   onAction,
+  canRun,
 }: {
   settings?: EdgeKeyboardSettings;
   onAction: (action: EdgeAction) => void;
+  canRun?: (action: EdgeAction) => boolean;
 }) {
   const [active, setActive] = useState(
     () => !document.hidden && !textEntry(document.activeElement),
   );
-  const latest = useRef({ settings, onAction });
+  const latest = useRef({ settings, onAction, canRun });
   const modifier = useRef("");
   useLayoutEffect(() => {
-    latest.current = { settings, onAction };
+    latest.current = { settings, onAction, canRun };
   });
   const signature = JSON.stringify([
     settings.preset,
@@ -73,9 +75,13 @@ export function EdgeSessionKeys({
 
   useEffect(() => {
     let foreground = true;
+    const pressed = new Set<string>();
+    const consumed = new Set<string>();
     const available = (target: EventTarget | null) =>
       foreground && !document.hidden && !textEntry(target);
     function refresh(target: EventTarget | null) {
+      consumed.clear();
+      pressed.clear();
       modifier.current = "";
       setActive(available(target));
     }
@@ -106,7 +112,7 @@ export function EdgeSessionKeys({
         textEntry(document.activeElement) ||
         e.key === "Escape" ||
         e.key === "Tab" ||
-        nativeNavigation(e.target, e.code)
+        nativeNavigation(e)
       );
     }
     function down(e: KeyboardEvent) {
@@ -115,11 +121,13 @@ export function EdgeSessionKeys({
         return;
       }
       if (e.repeat) {
-        if (lookup(edgeBinding(e))) e.preventDefault();
+        if (consumed.has(e.code)) e.preventDefault();
         return;
       }
+      pressed.add(e.code);
       if (isEdgeModifier(e.code)) {
         modifier.current =
+          pressed.size === 1 &&
           !e.altKey &&
           !e.metaKey &&
           !(e.ctrlKey && e.shiftKey) &&
@@ -130,21 +138,25 @@ export function EdgeSessionKeys({
       }
       modifier.current = "";
       const action = lookup(edgeBinding(e));
-      if (action) {
+      if (action && latest.current.canRun?.(action) !== false) {
         e.preventDefault();
+        consumed.add(e.code);
         latest.current.onAction(action);
       }
     }
     function up(e: KeyboardEvent) {
+      pressed.delete(e.code);
+      consumed.delete(e.code);
       const solo = modifier.current;
       modifier.current = "";
       if (!solo || solo !== e.code || skip(e) || e.altKey || e.metaKey) return;
       const action = lookup(solo);
-      if (action) {
+      if (action && latest.current.canRun?.(action) !== false) {
         e.preventDefault();
         latest.current.onAction(action);
       }
     }
+    const pointerChord = () => { modifier.current = ""; };
     refresh(document.activeElement);
     document.addEventListener("focusin", focusIn);
     document.addEventListener("focusout", focusOut);
@@ -153,6 +165,8 @@ export function EdgeSessionKeys({
     window.addEventListener("focus", focus);
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
+    window.addEventListener("pointerdown", pointerChord, true);
+    window.addEventListener("wheel", pointerChord, { capture: true, passive: true });
     return () => {
       modifier.current = "";
       document.removeEventListener("focusin", focusIn);
@@ -162,6 +176,8 @@ export function EdgeSessionKeys({
       window.removeEventListener("focus", focus);
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
+      window.removeEventListener("pointerdown", pointerChord, true);
+      window.removeEventListener("wheel", pointerChord, true);
     };
   }, []);
 
@@ -169,7 +185,7 @@ export function EdgeSessionKeys({
     <button
       type="button"
       className="edge-session-keys"
-      aria-pressed={active}
+      data-active={active || undefined}
       onClick={(event) => event.currentTarget.focus()}
       title={t(
         "Edge hotkeys work outside text fields, including while hands-free voice is listening.",

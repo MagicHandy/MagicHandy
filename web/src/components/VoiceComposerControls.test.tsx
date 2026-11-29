@@ -1,9 +1,21 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../api/client";
+import { api, streamChat } from "../api/client";
 import { openPCMStream } from "../util/voice-capture";
 import { VoiceComposerControls } from "./VoiceComposerControls";
 import { EdgeSessionKeys } from "../shell/EdgeSessionKeys";
+import { ChatPanel } from "./ChatPanel";
+
+const chatApp = vi.hoisted(() => ({
+  backendOnline: true, readOnly: false, remoteHeld: false, refresh: vi.fn(async () => undefined),
+  state: {
+    stop_sequence: 7, uptime_seconds: 1, chat: { active_session_id: "voice-chat", latest_seq: 0 },
+    settings: { voice: { enabled: true, asr_provider: "parakeet", input_silence_ms: 300 } },
+    voice: { workers: { asr: { state: "running", model_state: "ready" } } },
+  },
+}));
+vi.mock("../state/app-state", () => ({ useAppState: () => chatApp, useToast: () => ({ show: vi.fn() }) }));
+vi.mock("../state/voice-playback", () => ({ useVoicePlayback: () => ({ queueSpeech: vi.fn() }) }));
 
 vi.mock("../api/client", () => ({
   api: {
@@ -11,7 +23,11 @@ vi.mock("../api/client", () => ({
     voiceRequest: vi.fn(),
     voiceRequestCancel: vi.fn(),
     saveVoiceInputPreferences: vi.fn(),
+    getChatMessages: vi.fn(),
+    advanceChatCursor: vi.fn(),
   },
+  streamChat: vi.fn(),
+  streamChatRepair: vi.fn(),
 }));
 
 vi.mock("../util/recording", () => ({
@@ -154,6 +170,75 @@ describe("VoiceComposerControls", () => {
     fireEvent.click(screen.getByRole("button", { name: /stop hands-free listening/i }));
     expect(stopPCM).toHaveBeenCalled();
     expect(track.stop).toHaveBeenCalled();
+  });
+
+  async function startVoiceChat(words: string[]) {
+    vi.mocked(api.getChatMessages).mockResolvedValue({ session_id: "voice-chat", cursor: 0, latest_seq: 0, messages: [] });
+    vi.mocked(api.advanceChatCursor).mockResolvedValue({ cursor: 0, session_id: "voice-chat" });
+    let asrCount = 0;
+    voiceRequest.mockImplementation(async () => ({
+      request: { id: "asr-3", role: "asr", type: "transcribe", state: "done", created_at: "now",
+        transcript: [{ text: words[asrCount++], confidence: 1 }] },
+    }));
+    render(<ChatPanel sessionId="voice-chat" />);
+    const mic = await screen.findByRole("button", { name: /start hands-free listening/i });
+    await waitFor(() => expect(mic).toBeEnabled());
+    fireEvent.click(mic);
+    await screen.findByRole("button", { name: /stop hands-free listening/i });
+    return async () => {
+      const expected = asrCount + 1;
+      act(() => {
+        for (let j = 0; j < 6; j++) emitPCM(new Float32Array(50).fill(0.2));
+        for (let j = 0; j < 6; j++) emitPCM(new Float32Array(50));
+      });
+      await waitFor(() => expect(asrCount).toBe(expected));
+    };
+  }
+
+  it("delivers ordinary recognized phrases in order once an earlier reply finishes", async () => {
+    const words = ["First question", "Second question", "Third question"];
+    const chat = vi.mocked(streamChat);
+    chat.mockReset();
+    let release!: () => void;
+    chat.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+    chat.mockResolvedValue(undefined);
+    const speak = await startVoiceChat(words);
+    for (let i = 0; i < words.length; i++) await speak();
+    expect(chat.mock.calls.map(call => call[1])).toEqual([words[0]]);
+    expect(await screen.findByText("2 phrases queued")).toBeInTheDocument();
+    await act(async () => release());
+    await waitFor(() => expect(chat.mock.calls.map(call => call[1])).toEqual(words));
+    expect(screen.queryByText(/phrases? queued/)).toBeNull();
+  });
+
+  it("recognizes new speech during a slow reply and sends a spoken Pause before queued requests", async () => {
+    const words = ["Tell me something", "A little faster", "Pause if I say so", "Pause.", "What just happened?"];
+    const chat = vi.mocked(streamChat);
+    chat.mockReset();
+    chat.mockImplementation(async (_id, text, receive, signal) => {
+      if (text === words[0]) {
+        receive({ event: "status", data: { state: "thinking", user_seq: 1 } });
+        await new Promise<void>(resolve => signal!.addEventListener("abort", () => resolve(), { once: true }));
+      } else if (text === "Pause.") {
+        receive({ event: "status", data: { state: "deterministic_pause", user_seq: 2, stop_sequence: 7 } });
+        receive({ event: "message", data: { reply: "Paused.", seq: 3 } });
+      }
+    });
+    const speak = await startVoiceChat(words);
+    for (let i = 0; i < words.length; i++) {
+      await speak();
+      if (i === 2) {
+        expect(chat.mock.calls.map(call => call[1])).toEqual([words[0]]);
+        expect(await screen.findByText("2 phrases queued")).toBeInTheDocument();
+      }
+      if (i === 3) expect(await screen.findByText("Paused.")).toBeInTheDocument();
+    }
+    await waitFor(() => expect(chat.mock.calls.map(call => [call[1], call[4]])).toEqual([
+      [words[0], 7], ["Pause.", 7], [words[4], 7],
+    ]));
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("A little faster\nPause if I say so");
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    expect(voiceTranscribe).toHaveBeenCalledTimes(5);
   });
 
   it("recovers a dropped transcript poll without submitting the recording twice", async () => {

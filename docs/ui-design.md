@@ -51,9 +51,13 @@ the moving hold. The wide 0 is Stop. Compact uses the arrow cluster.
 | Emergency Stop | 0 | Tap right Ctrl alone |
 
 Escape remains the immediate global Stop. A session binding fires once per
-press. Tapping a modifier alone takes effect on release. A chord, loss of
-focus or a hidden window cancels the pending modifier. Sliders and selectors
-keep their native navigation keys. Space has no session
+press. Tapping a modifier alone takes effect on release. Typing another key,
+clicking, scrolling, leaving the window or hiding the tab cancels the pending
+modifier. Sliders, selectors and radio groups keep their native navigation
+keys, including keypad arrows with Num Lock off. Keypad Enter activates a
+focused form button, link or disclosure. The Edge controls and listening mic
+keep the session shortcuts. An unavailable action leaves the key available
+to the browser. Space has no session
 action. Each preset retains its own custom bindings.
 
 Settings → General → **Edge controls** defaults to **Only in response to
@@ -62,6 +66,16 @@ Advanced-with-reasoning conversation model. **Also during Advanced Autopilot**
 lets the selected Advanced-with-reasoning motion planner choose either button
 between messages on eligible running motion. A model-initiated Pause waits
 for an explicit resume.
+
+An exact Pause or Stop can be submitted while an earlier reply is running.
+Matching ignores case and surrounding punctuation, including punctuation
+inserted by speech recognition. A conditional phrase stays in normal chat.
+Hands-free capture transcribes one phrase at a time while chat answers.
+Ordinary phrases wait in capture order. An exact control goes straight to
+the chat endpoint, which checks the current authority and playback state.
+Earlier recognized phrases still waiting to be sent return to the composer
+for review. The phone forwards an exact control to its open desktop chat
+under the same session and Emergency Stop sequence.
 
 Access → Sessions includes an administrator-only Automatic sign-out group.
 A compact native select applies the installation's idle policy immediately:
@@ -776,18 +790,22 @@ One component, one source of truth.
   envelope, relative speed, active pattern/label, and transport health.
 - Has explicit visual states for moving, idle, paused, starved/recovering, and
   disconnected. A still frame is never ambiguous between "idle" and "stalled".
-- Reads the engine's current clock-sampled path position pushed from the backend
-  at the engine sampling cadence. The buffered queue tail remains separate
-  diagnostics and is never rendered as current position. If state is stale it
-  says so; it does not extrapolate a guessed position.
+- The engine supplies a short, timestamped window of accepted position
+  commands on its playback clock. The carriage interpolates those segments
+  on each display frame and holds at the last supplied endpoint if updates
+  are interrupted. Readouts use the same coordinates. Reduced motion uses
+  the observed sample. Pause freezes the position and a new stream starts
+  with fresh evidence. Missing position evidence shows a dash.
 - Distinguishes commanded/estimated position from device-confirmed position, and
   never presents a planned point slope as a measured device speed; when only an
   estimate is available, it is labeled as an estimate.
 - Draws the device the backend dispatches to: the Handy 2's dot display (Handy
   2 Standard and Pro), the original Handy's front view, or a scanning bar for
   Intiface's generic linear strokers. The stroke window is shown with the
-  position inside it, which follows the backend sample position; Handy models
-  read millimetres of the selected model's travel. Detailed telemetry names
+  position inside it. A Handy with validated startup bounds uses its own
+  millimetre calibration. Other Handy connections show nominal model travel,
+  identified in the readout tooltip. Scalar-only playback uses its own
+  readouts. Detailed telemetry names
   state, target speed, range, source, and the backend-resolved active pattern
   without adding controls to the artwork. The Handy 2 front view and the
   Intiface ribbon timeline ship disabled (see ui-design-guidelines.md).

@@ -1,4 +1,5 @@
 {
+  "Earlier voice phrases are in the message box for review.": "Las frases de voz anteriores están en el cuadro de mensaje para que puedas revisarlas.",
   "Edge controls": "Controles de Edge",
   "When the model can use Edge now or Pause": "Cuándo puede el modelo usar Iniciar Edge o Pausa",
   "Only in response to a message": "Solo en respuesta a un mensaje",
@@ -845,6 +846,9 @@
   "Motion style": "Estilo de movimiento",
   "Motion unavailable": "Movimiento no disponible",
   "Motion {motion} · Speech {speech}": "Movimiento {motion} · Voz {speech}",
+  "Motion {state} · pattern {pattern} · position unavailable": "Movimiento {state} · patrón {pattern} · posición no disponible",
+  "{n}% of nominal travel for this model": "{n}% del recorrido nominal de este modelo",
+  "{n}% of device-calibrated travel": "{n}% del recorrido calibrado del dispositivo",
   "Motion {state}; pattern {pattern}; commanded position estimate {position} percent; stroke range {minimum} to {maximum} percent": "Movimiento {state}; patrón {pattern}; estimación de posición ordenada {position} por ciento; rango de recorrido de {minimum} a {maximum} por ciento",
   "Move view earlier (Left arrow)": "Mover vista antes (Flecha izquierda)",
   "Move view later (Right arrow)": "Mover vista después (Flecha derecha)",

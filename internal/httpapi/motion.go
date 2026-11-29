@@ -24,6 +24,10 @@ var errServerQuiescing = errors.New("MagicHandy is shutting down")
 
 const motionEventInterval = 125 * time.Millisecond
 
+// Nearby subscribers can share a capture. Leave room for ticker jitter so
+// one stream advances to a fresh playback estimate on its next emission.
+const motionObservationShareWindow = motionEventInterval / 2
+
 // motionRuntime owns the live motion engine used by the manual UI controls.
 // It is nil-safe: when the configured transport is not a full command
 // transport, the engine is absent and motion endpoints report unavailable
@@ -90,10 +94,11 @@ func (s *Server) motionObservation(shared bool) map[string]any {
 	s.observations.motionMu.Lock()
 	defer s.observations.motionMu.Unlock()
 	now, sequence := time.Now(), s.stopSequence.Load()
-	if shared && s.observations.motionValue != nil && s.observations.motionStop == sequence && now.Sub(s.observations.motionCaptured) < motionEventInterval {
+	if shared && s.observations.motionValue != nil && s.observations.motionStop == sequence && now.Sub(s.observations.motionCaptured) < motionObservationShareWindow {
 		return maps.Clone(s.observations.motionValue)
 	}
 	state := s.motionStateValue()
+	state["stop_sequence"] = sequence
 	state["observation"] = s.observationStamp()
 	s.observations.motionCaptured, s.observations.motionStop, s.observations.motionValue = now, sequence, state
 	return maps.Clone(state)

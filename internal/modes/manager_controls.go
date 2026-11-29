@@ -22,11 +22,17 @@ func (m *Manager) BeginUserPause() (func(keepPaused bool), bool) {
 
 // BeginEdgePause adds the chat ticket check to normal pause admission.
 func (m *Manager) BeginEdgePause(t *EdgeTurn) (func(bool), bool) {
-	m.userIntentMu.Lock()
+	autonomous := t.Autonomous()
+	if !m.lockPauseIntent(autonomous) {
+		return func(bool) {}, false
+	}
 	m.mu.Lock()
 	if t != nil && !m.validEdgeTurnLocked(t) {
 		m.mu.Unlock()
 		m.userIntentMu.Unlock()
+		if autonomous {
+			m.userControlMu.Unlock()
+		}
 		return func(bool) {}, false
 	}
 	m.user.intentID++
@@ -53,7 +59,9 @@ func (m *Manager) BeginEdgePause(t *EdgeTurn) (func(bool), bool) {
 	// Pause and Resume transport operations execute one at a time. Intent is
 	// recorded before waiting so a newer control can invalidate a queued older
 	// one; Emergency Stop intentionally bypasses this gate.
-	m.userControlMu.Lock()
+	if !autonomous {
+		m.userControlMu.Lock()
+	}
 	m.mu.Lock()
 	admitted := m.user.intentID == pauseID
 	m.mu.Unlock()
@@ -81,6 +89,23 @@ func (m *Manager) BeginEdgePause(t *EdgeTurn) (func(bool), bool) {
 			m.refreshUserPauseLocked()
 		})
 	}, admitted
+}
+
+func (m *Manager) lockPauseIntent(autonomous bool) bool {
+	if !autonomous {
+		m.userIntentMu.Lock()
+		return true
+	}
+	// A mode switch can own both gates while joining this scheduler. Yield
+	// before registering an autonomous intent or changing the current hold.
+	if !m.userControlMu.TryLock() {
+		return false
+	}
+	if !m.userIntentMu.TryLock() {
+		m.userControlMu.Unlock()
+		return false
+	}
+	return true
 }
 
 // BeginUserResume returns a completion callback that releases the mode-level

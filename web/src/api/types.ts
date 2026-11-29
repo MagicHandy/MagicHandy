@@ -86,7 +86,18 @@ export interface MotionPaceSummary {
   limiters?: Array<"device_velocity" | "acceleration" | "jerk" | "reversal_spacing" | "curve_geometry" | string>;
 }
 
+export interface StrokePlayback {
+  at_ms: number;
+  /** Ordered [stream milliseconds, semantic percent] from accepted position commands. */
+  points: [number, number][];
+}
+
 export interface EngineSnapshot {
+  stream_id?: string;
+  started_at?: string;
+  stroke_playback?: StrokePlayback;
+  stroke_direction_transition?: boolean;
+  stroke_calibration_mm?: Record<string, [number, number]>;
   edge_allowed?: boolean;
   edge_phase?: string;
   still_hold?: boolean;
@@ -147,6 +158,7 @@ export interface BackendObservation {
 
 export interface MotionInfo {
   observation?: BackendObservation;
+  stop_sequence?: number;
   available: boolean;
   error?: string;
   engine?: EngineSnapshot;

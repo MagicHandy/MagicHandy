@@ -117,32 +117,33 @@ export function EdgeControl({
     (!phase || phase === "holding") &&
     Boolean(hold.resume_in_seconds) &&
     !pending;
+  function canRun(action: EdgeAction) {
+    if (action === "stop") return true;
+    const pacePending = busy.current === "gentler" || busy.current === "faster";
+    if (unavailable || (busy.current && (!pacePending || action === "gentler" || action === "faster"))) return false;
+    return { moving: canMove, still: allowed && !still, return: canReturn, gentler: canGentle, faster: canFaster }[action];
+  }
   async function run(action: EdgeAction) {
+    if (!canRun(action)) return;
     if (action === "stop") {
       window.dispatchEvent(new Event("magichandy:request-stop"));
       return;
     }
-    const pacePending = busy.current === "gentler" || busy.current === "faster";
-    if (unavailable || (busy.current && (!pacePending || action === "gentler" || action === "faster"))) return;
     let request: () => Promise<unknown>;
     switch (action) {
       case "moving":
-        if (!canMove) return;
         request =
           active && hold?.id ? () => adjust("stay", hold.id!) : activate;
         break;
       case "still":
-        if (!allowed || still) return;
         request = holdStill;
         break;
       case "return":
-        if (!canReturn) return;
         request = still ? resumeStill : resume;
         break;
       case "gentler":
       case "faster":
-        if (!hold?.id || !(action === "gentler" ? canGentle : canFaster))
-          return;
+        if (!hold?.id) return;
         request = () => adjust(action, hold.id!);
         break;
     }
@@ -264,6 +265,7 @@ export function EdgeControl({
       {desktop && (
         <EdgeSessionKeys
           settings={keyboard}
+          canRun={canRun}
           onAction={(action) => void run(action)}
         />
       )}

@@ -1,4 +1,5 @@
 {
+  "Earlier voice phrases are in the message box for review.": "先前说的话已放入消息框，供你检查。",
   "Edge controls": "Edge 控件",
   "When the model can use Edge now or Pause": "模型何时可使用「立即进入 Edge」或「暂停」",
   "Only in response to a message": "仅在回复消息时",
@@ -845,6 +846,9 @@
   "Motion style": "运动风格",
   "Motion unavailable": "运动不可用",
   "Motion {motion} · Speech {speech}": "运动 {motion} · 语音 {speech}",
+  "Motion {state} · pattern {pattern} · position unavailable": "运动{state} · 模式{pattern} · 位置不可用",
+  "{n}% of nominal travel for this model": "该型号标称行程的 {n}%",
+  "{n}% of device-calibrated travel": "设备校准行程的 {n}%",
   "Motion {state}; pattern {pattern}; commanded position estimate {position} percent; stroke range {minimum} to {maximum} percent": "运动{state}；模式{pattern}；命令位置估计为 {position}%；行程范围为 {minimum}% 到 {maximum}%",
   "Move view earlier (Left arrow)": "视图向前移动（左方向键）",
   "Move view later (Right arrow)": "视图向后移动（右方向键）",

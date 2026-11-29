@@ -8,13 +8,17 @@ embedded frontend. The keyboard diagram loads with setup or Settings.
 
 | Measurement | Windows alpha.92 | Live Edge controls |
 | --- | ---: | ---: |
-| Stripped executable | 25,814,016 | 26,043,904 |
-| Main JavaScript, raw / gzip | 838,381 / 226,286 | 850,391 / 230,071 |
-| Main CSS, raw / gzip | 196,888 / 33,993 | 199,781 / 34,481 |
+| Stripped executable | 25,814,016 | 26,065,408 |
+| Main JavaScript, raw / gzip | 838,381 / 226,286 | 857,580 / 232,571 |
+| Main CSS, raw / gzip | 196,888 / 33,993 | 199,835 / 34,511 |
 
-Signed-in GPT-6.1 Terra at Advanced with reasoning passed all sixteen steps
+The current column includes the Now Playing clock and the peer-review fixes.
+[Edge controls and Now Playing review](edge-and-now-playing-review-2026-11-28.md)
+
+Signed-in GPT-6.1 Terra at Advanced with reasoning passed all eighteen steps
 in each of Dynamic, Pattern Library, Layered and Creative v2 on a simulated
-Handy. Each interactive chat turn used one completion. Direct Stop used zero. A
+Handy in two runs. A conversational request for stillness used one completion.
+Direct Pause and Stop each used zero. A
 separate replay restored 64 earlier messages from the same chat. A current
 pace adjustment increased the hold from 20% to 25%, a partial correction
 kept it at 25%, and an explicit Return eventually restored 80%. The selected

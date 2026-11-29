@@ -297,6 +297,8 @@ describe("remote executor", () => {
 
     expect(last(reports)?.chat).toEqual({ session_id: "session-2", persona_name: "Nova", busy: true, ready: true });
     expect(last(reports.flatMap((report) => report.outcomes ?? []))?.error).toBe(REMOTE_OUTCOMES.chatBusy);
+    await executor.execute(command("chat", "send", { text: "Pause." }));
+    expect(send).toHaveBeenLastCalledWith("Pause.", 3);
   });
 
   it("reports player changes promptly but not every position tick", async () => {

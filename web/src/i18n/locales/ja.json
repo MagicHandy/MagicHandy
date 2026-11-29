@@ -1,4 +1,5 @@
 {
+  "Earlier voice phrases are in the message box for review.": "先に話した内容はメッセージ欄で確認できます。",
   "Edge controls": "Edge操作",
   "When the model can use Edge now or Pause": "モデルが「今すぐEdge」または「一時停止」を使えるタイミング",
   "Only in response to a message": "メッセージへの応答時のみ",
@@ -845,6 +846,9 @@
   "Motion style": "モーションスタイル",
   "Motion unavailable": "モーション利用不可",
   "Motion {motion} · Speech {speech}": "モーション {motion} · 発話 {speech}",
+  "Motion {state} · pattern {pattern} · position unavailable": "動作 {state}・パターン {pattern}・位置情報なし",
+  "{n}% of nominal travel for this model": "このモデルの公称ストロークの{n}%",
+  "{n}% of device-calibrated travel": "デバイスで校正したストロークの{n}%",
   "Motion {state}; pattern {pattern}; commanded position estimate {position} percent; stroke range {minimum} to {maximum} percent": "モーション{state}、パターン{pattern}、指令位置の推定値 {position} パーセント、ストローク範囲 {minimum}～{maximum} パーセント",
   "Move view earlier (Left arrow)": "表示を前に移動（左矢印キー）",
   "Move view later (Right arrow)": "表示を後に移動（右矢印キー）",

@@ -447,6 +447,38 @@ describe("ChatPanel history", () => {
     ));
   });
 
+  it.each(["Pause!", "「一時停止。」"])("submits exact %s during a pending reply and leaves conditional wording in the draft", async phrase => {
+    getChatMessages.mockResolvedValue({ session_id: SESSION_ID, cursor: 0, latest_seq: 0, messages: [] });
+    let slow: AbortSignal | undefined;
+    streamChatMock.mockImplementation(async (_id, text, receive, signal) => {
+      if (text === "Keep talking") {
+        slow = signal;
+        receive({ event: "status", data: { state: "thinking", user_seq: 1 } });
+        await new Promise<void>(resolve => signal!.addEventListener("abort", () => resolve(), { once: true }));
+      } else {
+        receive({ event: "status", data: { state: "deterministic_pause", user_seq: 2, stop_sequence: 1 } });
+        receive({ event: "message", data: { reply: "Paused.", seq: 3 } });
+        receive({ event: "done", data: { ok: true } });
+      }
+    });
+    render(<ChatPanel sessionId={SESSION_ID} />);
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    const send = screen.getByRole("button", { name: "Send" });
+    fireEvent.change(box, { target: { value: "Keep talking" } });
+    fireEvent.click(send);
+    fireEvent.change(box, { target: { value: "Pause if I ask later" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(box).toHaveValue("Pause if I ask later");
+    expect(send).toBeDisabled();
+    expect(streamChatMock).toHaveBeenCalledTimes(1);
+    fireEvent.change(box, { target: { value: phrase } });
+    expect(send).toBeEnabled();
+    fireEvent.click(send);
+    expect(await screen.findByText("Paused.")).toBeInTheDocument();
+    expect(slow?.aborted).toBe(true);
+    expect(streamChatMock.mock.calls.map(call => [call[1], call[4]])).toEqual([["Keep talking", 1], [phrase, 1]]);
+  });
+
   it("surfaces a deterministic Stop transport failure", async () => {
     getChatMessages.mockResolvedValueOnce({
       messages: [],
