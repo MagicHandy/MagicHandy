@@ -6,12 +6,26 @@ Accepted. The reviewed unsigned policy was established after Microsoft completed
 review, for the alpha.9 installer correction, alpha.10's runtime readiness
 corrections, alpha.11's update-discovery and clean-machine voice correction, and
 alpha.13's restored setup distribution after alpha.12 was withdrawn, and the
-reviewed alpha.14 through alpha.64 and alpha.66 through alpha.92
-package-preserving releases. The latest amendment is dated 2026-11-27.
+reviewed alpha.14 through alpha.64 and alpha.66 through alpha.93
+package-preserving releases. The latest amendment is dated 2026-11-29.
 This supersedes ADR 0013 where that ADR defines public unsigned setup
 publication.
 
 ## Context
+
+### Alpha.93 amendment
+
+The owner requested a Windows release of the reviewed Edge controls,
+hotkeys and Now Playing changes in PR #386. The review records Windows
+browser measurements, a replay of recorded Cloud commands, live model
+trials, and simulated device acknowledgements. [Edge and Now Playing review](../edge-and-now-playing-review-2026-11-28.md)
+
+This amendment admits `0.1.0-alpha.93` to `ReviewedUnsignedPublic`.
+Publication requires the recorded Microsoft case, the exact-artifact
+Defender scan, vulnerability checks on the five Windows payload executables,
+the installer lifecycle, and verification of the manifest and both package
+checksums. The Windows x64 installer and portable ZIP use the tagged main
+commit.
 
 ### Alpha.92 amendment
 
@@ -1265,11 +1279,11 @@ Negative:
   portable ZIP and one-entry checksum file and rejects any setup executable.
 - `Test-WindowsRelease.ps1 -ArtifactPolicy ReviewedUnsignedPublic` requires an
   alpha.8 through alpha.11, alpha.13 through alpha.64, or alpha.66 through
-  alpha.92 version, the recorded Microsoft case ID, the
+  alpha.93 version, the recorded Microsoft case ID, the
   setup/portable/checksum set, x64 PE headers, unsigned status, exact hashes,
   and supports the complete installer lifecycle.
 - Alpha.9 through alpha.11, alpha.13 through alpha.64, and alpha.66 through
-  alpha.92 reviewed setup workflows run Microsoft Defender against the exact
+  alpha.93 reviewed setup workflows run Microsoft Defender against the exact
   public artifact directory
   before verification or release creation.
 - `Test-WindowsRelease.ps1 -ArtifactPolicy SignedPublic` requires valid,
