@@ -149,6 +149,7 @@ func (m *Manager) resetUserPauseLocked() {
 func (m *Manager) BeginUserStop() func() {
 	m.lifecycleMu.Lock()
 	m.mu.Lock()
+	m.cancelEdgeButtonLocked()
 	m.edge = nil
 	m.edgeSession, m.nextEdgeNote = "", nil
 	m.resetUserPauseLocked()

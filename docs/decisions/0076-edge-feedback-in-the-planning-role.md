@@ -69,5 +69,29 @@ excerpt from the current user turn, scoped to the chat. An explicit next
 entry pace is fitted to the new press's current motion and limits. Other
 feedback goes to the planner with the new mechanical state. Clear removes
 the displayed revision, an accepted moving press consumes it once, and Stop
-discards it. A live nudge does not teach a preference on its own. If only
+discards it. If only
 the planner qualifies, its existing bounded feedback window still applies.
+
+### Gentler and Faster buttons
+
+The selected motion model chooses both hypothetical paces in one bounded
+request. When the planning role supports advance preparation, the app requests
+them upon entering a hold and again after an applied change. Otherwise the
+first press requests the pair on demand. The Decisions route delegates these
+interactive controls to the conversation model. With model motion switched
+off, the manual control uses a five-point step.
+
+Each model-selected nudge can span up to a quarter of the current pace,
+rounded up with a minimum available step range of two points, within the
+hold's existing bounds. Only the pressed direction can take effect. A new
+press, Pause, Return, Stop, a changed model or a different plan invalidates
+older authority. Preparation by itself issues no motion. A rejected answer
+leaves the current hold available.
+
+SQLite retains the four most recent **applied** button adjustments per chat
+and output family. Stop and restart preserve this feedback. Deleting the chat
+removes it. The next entry starts with the usual fit to the movement now
+playing. A recency-weighted fraction of the earlier relative changes nudges
+that fresh entry, which still passes the entry fit and saved limits. An
+explicit next-press pace takes precedence. The motion planner also receives
+bounded numerical evidence when its context policy permits it.

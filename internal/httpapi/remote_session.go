@@ -157,6 +157,8 @@ func (s *Server) remoteEdge(w http.ResponseWriter, r *http.Request, returning bo
 	if r.Method == http.MethodDelete {
 		operation = "chat"
 		err = s.clearEdgeNote(r)
+	} else if r.URL.Path == "/api/remote/edge/pace" {
+		_, err = s.adjustEdgePace(r)
 	} else {
 		_, err = s.edgeControl(r, returning)
 	}
@@ -169,6 +171,9 @@ func (s *Server) remoteEdge(w http.ResponseWriter, r *http.Request, returning bo
 		writeError(w, status, err)
 		return
 	}
+	if returning {
+		s.prepareEdgePaces()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"session": s.remoteSession(r.Context(), sender)})
 }
 
@@ -176,6 +181,7 @@ func (s *Server) remoteEdge(w http.ResponseWriter, r *http.Request, returning bo
 // planning in flight are canceled without the Stop path; their own contexts and
 // plan guards reject late work. A canceled reply names Edge as its cause.
 func (s *Server) activateEdge(ctx context.Context) (modes.Status, error) {
+	defer s.prepareEdgePaces()
 	session, seq := s.edgeChatAnchor(ctx)
 	settings, _ := s.store.Snapshot()
 	return s.modes.ActivateScopedEdge(ctx, session, seq, edgeFeedbackEnabled(settings.LLM.ConversationSettings()) && edgePlannerUsesFeedback(settings.LLM) && settings.LLM.MotionGenerationMode != config.LLMMotionModeOff)

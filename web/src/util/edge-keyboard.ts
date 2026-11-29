@@ -35,8 +35,8 @@ export const edgeActions: EdgeAction[] = [
 ];
 export function edgeActionLabel(action: EdgeAction) {
   return {
-    moving: t("Moving hold"),
-    still: t("Hold still"),
+    moving: t("Edge now"),
+    still: t("Pause"),
     gentler: t("Gentler"),
     faster: t("Faster"),
     return: t("Return"),

@@ -1,5 +1,20 @@
 package store
 
+var edgePaceFeedbackSchema = []string{
+	`CREATE TABLE IF NOT EXISTS chat_edge_pace_feedback (
+		id INTEGER PRIMARY KEY,
+		session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+		tempo_only INTEGER NOT NULL CHECK(tempo_only IN (0,1)),
+		before_pace INTEGER NOT NULL CHECK(before_pace BETWEEN 1 AND 100),
+		after_pace INTEGER NOT NULL CHECK(after_pace BETWEEN 1 AND 100 AND after_pace != before_pace)
+	)`,
+	`CREATE INDEX IF NOT EXISTS chat_edge_pace_recent ON chat_edge_pace_feedback(session_id,tempo_only,id DESC)`,
+	`CREATE TRIGGER IF NOT EXISTS trim_chat_edge_pace AFTER INSERT ON chat_edge_pace_feedback BEGIN
+		DELETE FROM chat_edge_pace_feedback WHERE id IN
+			(SELECT id FROM chat_edge_pace_feedback WHERE session_id=NEW.session_id AND tempo_only=NEW.tempo_only ORDER BY id DESC LIMIT -1 OFFSET 4);
+	END`,
+}
+
 var chatEdgeSchema = []string{
 	`CREATE TABLE IF NOT EXISTS chat_edge_holds (
 		session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,

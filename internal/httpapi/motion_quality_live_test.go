@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,9 +45,11 @@ type qualitySampling struct {
 
 type qualityProvider struct {
 	llm.Provider
-	window     int
-	correction string
-	attempts   []qualityAttempt
+	window       int
+	correction   string
+	attempts     []qualityAttempt
+	paceMu       sync.Mutex
+	paceAttempts []qualityAttempt
 }
 
 func (p *qualityProvider) StreamChat(ctx context.Context, req llm.ChatRequest, delta func(string) error) (string, error) {
@@ -66,7 +69,13 @@ func (p *qualityProvider) StreamChat(ctx context.Context, req llm.ChatRequest, d
 	}
 	raw, err := p.Provider.StreamChat(ctx, req, delta)
 	review.Raw = raw
-	p.attempts = append(p.attempts, review)
+	if strings.Contains(string(req.JSONSchema), `"gentler"`) && strings.Contains(string(req.JSONSchema), `"faster"`) {
+		p.paceMu.Lock()
+		p.paceAttempts = append(p.paceAttempts, review)
+		p.paceMu.Unlock()
+	} else {
+		p.attempts = append(p.attempts, review)
+	}
 	return raw, err
 }
 

@@ -39,6 +39,7 @@ function caption(
 ) {
   if (pending === "still") return t("Pausing");
   if (pending === "return") return t("Resuming");
+  if (pending === "gentler" || pending === "faster") return t("Adjusting pace...");
   if (still) return t("Holding still until you resume");
   if (hold?.phase === "failed" && hold.message)
     return translateKnown(hold.message);
@@ -88,7 +89,8 @@ export function EdgeControl({
   desktop,
 }: Props) {
   const [pending, setPending] = useState<Action | null>(null);
-  const busy = useRef(false);
+  const busy = useRef<Action | null>(null);
+  const operation = useRef(0);
   const { show } = useToast();
   const active = Boolean(hold?.active),
     moving = active && !still;
@@ -99,7 +101,8 @@ export function EdgeControl({
     phase !== "queued" &&
     phase !== "slowing" &&
     hold?.phase !== "applying";
-  const disabled = unavailable || pending !== null;
+  const choosingPace = pending === "gentler" || pending === "faster";
+  const disabled = unavailable || (pending !== null && !choosingPace);
   const canMove = allowed && !still && (!active || Boolean(hold?.automatic));
   const canReturn = Boolean(still || (moving && allowed));
   const canGentle =
@@ -119,7 +122,8 @@ export function EdgeControl({
       window.dispatchEvent(new Event("magichandy:request-stop"));
       return;
     }
-    if (unavailable || busy.current) return;
+    const pacePending = busy.current === "gentler" || busy.current === "faster";
+    if (unavailable || (busy.current && (!pacePending || action === "gentler" || action === "faster"))) return;
     let request: () => Promise<unknown>;
     switch (action) {
       case "moving":
@@ -142,12 +146,13 @@ export function EdgeControl({
         request = () => adjust(action, hold.id!);
         break;
     }
-    busy.current = true;
+    busy.current = action;
+    const sequence = ++operation.current;
     setPending(action);
     try {
       await request();
     } catch (error) {
-      show(
+      if (operation.current === sequence) show(
         translateKnown(
           error instanceof Error
             ? error.message
@@ -159,8 +164,10 @@ export function EdgeControl({
       try {
         await onSettled?.();
       } finally {
-        busy.current = false;
-        setPending(null);
+        if (operation.current === sequence) {
+          busy.current = null;
+          setPending(null);
+        }
       }
     }
   }
@@ -171,9 +178,6 @@ export function EdgeControl({
     >
       <div className="edge-header">
         <strong>{t("Edge")}</strong>
-        {active || still ? (
-          <span>{still ? t("Holding still") : t("Moving hold")}</span>
-        ) : null}
       </div>
       <div className="edge-actions">
         {still ? (
@@ -192,23 +196,22 @@ export function EdgeControl({
           <button
             type="button"
             className="edge-button"
+            title={active && hold?.automatic ? t("Stay here") : undefined}
+            aria-pressed={active}
             disabled={disabled || !canMove}
             onClick={() => void run("moving")}
           >
-            {active
-              ? hold?.automatic
-                ? t("Stay here")
-                : t("Staying here")
-              : t("Moving hold")}
+            {active ? t("Edging...") : t("Edge now")}
           </button>
         )}
         <button
           type="button"
           className="edge-still"
+          aria-pressed={Boolean(still)}
           disabled={disabled || !allowed || still}
           onClick={() => void run("still")}
         >
-          {still ? t("Holding still") : t("Hold still")}
+          {still ? t("Holding...") : t("Pause")}
         </button>
       </div>
       {moving && (
@@ -224,14 +227,14 @@ export function EdgeControl({
           <div className="edge-actions">
             <button
               type="button"
-              disabled={disabled || !canGentle}
+              disabled={disabled || choosingPace || !canGentle}
               onClick={() => void run("gentler")}
             >
               {t("Gentler")}
             </button>
             <button
               type="button"
-              disabled={disabled || !canFaster}
+              disabled={disabled || choosingPace || !canFaster}
               onClick={() => void run("faster")}
             >
               {t("Faster")}

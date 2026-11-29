@@ -8,7 +8,7 @@ import (
 
 func deferredMotionCommand(route string) bool {
 	route, _, _ = strings.Cut(route, "?")
-	return route == "/api/chat/stream" || route == "/api/chat/repair" || route == "/api/labs/llm/chat"
+	return route == "/api/chat/stream" || route == "/api/chat/repair" || route == "/api/labs/llm/chat" || route == "/api/motion/edge/pace"
 }
 
 // Only commands that can change motion supersede a pending model proposal.
@@ -19,7 +19,7 @@ func motionCommandRoute(route string) bool {
 	case "/api/chat/stream", "/api/chat/repair", "/api/labs/llm/chat", "/api/labs/llm/session",
 		"/api/motion/start", "/api/motion/target", "/api/motion/quick", "/api/motion/pause", "/api/motion/resume",
 		"/api/motion/reset-position",
-		"/api/motion/edge", "/api/motion/edge/resume", "/api/motion/vibration/follow", "/api/motion/tempo",
+		"/api/motion/edge", "/api/motion/edge/pace", "/api/motion/edge/resume", "/api/motion/vibration/follow", "/api/motion/tempo",
 		"/api/settings", "/api/settings/reset", "/api/settings/labs", "/api/settings/llm-motion-mode", "/api/settings/device/connection-key",
 		"/api/settings/device", "/api/settings/device/output", "/api/settings/device/connections", "/api/settings/device/autoblow-token",
 		"/api/transport/coyote/strength", "/api/transport/coyote/test", "/api/transport/autoblow/test", "/api/transport/autoblow/stroke",

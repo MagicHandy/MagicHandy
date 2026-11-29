@@ -20,7 +20,7 @@ const (
 	DatabaseFileName = "magichandy.db"
 
 	// CurrentSchemaVersion is mirrored into PRAGMA user_version.
-	CurrentSchemaVersion = 33
+	CurrentSchemaVersion = 34
 
 	// LegacyStatusAbsent records that a legacy JSON file was not present.
 	LegacyStatusAbsent = "absent"
@@ -599,6 +599,8 @@ var migrations = [][]string{
 	chatEdgeSchema,
 	// v32 -> v33: a still pause preserves observations used by the next moving hold.
 	chatEdgeRetentionByKind,
+	// v33 -> v34: the last four applied button adjustments per chat and output.
+	edgePaceFeedbackSchema,
 }
 
 func migrateAccountProfiles(ctx context.Context, tx *sql.Tx) error {

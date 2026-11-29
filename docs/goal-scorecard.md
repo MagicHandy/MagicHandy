@@ -8,19 +8,36 @@ embedded frontend. The keyboard diagram loads with setup or Settings.
 
 | Measurement | Windows alpha.92 | Live Edge controls |
 | --- | ---: | ---: |
-| Stripped executable | 25,814,016 | 25,949,184 |
-| Main JavaScript, raw / gzip | 838,381 / 226,286 | 848,034 / 229,315 |
+| Stripped executable | 25,814,016 | 25,990,144 |
+| Main JavaScript, raw / gzip | 838,381 / 226,286 | 848,455 / 229,485 |
 | Main CSS, raw / gzip | 196,888 / 33,993 | 199,781 / 34,481 |
 
 Signed-in GPT-6.1 Terra at Advanced with reasoning passed all sixteen steps
 in each of Dynamic, Pattern Library, Layered and Creative v2 on a simulated
-Handy. Each model request used one completion. Direct Stop used zero. A
+Handy. Each interactive chat turn used one completion. Direct Stop used zero. A
 separate replay restored 64 earlier messages from the same chat. A current
 pace adjustment increased the hold from 20% to 25%, a partial correction
 kept it at 25%, and an explicit Return eventually restored 80%. The selected
 planner also honored a next-only instruction of 76 seconds and a 24% return.
 The setup-selected local Gemma 4 E4B (Simple) and 12B (Intermediate) each
 passed three ordinary-chat and Stop checks through the pinned b11533 runner.
+
+Separate button trials used Faster, Faster, then Gentler on the same moving
+hold. Times measure the HTTP response after the press on the simulator.
+
+| Setup model | Commanded paces | Three press latencies |
+| --- | --- | --- |
+| Gemma 4 E4B, Simple | 20 → 22 → 25 → 23% | 270–411 ms on demand |
+| Gemma 4 12B, Intermediate | 20 → 21 → 22 → 21% | 327–427 ms on demand |
+| GPT-6.1 Terra, Advanced with reasoning | 20 → 23 → 26 → 23% | 1–2 ms with both alternatives ready |
+
+An earlier E4B trial chose 45% from 20% in one tap. The button contract now
+exposes a relative nudge range and validates the direction and magnitude before
+dispatch. After three consecutive Gentler presses and Stop, the next new
+entry was 19% on both local models and 18% with Terra. A separate application
+restart test used a single requested change from 20% to 15%. The same saved
+chat then entered at 17% and a different chat entered at 20%. Speculative
+choices and interrupted requests produced no stored feedback.
 
 The curves compiled by the shared engine retained their 25–75% travel during
 the 20%, 25% and 42% hold tests. Their four-stroke periods measured 4.456,

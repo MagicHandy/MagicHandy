@@ -2,13 +2,14 @@
 
 ## Holding control
 
-The desktop rail and the phone controller keep **Moving hold**, **Hold still**,
+The desktop rail and the phone controller keep **Edge now**, **Pause**,
 **Gentler** and **Faster** in consistent positions above permanent Stop. Their
 enabled states follow the shared engine. During a moving hold, the pace row
-shows the commanded target. Gentler and Faster adjust it by five percentage
-points within the displayed hold's bounds. **Stay here** cancels automatic
-return. **Return to previous** shows the saved pace and restores that movement.
-During Hold still, **Resume hold** or **Resume motion** identifies exactly
+shows the commanded target. The moving button reads **Edging...**. A second
+press cancels automatic return. Gentler and Faster request a model-chosen
+nudge within the displayed hold's limits. **Return to previous** shows the
+saved pace and restores that movement. During a pause the button reads
+**Holding...**. **Resume hold** or **Resume motion** identifies exactly
 which layer will run. A pace nudge leaves a still hold paused.
 
 The desktop and phone use the backend’s eligibility decision. Vibration-only
@@ -28,27 +29,28 @@ The phone acts through its own authenticated controller session.
 
 ## Setup and settings
 
-Easy setup introduces **Keyboard layout** after **Your Handy** on **Your setup**.
+Easy setup introduces **Hotkeys** after **Your Handy** on **Your setup**.
 Custom setup puts it on **Device**. Both default to **Number pad** on a new
 installation, retain an existing choice and offer a collapsed **Preview key
-layout**. Settings → General adds per-action rebinding, optional F/J for Hold
-still, and restore-defaults for the selected preset.
+layout**. Settings → General → Hotkeys adds per-action rebinding, optional
+F/J for Pause, and restore-defaults for the selected preset.
 
-Activate **Session keys** beside the Edge controls to use the shortcuts.
+Activate **Hotkey mode** beside the Edge controls to use the shortcuts. It
+reads **Edge hotkeys active** while armed.
 The raised 5 on a number pad anchors the hand. The left and right keys adjust
 the moving hold. The wide 0 is Stop. Compact uses the arrow cluster.
 
 | Live action | Number pad | Compact keyboard |
 | --- | --- | --- |
-| Moving hold / Stay here | 5 | Down arrow |
-| Hold still | 2 | Up arrow |
+| Edge now / stay here | 5 | Down arrow |
+| Pause | 2 | Up arrow |
 | Gentler / Faster | 4 / 6 | Left / Right arrow |
 | Return one layer | Keypad Enter | Shift + Up arrow |
 | Emergency Stop | 0 | Tap right Ctrl alone |
 
 Escape remains the immediate global Stop. A session binding fires once per
 press. Tapping a modifier alone takes effect on release. A chord, loss of
-focus or a hidden window cancels the pending modifier. Leaving Session keys
+focus or a hidden window cancels the pending modifier. Leaving Hotkey mode
 releases the keyboard to the next focused control. Space has no session
 action. Each preset retains its own custom bindings.
 

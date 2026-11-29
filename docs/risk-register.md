@@ -129,9 +129,14 @@ a settings change or Emergency Stop.
 The displayed hold ID fences pace buttons and Return against a different
 hold. A still hold requires an explicit resume. One-use feedback belongs to
 the active chat and its clear operation checks the note revision. Desktop
-shortcuts require focused Session keys, ignore key repeat, and cancel pending
+shortcuts require focused Hotkey mode, ignore key repeat, and cancel pending
 modifiers on focus loss. Escape and the mounted Stop keep their independent
 paths.
+
+Preloaded pace choices contain candidate numbers only and are tied to the
+current hold, plan, model, chat and Stop sequence. The pressed direction and
+its valid bounds are checked on the server. Only an applied adjustment enters
+that chat's history. Pause, Return and Stop remain available during inference.
 
 An accepted Edge command cannot erase device-buffered points. The UI explains
 that queued motion may briefly continue and retains the independent Stop

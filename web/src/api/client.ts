@@ -593,7 +593,7 @@ export const api = {
   resumeStillHold: () => request("POST", "/api/motion/edge/resume?style=still", {}),
   resumeEdge: (id?: string) => request("POST", "/api/motion/edge/resume" + (id ? "?hold_id=" + encodeURIComponent(id) : ""), {}),
   adjustEdge: (action: "gentler" | "faster" | "stay", id: string) =>
-    request("POST", "/api/motion/edge?" + new URLSearchParams({ action, hold_id: id }), {}),
+    request("POST", (action === "stay" ? "/api/motion/edge?" : "/api/motion/edge/pace?") + new URLSearchParams({ action, hold_id: id }), {}),
   nextEdgeNote: (sessionID: string, signal?: AbortSignal) =>
     request<{ note: import("./edge-types").NextEdgeNote | null }>("GET", "/api/chat/edge-note?session_id=" + encodeURIComponent(sessionID), undefined, signal),
   clearEdgeNote: (sessionID: string, seq: number, remoteSequence?: number) => {
@@ -685,7 +685,7 @@ export const api = {
     return request<{ session: RemoteSession }>("POST", path, {}, undefined, { [STOP_SEQUENCE_HEADER]: String(stopSequence) });
   },
   remoteAdjustEdge: (sequence: number, action: "gentler" | "faster" | "stay", id: string) =>
-    request("POST", "/api/remote/edge?" + new URLSearchParams({ action, hold_id: id }), {}, undefined, { [STOP_SEQUENCE_HEADER]: String(sequence) }),
+    request("POST", (action === "stay" ? "/api/remote/edge?" : "/api/remote/edge/pace?") + new URLSearchParams({ action, hold_id: id }), {}, undefined, { [STOP_SEQUENCE_HEADER]: String(sequence) }),
   saveMediaPlayback: (patch: Partial<{
     script_smoothing_percent: number;
     peak_rounding_ms: number;

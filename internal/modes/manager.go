@@ -79,6 +79,9 @@ type Options struct {
 	EdgeAdmitted func()
 	EdgeApplied  func(context.Context, EdgeInput)
 	EdgePlanned  func(context.Context, EdgeInput, EdgeDecision)
+	// EdgePaceHistory reads bounded same-chat feedback for a fresh entry.
+	EdgePaceHistory func(context.Context, string, bool) (string, []motion.EdgePaceSample)
+	EdgePaceApplied func(string, bool, motion.EdgePaceSample)
 	// DecideSpeech runs the independent autonomous speech contract.
 	DecideSpeech DecideFunc
 	// CanAnnounce is false while autonomous speech would deepen a TTS backlog.

@@ -120,7 +120,7 @@ export function EdgeSessionKeys({
         "Activate the selected keyboard layout while this control has focus.",
       )}
     >
-      {armed ? t("Session keys active") : t("Session keys")}
+      {armed ? t("Edge hotkeys active") : t("Hotkey mode")}
     </button>
   );
 }

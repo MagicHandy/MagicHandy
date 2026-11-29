@@ -9,18 +9,20 @@ import (
 	"strings"
 
 	"github.com/mapledaemon/MagicHandy/internal/llm"
+	"github.com/mapledaemon/MagicHandy/internal/motion"
 )
 
 // EdgeContext describes the mechanical state at a button press. Optional
 // same-chat observations and remarks are supplied separately to EdgeService.
 type EdgeContext struct {
-	TempoOnly     bool `json:"tempo_only,omitempty"`
-	PreviousSpeed int  `json:"previous_speed_percent"`
-	HoldingSpeed  int  `json:"holding_speed_percent"`
-	SpeedMin      int  `json:"speed_min_percent"`
-	SpeedMax      int  `json:"resume_speed_max_percent"`
-	RangeMin      int  `json:"holding_range_min_percent"`
-	RangeMax      int  `json:"holding_range_max_percent"`
+	RecentAdjustments []motion.EdgePaceSample `json:"recent_button_adjustments_newest_first,omitempty"`
+	TempoOnly         bool                    `json:"tempo_only,omitempty"`
+	PreviousSpeed     int                     `json:"previous_speed_percent"`
+	HoldingSpeed      int                     `json:"holding_speed_percent"`
+	SpeedMin          int                     `json:"speed_min_percent"`
+	SpeedMax          int                     `json:"resume_speed_max_percent"`
+	RangeMin          int                     `json:"holding_range_min_percent"`
+	RangeMax          int                     `json:"holding_range_max_percent"`
 }
 
 // EdgePlan is the bounded result of one holding-plan request.
@@ -85,6 +87,9 @@ func (s EdgeService) complete(ctx context.Context, state EdgeContext, purpose st
 	}
 	required := []string{"hold_seconds", "resume_speed_percent", "resume_style"}
 	messages := edgeMessages(state, purpose)
+	if len(state.RecentAdjustments) > 0 {
+		messages[0].Content += " Recent Gentler and Faster presses are directional feedback. Consider them alongside this new hold and any explicit request. Choose fresh timing and a return suited to this press."
+	}
 	feedback := s.Feedback
 	if feedback != nil && len(feedback.Remarks) > 0 {
 		previous, _ := json.Marshal(feedback.Observation)

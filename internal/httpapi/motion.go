@@ -533,6 +533,7 @@ func (s *Server) invalidateWorkForStop(reason string, origins ...context.Context
 	// Local readiness checks and warmups are not chat turns. Cancel their
 	// scheduler lane too, including installations without account sessions.
 	s.llmRequests.invalidate()
+	s.edgePaces.reset(false)
 	s.cloudRequests.invalidate()
 	s.motionReview.invalidate()
 	s.hostedRequests.invalidate()
@@ -936,6 +937,7 @@ func (s *Server) Quiesce() {
 func (s *Server) Close() {
 	s.closeOnce.Do(func() {
 		s.Quiesce()
+		s.edgePaces.reset(true)
 		s.motionReview.close()
 		if s.cloudPlanning.auth != nil {
 			s.cloudPlanning.auth.Close()

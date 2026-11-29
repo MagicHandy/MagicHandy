@@ -136,7 +136,7 @@ func fitHoldingPace(flow FlowSpec, limits config.MotionSettings, prior Perceptua
 			return target, nil
 		}
 		if flow.SpeedPercent <= limits.SpeedMinPercent {
-			return MotionTarget{}, errors.New("the saved minimum would make this hold faster; choose Hold still")
+			return MotionTarget{}, errors.New("the saved minimum would make this hold faster; choose Pause")
 		}
 		rate := referenceTravelRateForSpeed(flow.SpeedPercent, limits.HandyModel) / ratio
 		flow.SpeedPercent = max(limits.SpeedMinPercent, min(flow.SpeedPercent-1, int(math.Floor(equivalentSpeedPercentForTravelRate(rate, limits.HandyModel)))))

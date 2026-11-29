@@ -18,6 +18,7 @@ func (s *Server) motionControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/motion/resume", s.handleMotionResume)
 	mux.HandleFunc("POST /api/motion/reset-position", s.handleMotionPositionReset)
 	mux.HandleFunc("POST /api/motion/edge", s.handleEdge)
+	mux.HandleFunc("POST /api/motion/edge/pace", s.handleEdgePace)
 	mux.HandleFunc("POST /api/motion/edge/resume", s.handleEdgeResume)
 }
 
@@ -38,6 +39,9 @@ func (s *Server) handleEdgeControl(w http.ResponseWriter, r *http.Request, retur
 		writeError(w, http.StatusConflict, err)
 		return
 	}
+	if returning {
+		s.prepareEdgePaces()
+	}
 	writeJSON(w, http.StatusOK, status)
 }
 
@@ -45,12 +49,6 @@ func (s *Server) edgeControl(r *http.Request, returning bool) (modes.Status, err
 	query := r.URL.Query()
 	if !returning {
 		switch query.Get("action") {
-		case "gentler", "faster":
-			delta := -5
-			if query.Get("action") == "faster" {
-				delta = 5
-			}
-			return s.modes.AdjustEdge(r.Context(), query.Get("hold_id"), delta)
 		case "stay":
 			return s.modes.KeepEdge(r.Context(), query.Get("hold_id"))
 		case "":
@@ -101,6 +99,7 @@ func (s *Server) stillEdge(ctx context.Context, returning bool) (modes.Status, e
 	state, err := engine.HoldStill(ctx, current.PlanID)
 	done(state.Paused)
 	if err == nil && state.StillHold {
+		s.edgePaces.reset(false)
 		s.recordEdge(ctx, session, at, seq, "still", 0)
 	}
 	return s.modes.Status(), err
@@ -121,6 +120,9 @@ func (s *Server) resumeStillEdge(ctx context.Context, engine *motion.Engine, bef
 	}
 	state, err := s.motion.life.Resume(ctx, engine, func() config.MotionSettings { latest, _ := s.store.Snapshot(); return latest.EffectiveMotion() })
 	done(err == nil && state.Running && !state.Paused)
+	if err == nil {
+		s.prepareEdgePaces()
+	}
 	return s.modes.Status(), err
 }
 
@@ -158,6 +160,12 @@ func (s *Server) decideEdge(ctx context.Context, input modes.EdgeInput) (modes.E
 	}
 	state := chat.EdgeContext{TempoOnly: input.TempoOnly, PreviousSpeed: input.PreviousSpeed, HoldingSpeed: input.HoldingSpeed,
 		SpeedMin: input.SpeedMin, SpeedMax: input.SpeedMax, RangeMin: input.RangeMin, RangeMax: input.RangeMax}
+	if settings.LLM.MotionPlanner.ContextPolicy != config.ContextTechnical && len(input.PaceFeedback) > 0 {
+		session, readErr := s.chatLog.ActiveSessionIDContext(providerCtx)
+		if readErr == nil && input.PaceSession == session {
+			state.RecentAdjustments = input.PaceFeedback
+		}
+	}
 	plan, _, err := service.Complete(providerCtx, state)
 	if err == nil && settings.LLM.AdvancedMotion() {
 		err = s.validateCloudAdmission(providerCtx, admission)

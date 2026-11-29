@@ -48,6 +48,7 @@ func (s *Server) initCloudPlanning(runtime Runtime) {
 }
 
 func (s *Server) invalidateCloudPlanning() {
+	s.edgePaces.reset(false)
 	s.motionReview.invalidate()
 	s.cloudRequests.invalidate()
 	s.hostedRequests.invalidate()

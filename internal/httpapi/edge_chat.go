@@ -60,6 +60,7 @@ func (s *Server) dispatchCompletedChat(ctx context.Context, session string, resu
 	if d == nil {
 		return chatMotionDispatch{}, errors.New("missing Edge decision")
 	}
+	defer s.prepareEdgePaces()
 	release, err := s.beginDeferredMotion(ctx)
 	if err != nil {
 		return chatMotionDispatch{}, err

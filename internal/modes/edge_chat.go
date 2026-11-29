@@ -78,6 +78,7 @@ type EdgeTurn struct {
 	Remaining  int    `json:"seconds_remaining,omitempty"`
 	TempoOnly  bool   `json:"motor_tempo,omitempty"`
 	session    string
+	button     bool
 	activity   uint64
 	generation uint64
 	edge       *edgeState
@@ -124,6 +125,81 @@ func (m *Manager) edgeTurnLocked(session string, state motion.ActiveMotionState,
 	t.Remaining = int((e.remaining + time.Second - 1) / time.Second)
 	e.turnID, e.status.Phase, e.status.Message = id, "answering", ""
 	return t
+}
+
+// EdgePaceInput identifies the physical plan used for both button proposals.
+// It is comparable so stale prepared responses cannot fit a different hold.
+type EdgePaceInput struct {
+	ID, Plan, Session                                    string
+	Pace, Previous, Minimum, Maximum, RangeMin, RangeMax int
+	TempoOnly                                            bool
+}
+
+func (m *Manager) edgePaceInputLocked() (EdgePaceInput, bool) {
+	e := m.edge
+	if e == nil || !e.applied || e.editing || m.user.paused {
+		return EdgePaceInput{}, false
+	}
+	return EdgePaceInput{ID: e.status.ID, Plan: e.planID, Session: e.input.PaceSession, Pace: e.status.HoldingPace, Previous: e.status.PreviousPace, Minimum: e.status.MinimumPace, Maximum: e.status.MaximumPace, RangeMin: e.input.RangeMin, RangeMax: e.input.RangeMax, TempoOnly: e.input.TempoOnly}, true
+}
+
+// EdgePaceSnapshot reads only. Preparing alternatives cannot latch the hold or move it.
+func (m *Manager) EdgePaceSnapshot() (EdgePaceInput, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.edgePaceInputLocked()
+}
+
+// BeginEdgePace freezes the countdown for an accepted button press. No lock is
+// held during inference. Chat, Return, Pause, Stop and a newer press can win.
+func (m *Manager) BeginEdgePace(ctx context.Context, id, session string, faster bool, cancel context.CancelFunc) (EdgePaceInput, *EdgeTurn, error) {
+	m.userControlMu.Lock()
+	defer m.userControlMu.Unlock()
+	engine := m.options.Current()
+	if engine == nil || session == "" || ctx.Err() != nil {
+		return EdgePaceInput{}, nil, ErrEdgeChanged
+	}
+	state := engine.Snapshot()
+	m.mu.Lock()
+	input, ok := m.edgePaceInputLocked()
+	if !ok || id == "" || id != input.ID || state.PlanID != input.Plan || !state.AllowsMovingHold() || (faster && input.Pace >= input.Maximum) || (!faster && input.Pace <= input.Minimum) {
+		m.mu.Unlock()
+		return input, nil, ErrEdgeChanged
+	}
+	m.loop.generation++
+	m.cancelEdgeButtonLocked()
+	m.cancelOperationLocked()
+	activity := m.chat.beginActivity()
+	turn := m.edgeTurnLocked(session, state, activity, m.options.Now())
+	turn.button = true
+	m.edge.buttonCancel, m.edge.buttonActivity = cancel, activity
+	m.mu.Unlock()
+	if m.options.EdgeAdmitted != nil {
+		m.options.EdgeAdmitted()
+	}
+	return input, turn, nil
+}
+
+// EndEdgePace releases the matching activity. An interrupted answer cannot
+// restart the countdown on a different hold.
+func (m *Manager) EndEdgePace(t *EdgeTurn) {
+	if t == nil {
+		return
+	}
+	m.mu.Lock()
+	if m.edge != nil && m.edge.buttonActivity == t.activity {
+		m.cancelEdgeButtonLocked()
+	}
+	m.mu.Unlock()
+	m.NotifyChatActivityComplete(t.activity)
+}
+
+func (m *Manager) cancelEdgeButtonLocked() {
+	if m.edge != nil && m.edge.buttonCancel != nil {
+		m.edge.buttonCancel()
+		m.edge.buttonCancel = nil
+		m.edge.buttonActivity = 0
+	}
 }
 
 // restoreEdgeClockLocked resumes only an already-armed plan. A deadline that
@@ -212,7 +288,11 @@ func (m *Manager) validEdgeTurnLocked(t *EdgeTurn) bool {
 func (m *Manager) dispatchEdgeTurn(ctx context.Context, t *EdgeTurn, choice string, pace int, ordinary func() error) error {
 	switch {
 	case choice == "tune" && t.State == "moving":
-		return m.tuneEdgeLocked(ctx, t.edge, pace, false)
+		err := m.tuneEdgeLocked(ctx, t.edge, pace)
+		if err == nil && t.button && m.options.EdgePaceApplied != nil {
+			m.options.EdgePaceApplied(t.session, t.TempoOnly, motion.EdgePaceSample{Before: t.Pace, After: pace})
+		}
+		return err
 	case choice == "return_previous" && t.State == "moving":
 		_, err := m.resumeEdgeLocked(ctx, t.edge, t.generation, false)
 		return err
@@ -240,24 +320,7 @@ func (m *Manager) RememberEdgeNote(t *EdgeTurn, note *EdgeNote) {
 	}
 }
 
-// AdjustEdge accepts one button press on the specific displayed hold. The
-// previous target and any armed return belong to that hold throughout.
-func (m *Manager) AdjustEdge(ctx context.Context, id string, delta int) (Status, error) {
-	m.userControlMu.Lock()
-	defer m.userControlMu.Unlock()
-	m.mu.Lock()
-	e := m.edge
-	if e == nil || id == "" || e.status.ID != id || !e.applied || m.user.paused || (delta != -5 && delta != 5) {
-		m.mu.Unlock()
-		return m.Status(), ErrEdgeChanged
-	}
-	pace := max(e.status.MinimumPace, min(e.status.MaximumPace, e.status.HoldingPace+delta))
-	m.mu.Unlock()
-	err := m.tuneEdgeLocked(ctx, e, pace, true)
-	return m.Status(), err
-}
-
-func (m *Manager) tuneEdgeLocked(ctx context.Context, e *edgeState, pace int, manual bool) error {
+func (m *Manager) tuneEdgeLocked(ctx context.Context, e *edgeState, pace int) error {
 	engine, ok := m.options.Current().(guardedEdgeEngine)
 	if !ok || ctx.Err() != nil {
 		return ErrEdgeChanged
@@ -275,9 +338,6 @@ func (m *Manager) tuneEdgeLocked(ctx context.Context, e *edgeState, pace int, ma
 	generation := m.loop.generation
 	e.turnID = 0
 	m.mu.Unlock()
-	if manual && m.options.EdgeAdmitted != nil {
-		m.options.EdgeAdmitted()
-	}
 	state, err := m.applyHoldPace(ctx, engine, current, plan, previousPace, pace)
 	m.mu.Lock()
 	defer m.mu.Unlock()

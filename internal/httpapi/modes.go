@@ -52,17 +52,19 @@ func (s *Server) newModeManager() (*modes.Manager, error) {
 			settings, _ := s.store.Snapshot()
 			return prepareAutopilotDecisions(settings)
 		},
-		Traces:        s.traces,
-		Decide:        s.autopilotDecide,
-		DecideEdge:    s.decideEdge,
-		EdgeAdmitted:  s.interruptForEdge,
-		EdgeApplied:   s.recordMovingEdge,
-		EdgePlanned:   s.recordEdgePlan,
-		DecideSpeech:  s.autopilotDecideSpeech,
-		CanAnnounce:   s.autopilotCanAnnounce,
-		Announce:      s.autopilotAnnounce,
-		ObserveChoice: s.reviewAutopilotChoice,
-		ReviewEnabled: func() bool { settings, _ := s.store.Snapshot(); return settings.LLM.MotionReviewer.Enabled },
+		Traces:          s.traces,
+		Decide:          s.autopilotDecide,
+		DecideEdge:      s.decideEdge,
+		EdgeAdmitted:    s.interruptForEdge,
+		EdgeApplied:     s.recordMovingEdge,
+		EdgePlanned:     s.recordEdgePlan,
+		EdgePaceHistory: s.readEdgePaceHistory,
+		EdgePaceApplied: s.rememberEdgePace,
+		DecideSpeech:    s.autopilotDecideSpeech,
+		CanAnnounce:     s.autopilotCanAnnounce,
+		Announce:        s.autopilotAnnounce,
+		ObserveChoice:   s.reviewAutopilotChoice,
+		ReviewEnabled:   func() bool { settings, _ := s.store.Snapshot(); return settings.LLM.MotionReviewer.Enabled },
 	})
 }
 

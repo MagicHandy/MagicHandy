@@ -75,7 +75,7 @@ function KeyboardDiagram({ settings }: { settings: Settings }) {
         </div>
       ))}
       {settings.home_row_still && (
-        <p>{t("F and J also request Hold still.")}</p>
+        <p>{t("F and J also request Pause.")}</p>
       )}
       <p className="hint-block">
         {t(
@@ -145,10 +145,10 @@ export function EdgeKeyboardSettings({
       aria-labelledby={id}
     >
       {setup ? (
-        <h2 id={id}>{t("Desktop keyboard controls")}</h2>
+        <h2 id={id}>{t("Hotkeys")}</h2>
       ) : (
         <h3 className="group-title" id={id}>
-          {t("Desktop keyboard controls")}
+          {t("Hotkeys")}
         </h3>
       )}
       <label className="field">
@@ -178,7 +178,7 @@ export function EdgeKeyboardSettings({
         <>
           <p className="hint-block">
             {t(
-              "Focus Session keys beside the Edge controls to use shortcuts. Tap a modifier on its own. Holding a key makes one adjustment.",
+              "Activate Hotkey mode beside the Edge controls to use shortcuts. Tap a modifier on its own. Holding a key makes one adjustment.",
             )}
           </p>
           <details
@@ -243,7 +243,7 @@ export function EdgeKeyboardSettings({
                   onChange({ ...value, home_row_still: enabled });
                 }}
               />
-              {t("Use F and J for Hold still")}
+              {t("Use F and J for Pause")}
             </label>
             <button
               type="button"

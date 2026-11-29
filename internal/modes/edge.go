@@ -12,18 +12,20 @@ import (
 // EdgeInput describes the mechanical state after an immediate holding override.
 // Only the normal mode loop may schedule its automatic return.
 type EdgeInput struct {
-	NextNote       *EdgeNote `json:"-"`
-	ScopedFeedback bool      `json:"-"`
-	ChatSessionID  string    `json:"-"`
-	AfterSeq       int64     `json:"-"`
-	PressedAt      time.Time `json:"-"`
-	TempoOnly      bool      `json:"tempo_only,omitempty"`
-	PreviousSpeed  int       `json:"previous_speed_percent"`
-	HoldingSpeed   int       `json:"holding_speed_percent"`
-	SpeedMin       int       `json:"speed_min_percent"`
-	SpeedMax       int       `json:"resume_speed_max_percent"`
-	RangeMin       int       `json:"holding_range_min_percent"`
-	RangeMax       int       `json:"holding_range_max_percent"`
+	PaceSession    string                  `json:"-"`
+	PaceFeedback   []motion.EdgePaceSample `json:"-"`
+	NextNote       *EdgeNote               `json:"-"`
+	ScopedFeedback bool                    `json:"-"`
+	ChatSessionID  string                  `json:"-"`
+	AfterSeq       int64                   `json:"-"`
+	PressedAt      time.Time               `json:"-"`
+	TempoOnly      bool                    `json:"tempo_only,omitempty"`
+	PreviousSpeed  int                     `json:"previous_speed_percent"`
+	HoldingSpeed   int                     `json:"holding_speed_percent"`
+	SpeedMin       int                     `json:"speed_min_percent"`
+	SpeedMax       int                     `json:"resume_speed_max_percent"`
+	RangeMin       int                     `json:"holding_range_min_percent"`
+	RangeMax       int                     `json:"holding_range_max_percent"`
 }
 
 // EdgeDecision chooses a bounded duration and return, never raw device commands.
@@ -60,19 +62,21 @@ type EdgeStatus struct {
 }
 
 type edgeState struct {
-	remaining   time.Duration
-	turnID      uint64
-	editing     bool
-	status      EdgeStatus
-	previous    motion.MotionTarget
-	holding     motion.MotionTarget
-	planID      string
-	input       EdgeInput
-	decision    *EdgeDecision
-	resumeAt    time.Time
-	applied     bool
-	keepalive   bool
-	chatVersion uint64
+	buttonCancel   context.CancelFunc
+	buttonActivity uint64
+	remaining      time.Duration
+	turnID         uint64
+	editing        bool
+	status         EdgeStatus
+	previous       motion.MotionTarget
+	holding        motion.MotionTarget
+	planID         string
+	input          EdgeInput
+	decision       *EdgeDecision
+	resumeAt       time.Time
+	applied        bool
+	keepalive      bool
+	chatVersion    uint64
 }
 
 type guardedEdgeEngine interface {
@@ -135,7 +139,7 @@ func (m *Manager) activateEdgeLocked(ctx context.Context, sessionID string, afte
 		}
 		return m.Status(), err
 	}
-	holding, input, err := m.holdingEntry(before, sessionID, scoped)
+	holding, input, err := m.holdingEntry(ctx, before, sessionID, scoped)
 	if err != nil {
 		return m.Status(), err
 	}
@@ -186,7 +190,7 @@ func (m *Manager) activateEdgeLocked(ctx context.Context, sessionID string, afte
 	return m.Status(), err
 }
 
-func (m *Manager) holdingEntry(before motion.ActiveMotionState, session string, scoped bool) (motion.MotionTarget, EdgeInput, error) {
+func (m *Manager) holdingEntry(ctx context.Context, before motion.ActiveMotionState, session string, scoped bool) (motion.MotionTarget, EdgeInput, error) {
 	settings := m.options.Settings()
 	holding, err := motion.HoldingTarget(before, settings)
 	if err != nil {
@@ -194,11 +198,19 @@ func (m *Manager) holdingEntry(before motion.ActiveMotionState, session string, 
 	}
 	in := edgeInput(before, holding, settings.SpeedMinPercent, settings.SpeedMaxPercent)
 	in.ScopedFeedback = scoped
+	entry := in.HoldingSpeed
+	if m.options.EdgePaceHistory != nil {
+		in.PaceSession, in.PaceFeedback = m.options.EdgePaceHistory(ctx, session, in.TempoOnly)
+		entry = motion.SuggestedEdgeEntry(entry, in.PaceFeedback)
+	}
 	if scoped {
 		in.NextNote = m.EdgeNote(session)
 	}
 	if n := in.NextNote; n != nil && n.EntryPace > 0 {
-		holding, err = motion.FitHoldingEntry(holding, max(in.SpeedMin, min(in.SpeedMax, n.EntryPace)), settings, before.Perceptual)
+		entry = n.EntryPace
+	}
+	if entry != in.HoldingSpeed {
+		holding, err = motion.FitHoldingEntry(holding, max(in.SpeedMin, min(in.SpeedMax, entry)), settings, before.Perceptual)
 		if err == nil {
 			in.HoldingSpeed = holding.SpeedPercent
 			if holding.TempoOnly {
@@ -273,6 +285,7 @@ func (m *Manager) suspendEdgeLocked(message string) {
 	if m.edge == nil {
 		return
 	}
+	m.cancelEdgeButtonLocked()
 	m.edge.status.Automatic = false
 	m.edge.turnID, m.edge.remaining = 0, 0
 	m.edge.status.Phase, m.edge.status.Message = "holding", message

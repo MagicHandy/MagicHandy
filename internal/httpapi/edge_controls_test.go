@@ -210,7 +210,13 @@ func TestTempoEdgeNudgesRetainTheSavedMotorPlan(t *testing.T) {
 		t.Fatal(status, err)
 	}
 	id, before := status.EdgeHold.ID, status.EdgeHold.HoldingPace
-	status, err = s.modes.AdjustEdge(t.Context(), id, 5)
+	_, turn, err := s.modes.BeginEdgePace(t.Context(), id, "tempo", true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.modes.ApplyEdgeChat(t.Context(), turn, "tune", before+5, nil, nil)
+	s.modes.EndEdgePace(turn)
+	status = s.modes.Status()
 	target := s.currentMotionEngine().Snapshot().Target
 	if err != nil || target.Tempo == nil || target.Flow != nil || target.Tempo.LevelPercent != before+5 || status.EdgeHold.HoldingPace != before+5 {
 		t.Fatal(target, err)

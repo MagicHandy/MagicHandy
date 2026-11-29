@@ -73,7 +73,8 @@ func TestEdgeControlsFenceLateChatAndNotes(t *testing.T) {
 	}
 	id := begin()
 	activity, turn := m.BeginEdgeChat("one")
-	status, err := m.AdjustEdge(t.Context(), id, 5)
+	err := applyTestEdgeButton(t, m, id)
+	status := m.Status()
 	if err != nil || status.EdgeHold.HoldingPace != 25 || status.EdgeHold.PreviousPace != 50 {
 		t.Fatal(status, err)
 	}
@@ -100,7 +101,7 @@ func TestEdgeControlsFenceLateChatAndNotes(t *testing.T) {
 	if next == id || m.Status().EdgeHold.HoldingPace != 17 || m.EdgeNote("one") != nil {
 		t.Fatal("new hold did not consume note")
 	}
-	if _, err = m.AdjustEdge(t.Context(), id, 5); !errors.Is(err, ErrEdgeChanged) {
+	if _, _, err = m.BeginEdgePace(t.Context(), id, "one", true, nil); !errors.Is(err, ErrEdgeChanged) {
 		t.Fatal("old button affected new hold")
 	}
 	activity, turn = m.BeginEdgeChat("one")
@@ -112,4 +113,16 @@ func TestEdgeControlsFenceLateChatAndNotes(t *testing.T) {
 	if m.EdgeNote("one") != nil {
 		t.Fatal("Stop retained note")
 	}
+}
+
+func applyTestEdgeButton(t *testing.T, m *Manager, id string) error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, button, err := m.BeginEdgePace(ctx, id, "one", true, cancel)
+	if err != nil {
+		return err
+	}
+	defer m.EndEdgePace(button)
+	return m.ApplyEdgeChat(ctx, button, "tune", 25, nil, nil)
 }

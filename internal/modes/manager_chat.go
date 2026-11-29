@@ -41,6 +41,7 @@ func (m *Manager) BeginEdgeChat(session string) (uint64, *EdgeTurn) {
 	}
 	now := m.options.Now()
 	m.mu.Lock()
+	m.cancelEdgeButtonLocked()
 	activityID := m.chat.beginActivity()
 	turn := m.edgeTurnLocked(session, state, activityID, now)
 	if turn == nil {

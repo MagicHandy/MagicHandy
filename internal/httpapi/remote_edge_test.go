@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mapledaemon/MagicHandy/internal/audit"
+	"github.com/mapledaemon/MagicHandy/internal/config"
 	"github.com/mapledaemon/MagicHandy/internal/remote"
 )
 
@@ -30,6 +31,10 @@ func TestRemoteEdgeHoldsAndReturnsAHiddenDesktopSession(t *testing.T) {
 		t.Fatalf("Edge without motion: %d %s", response.Code, response.Body.String())
 	}
 	startRemoteFixtureMotion(t, s, desktop)
+	saveSettings(t, s.store, func(cfg config.Settings) config.Settings {
+		cfg.LLM.MotionGenerationMode = config.LLMMotionModeOff
+		return cfg
+	})
 	if response := authenticatedRemoteRequest(s, desktop, http.MethodDelete, "/api/remote/presence", "test-controller", ""); response.Code != http.StatusOK {
 		t.Fatalf("withdraw: %d", response.Code)
 	}
@@ -46,7 +51,7 @@ func TestRemoteEdgeHoldsAndReturnsAHiddenDesktopSession(t *testing.T) {
 	if after.StreamID != before.StreamID || after.Target.Source != "edge" || after.Target.SpeedPercent >= before.Target.SpeedPercent {
 		t.Fatal("remote Edge did not hold the existing stream")
 	}
-	nudge := "/api/remote/edge?action=faster&hold_id=" + session.Edge.ID
+	nudge := "/api/remote/edge/pace?action=faster&hold_id=" + session.Edge.ID
 	if result := authenticatedRemoteRequest(s, phone, http.MethodPost, nudge, "phone-tab", `{}`); result.Code != http.StatusOK {
 		t.Fatalf("remote Faster: %d %s", result.Code, result.Body.String())
 	}

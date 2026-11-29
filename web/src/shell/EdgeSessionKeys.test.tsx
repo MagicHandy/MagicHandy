@@ -8,7 +8,8 @@ describe("Edge keyboard controls", () => {
   it("uses one press per physical keypad key, including navigation codes with Num Lock off", () => {
     const act = vi.fn();
     render(<EdgeSessionKeys onAction={act} />);
-    const pad = screen.getByRole("button", { name: "Session keys" });
+    const pad = screen.getByRole("button", { name: "Hotkey mode" });
+    expect(pad).toHaveAttribute("aria-pressed","false");
     fireEvent.keyDown(pad, { key: "5", code: "Numpad5" });
     expect(act).not.toHaveBeenCalled();
     fireEvent.click(pad);
@@ -50,7 +51,7 @@ describe("Edge keyboard controls", () => {
         }}
       />,
     );
-    const pad = screen.getByRole("button", { name: "Session keys" });
+    const pad = screen.getByRole("button", { name: "Hotkey mode" });
     fireEvent.click(pad);
     fireEvent.keyDown(pad, {
       code: "ControlRight",
