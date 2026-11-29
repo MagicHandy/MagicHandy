@@ -82,17 +82,21 @@ func (s *Server) stillEdge(ctx context.Context, returning bool) (modes.Status, e
 	if returning {
 		return s.resumeStillEdge(ctx, engine, before, ticket)
 	}
+	return s.pauseStillEdge(ctx, engine, before, ticket, ticket == nil)
+}
+
+func (s *Server) pauseStillEdge(ctx context.Context, engine *motion.Engine, before motion.ActiveMotionState, ticket *modes.EdgeTurn, interruptReply bool) (modes.Status, error) {
 	if !before.AllowsMovingHold() && !before.StillHold {
 		return modes.Status{}, motion.ErrEdgeUnavailable
 	}
 	session, seq := s.edgeChatAnchor(ctx)
 	done, ok := s.modes.BeginEdgePause(ticket)
 	current := engine.Snapshot()
-	if !ok || (!current.AllowsMovingHold() && !current.StillHold) || current.PlanID != before.PlanID || ctx.Err() != nil {
+	if !ok || (!current.AllowsMovingHold() && !current.StillHold) || current.PlanID != before.PlanID || ctx.Err() != nil || s.currentMotionEngine() != engine {
 		done(false)
 		return modes.Status{}, errors.New("the running motion changed")
 	}
-	if ticket == nil {
+	if interruptReply {
 		s.interruptForEdge()
 	}
 	if current.StillHold {
@@ -104,6 +108,9 @@ func (s *Server) stillEdge(ctx context.Context, returning bool) (modes.Status, e
 	at := time.Now()
 	state, err := engine.HoldStill(ctx, current.PlanID)
 	done(state.Paused)
+	if state.Paused {
+		s.observations.notifyMotionChange()
+	}
 	if err == nil && state.StillHold {
 		s.edgePaces.reset(false)
 		if ticket == nil || !ticket.Autonomous() {

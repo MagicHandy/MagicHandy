@@ -60,7 +60,8 @@ keep the session shortcuts. After a live keypad shortcut, keypad Enter
 continues the same sequence as Return, including after a scroll. An extra
 tap after the last hold has returned does nothing. Moving focus or clicking
 the focused widget gives Enter back to that widget. The focused red Stop
-always takes keypad Enter.
+always takes keypad Enter. On an Edge control or an active hands-free mic,
+an unavailable keypad action cannot activate the focused button.
 Other unavailable shortcuts leave their key available to the browser.
 Space has no session
 action. Each preset retains its own custom bindings.

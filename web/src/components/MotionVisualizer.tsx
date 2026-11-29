@@ -1,7 +1,7 @@
 import { formatNumber, t } from "../i18n";
 // The single authoritative visualizer. It renders engine state only and labels
 // position as a commanded estimate — never a guessed or device-confirmed value.
-import { useRef, type ComponentType } from "react";
+import { useRef, type ComponentType, type ReactNode } from "react";
 import type { MotionInfo } from "../api/types";
 import { clampPercent } from "../util/format";
 import { handyTravelMillimetres, visualizerKind, type VisualizerDevice, type VisualizerKind } from "./visualizer/device";
@@ -30,7 +30,7 @@ function paceLimiterLabel(limiter: string): string {
   return limiter.replaceAll("_", " ");
 }
 
-export function MotionVisualizer({ motion, mini = false, graphicOnly = false, device, kind: kindOverride }: {
+export function MotionVisualizer({ motion, mini = false, graphicOnly = false, device, kind: kindOverride, children }: {
   motion: MotionInfo | null;
   mini?: boolean;
   /** Draws the device only: Now playing shows the state, title and pace. */
@@ -39,6 +39,8 @@ export function MotionVisualizer({ motion, mini = false, graphicOnly = false, de
   device?: VisualizerDevice;
   /** Forces a drawing, including a disabled one (design review and tests). */
   kind?: VisualizerKind;
+  /** Adjacent readouts use the same rounded physical position as the drawing. */
+  children?: (position: number | undefined) => ReactNode;
 }) {
   const engine = motion?.engine;
   const running = engine?.running === true;
@@ -155,12 +157,12 @@ export function MotionVisualizer({ motion, mini = false, graphicOnly = false, de
   const label = hasPosition ? t("Motion {state}; pattern {pattern}; commanded position estimate {position} percent; stroke range {minimum} to {maximum} percent", {
     state: stateLabel,
     pattern: patternName,
-    position: formatNumber(Math.round(pos)),
+    position: formatNumber(roundedPosition),
     minimum: formatNumber(Math.round(min)),
     maximum: formatNumber(Math.round(max)),
   }) : t("Motion {state} · pattern {pattern} · position unavailable", { state: stateLabel, pattern: patternName });
 
-  return (
+  return (<>
     <div className={`visualizer${mini ? " mini" : ""}`} data-state={state} data-kind={kind} data-position-known={hasPosition} role="img" aria-label={label}>
       <Drawing
         position={displayedPosition}
@@ -224,5 +226,6 @@ export function MotionVisualizer({ motion, mini = false, graphicOnly = false, de
         </>
       )}
     </div>
-  );
+    {children?.(hasPosition ? roundedPosition : undefined)}
+  </>);
 }

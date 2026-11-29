@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mapledaemon/MagicHandy/internal/motion"
 	"github.com/mapledaemon/MagicHandy/internal/transport"
 )
 
@@ -32,6 +33,39 @@ func serveObservationRequest(s *Server, path string) *httptest.ResponseRecorder 
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, withController(httptest.NewRequest(http.MethodGet, path, nil)))
 	return w
+}
+
+func TestPauseWakesViewersAndReplacesCachedPlayback(t *testing.T) {
+	for _, route := range []string{"/api/motion/pause", "/api/motion/edge?style=still"} {
+		t.Run(route, func(t *testing.T) {
+			fake := transport.NewFake()
+			s := newTestServerWithRuntime(t, Runtime{Transport: fake, MotionTransport: fake, MotionSimulated: true})
+			callMotion(t, s, http.MethodPost, "/api/motion/start", `{"pattern":"flow-full-sweeps","speed_percent":42}`)
+			first, second := s.observations.nextMotionChange(), s.observations.nextMotionChange()
+			playing := s.motionObservation(true)
+			if !playing["engine"].(motion.ActiveMotionState).Running {
+				t.Fatal("expected a running stream")
+			}
+			callMotion(t, s, http.MethodPost, route, "{}")
+			for _, viewer := range []<-chan struct{}{first, second} {
+				select {
+				case <-viewer:
+				default:
+					t.Fatal("viewer is waiting for another ordinary tick after Pause")
+				}
+			}
+			capture := s.motionObservation(true)
+			paused := capture["engine"].(motion.ActiveMotionState)
+			if !paused.Paused || paused.StrokePlayback != nil || capture["observation"].(observationStamp).Revision <= playing["observation"].(observationStamp).Revision {
+				t.Fatal("a viewer can still animate an old running capture", paused)
+			}
+			select {
+			case <-s.observations.nextMotionChange():
+				t.Fatal("a new subscriber immediately replays an old wake-up")
+			default:
+			}
+		})
+	}
 }
 
 func TestMotionStreamSharesConcurrentCapturesWithoutRepeatingTheNextTick(t *testing.T) {

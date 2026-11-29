@@ -149,6 +149,7 @@ func (s *Server) handleMotionEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		return s.deliverRemoteCommands(w, r, remoteTab, &remoteAfter)
 	}
+	changed := s.observations.nextMotionChange()
 	if !emit(false) {
 		return
 	}
@@ -161,10 +162,13 @@ func (s *Server) handleMotionEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-r.Context().Done():
 			return
+		case <-changed:
+			changed = s.observations.nextMotionChange()
+			ticker.Reset(motionEventInterval)
 		case <-ticker.C:
-			if !emit(true) {
-				return
-			}
+		}
+		if !emit(true) {
+			return
 		}
 	}
 }
@@ -599,6 +603,9 @@ func (s *Server) handleMotionPause(w http.ResponseWriter, r *http.Request) {
 	}
 	state, err := engine.Pause(r.Context(), "ui_pause")
 	finishModePause(state.Paused)
+	if state.Paused {
+		s.observations.notifyMotionChange()
+	}
 	s.writeMotionResult(w, r, state, err)
 }
 

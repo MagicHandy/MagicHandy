@@ -27,6 +27,7 @@ type preparedEdgePace struct {
 	done    chan struct{}
 	choices chat.EdgePaceChoices
 	err     error
+	retryAt time.Time // guarded by the cache lock
 }
 
 // Background work produces two numbers only. The user request owns dispatch.
@@ -95,7 +96,10 @@ func (s *Server) prepareEdgePaces() {
 	c := &s.edgePaces
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed || c.work != nil && c.work.key == key {
+	if c.closed {
+		return
+	}
+	if w := c.work; w != nil && w.key == key && (w.retryAt.IsZero() || time.Now().Before(w.retryAt)) {
 		return
 	}
 	if c.work != nil {
@@ -111,11 +115,15 @@ func (s *Server) prepareEdgePaces() {
 		defer cancel()
 		w.choices, w.err = s.proposeEdgePaces(ctx, input, llmRequestAutonomous)
 		if w.err != nil {
-			// The next preparation can retry this hold after a provider error or
-			// preemption. A canceled older worker must leave its successor alone.
 			c.mu.Lock()
 			if c.work == w {
-				c.work = nil
+				if errors.Is(w.err, context.Canceled) {
+					c.work = nil // interactive chat preempted the speculative request
+				} else {
+					// Repeated state changes must not hammer a failing provider.
+					// A real button press can still request a fresh choice immediately.
+					w.retryAt = time.Now().Add(5 * time.Second)
+				}
 			}
 			c.mu.Unlock()
 		}

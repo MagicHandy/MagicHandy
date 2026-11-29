@@ -192,6 +192,21 @@ describe("Edge keyboard controls", () => {
     expect(action).toHaveBeenCalledWith("return");
   });
 
+  it("keeps blocked keypad Enter from activating a different Edge button or muting hands-free", () => {
+    const action = vi.fn();
+    render(<><EdgeSessionKeys onAction={action} canRun={() => false} />
+      <div className="edge-control"><button>Faster</button></div>
+      <button className="voice-mic-button" data-active="true">Hands-free</button></>);
+    for (const name of ["Faster", "Hands-free"]) {
+      const button = screen.getByRole("button", { name });
+      reactAct(() => button.focus());
+      expect(fireEvent.keyDown(button, { code: "NumpadEnter", key: "Enter" })).toBe(false);
+      expect(fireEvent.keyDown(button, { code: "NumpadEnter", key: "Enter", repeat: true })).toBe(false);
+      fireEvent.keyUp(button, { code: "NumpadEnter", key: "Enter" });
+    }
+    expect(action).not.toHaveBeenCalled();
+  });
+
   it("treats a Ctrl click or scroll as a chord", () => {
     const action = vi.fn();
     render(<EdgeSessionKeys settings={{ ...defaultEdgeKeyboard, preset: "compact" }} onAction={action} />);

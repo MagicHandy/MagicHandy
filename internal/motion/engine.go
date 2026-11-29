@@ -374,13 +374,10 @@ func (e *Engine) applyRunningTarget(ctx context.Context, runEpoch uint64, target
 	if err != nil {
 		return e.Snapshot(), err
 	}
-	if err := ctx.Err(); err != nil {
-		return e.Snapshot(), err
-	}
 	if err := dispatchCtx.Err(); err != nil {
 		return e.Snapshot(), err
 	}
-	if err := e.retarget(runEpoch, target, reason); err != nil {
+	if err := e.retarget(ctx, runEpoch, target, reason); err != nil {
 		return e.Snapshot(), err
 	}
 	err = e.dispatchInteractiveEdit(dispatchCtx, runEpoch, "retarget_points")
@@ -802,9 +799,14 @@ func (e *Engine) begin(ctx context.Context, loopCtx context.Context, target Moti
 	return e.runEpoch, nil
 }
 
-func (e *Engine) retarget(runEpoch uint64, target MotionTarget, reason string) error {
+func (e *Engine) retarget(ctx context.Context, runEpoch uint64, target MotionTarget, reason string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// A later control can cancel this proposal while it waits for the plan
+	// lock. Check here so its next snapshot sees every already-committed edit.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := e.validateRunLocked(runEpoch); err != nil {
 		return err
 	}

@@ -15,14 +15,14 @@ import { routineName, showsTempo, tempoModeLabel } from "./TempoReadout";
 import { StartupRecoveryNotice } from "./StartupRecoveryNotice";
 import { showsVibration } from "./VibrationReadout";
 import { visualizerDeviceFor } from "./visualizer/device";
-import { physicalStrokePosition } from "./visualizer/useStrokePlayback";
 
 type PlayState = "playing" | "paused" | "starting" | "stopping" | "stopped" | "unavailable";
 
 interface DeviceLine {
   id: string;
   name: string;
-  value: string;
+  /** Position devices take their value from the drawing's playback clock. */
+  value?: string;
   note?: string;
 }
 
@@ -37,7 +37,7 @@ export interface NowPlayingView {
   levelLabel: string;
   meterLabel: string;
   ahead?: number[];
-  stroke?: { min: number; max: number; position?: number };
+  stroke?: boolean;
   devices: DeviceLine[];
   honest: string;
   details?: string;
@@ -91,11 +91,6 @@ function deviceName(id: string, settings: PublicSettings | undefined): string {
 }
 
 function deviceLines(engine: EngineSnapshot | undefined, settings: PublicSettings | undefined, ctx: DeviceContext, tempo: boolean, running: boolean): DeviceLine[] {
-  const sample = engine?.current_sample?.position_percent;
-  const bounds = engine?.settings;
-  const position = sample === undefined ? undefined : physicalStrokePosition(
-    sample, bounds?.stroke_min_percent ?? 0, bounds?.stroke_max_percent ?? 100, bounds?.reverse_direction === true,
-  );
   return playbackDevices(settings?.device).map((id) => {
     const name = deviceName(id, settings);
     if (engine?.linked_session?.retired_devices.includes(id)) return { id, name, value: t("Unavailable") };
@@ -112,7 +107,7 @@ function deviceLines(engine: EngineSnapshot | undefined, settings: PublicSetting
     }
     if (id === "coyote") return { id, name, value: running ? t("follows") : "–" };
     if (id === "autoblow" && engine?.stroke_direction_transition) return { id, name, value: "–" };
-    return { id, name, value: running && position !== undefined ? t("{n}%", { n: Math.round(position) }) : "–" };
+    return { id, name };
   });
 }
 
@@ -177,15 +172,8 @@ export function useNowPlaying(): NowPlayingView {
   const pace = engine?.pace;
   view.level = running ? Math.round(pace?.effective_percent ?? target?.speed_percent ?? 0) : 0;
   view.meterLabel = t("Pace: {percent}%", { percent: view.level });
-  const min = Math.max(0, Math.min(100, engine?.settings?.stroke_min_percent ?? 0));
-  const max = Math.max(min, Math.min(100, engine?.settings?.stroke_max_percent ?? 100));
-  const positionOutput = playbackDevices(settings?.device).some(id => playsPositions(id) &&
+  view.stroke = playbackDevices(settings?.device).some(id => playsPositions(id) &&
     !engine?.linked_session?.retired_devices.includes(id) && !engine?.linked_session?.idle_devices?.includes(id));
-  if (positionOutput) {
-    const sample = engine?.current_sample?.position_percent;
-    view.stroke = { min, max, position: running && sample !== undefined
-      ? physicalStrokePosition(sample, min, max, engine?.settings?.reverse_direction === true) : undefined };
-  }
   if (pace) {
     view.details = pace.limited && pace.limiters?.length
       ? t("Effective pace {effective}% of {requested}% asked; limited by {limiters}.", { effective: Math.round(pace.effective_percent), requested: Math.round(pace.requested_percent), limiters: pace.limiters.join(", ").replaceAll("_", " ") })
@@ -194,11 +182,23 @@ export function useNowPlaying(): NowPlayingView {
   return view;
 }
 
-/** The device drawing with its commanded position and stroke range. */
-function PositionGraphic() {
+function DeviceList({ devices, position }: { devices: DeviceLine[]; position?: number }) {
+  if (devices.length < 2) return null;
+  const percent = position === undefined ? "–" : t("{n}%", { n: position });
+  return <ul className="now-devices" aria-label={t("In this run")}>
+    {devices.map((device) => (
+      <li key={device.id}><span>{device.name}{device.note && <small> {device.note}</small>}</span><output>{device.value ?? percent}</output></li>
+    ))}
+  </ul>;
+}
+
+/** Draw the device and its companion readouts from the same display frame. */
+function PositionGraphic({ devices }: { devices: DeviceLine[] }) {
   const motion = useMotionState();
   const { state } = useAppState();
-  return <MotionVisualizer motion={motion} graphicOnly device={visualizerDeviceFor(state?.settings, motion?.engine?.linked_session)} />;
+  return <MotionVisualizer motion={motion} graphicOnly device={visualizerDeviceFor(state?.settings, motion?.engine?.linked_session)}>
+    {devices.length > 1 ? (position) => <DeviceList devices={devices} position={position} /> : undefined}
+  </MotionVisualizer>;
 }
 
 function StateDot({ state }: { state: PlayState }) {
@@ -231,16 +231,10 @@ export function NowPlayingCard() {
               {view.ahead.map((value, index) => <span key={index} style={{ blockSize: `${Math.max(4, value)}%` }} />)}
             </div>
           )}
-          {view.stroke && <PositionGraphic />}
+          {view.stroke && <PositionGraphic devices={view.devices} />}
         </>
       )}
-      {view.devices.length > 1 && (
-        <ul className="now-devices" aria-label={t("In this run")}>
-          {view.devices.map((device) => (
-            <li key={device.id}><span>{device.name}{device.note && <small> {device.note}</small>}</span><output>{device.value}</output></li>
-          ))}
-        </ul>
-      )}
+      {!view.stroke && <DeviceList devices={view.devices} />}
       {active && <p className="now-honest">{view.honest}</p>}
       {view.details && active && (
         <details className="now-details"><summary>{t("Details")}</summary><p>{view.details}</p></details>

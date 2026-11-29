@@ -33,12 +33,14 @@ function textEntry(target: EventTarget | null) {
   );
 }
 
+const liveControls = ".edge-control, .voice-mic-button[data-active=true]";
+
 function nativeNavigation(event: KeyboardEvent, shortcutTarget: EventTarget | null) {
   const target = event.target;
   if (!(target instanceof Element)) return false;
   if (event.code === "NumpadEnter" && target.closest(".stop-button")) return true;
   if (event.code === "NumpadEnter" && target !== shortcutTarget && target.closest("button, a[href], summary, input[type=button], input[type=submit]") &&
-      !target.closest(".edge-control, .voice-mic-button[data-active=true]")) return true;
+      !target.closest(liveControls)) return true;
   // Num Lock changes a key's meaning to the focused widget, while its physical
   // code still identifies the same session shortcut elsewhere.
   const navigates = event.code === "NumpadEnter" || /^(Arrow|Page|Home$|End$)/.test(event.key || event.code);
@@ -147,7 +149,8 @@ export function EdgeSessionKeys({
       const runnable = latest.current.canRun?.(action) !== false;
       // Once a keypad sequence owns Enter, even an extra tap after the last
       // Return must not activate a previously focused button.
-      if (!runnable && !(e.code === "NumpadEnter" && e.target === shortcutTarget)) return;
+      const ownsEnter = e.code === "NumpadEnter" && (e.target === shortcutTarget || e.target instanceof Element && e.target.closest(liveControls));
+      if (!runnable && !ownsEnter) return;
       e.preventDefault();
       consumed.add(e.code);
       if (runnable) {

@@ -194,7 +194,7 @@ func TestLayeredCompletedBridgeCanSpliceAgainWithoutLosingPlaybackHistory(t *tes
 	}
 	engine := &Engine{running: true, runEpoch: 1, plan: first, settings: settings, transition: history, nextSampleMillis: handoff,
 		startedAt: time.Unix(0, 0), now: func() time.Time { return time.Unix(0, 0).Add(time.Duration(playback) * time.Millisecond) }}
-	if err := engine.retarget(1, planFor(7).Target, "rapid edit"); err != nil {
+	if err := engine.retarget(t.Context(), 1, planFor(7).Target, "rapid edit"); err != nil {
 		t.Fatal(err)
 	}
 	if engine.transition == nil || engine.transition.stroke == nil {

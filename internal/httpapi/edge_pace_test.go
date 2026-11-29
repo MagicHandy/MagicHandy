@@ -106,6 +106,16 @@ func TestFailedEdgePreparationCanRecoverOnTheSameHold(t *testing.T) {
 	p := &scriptedLLMProvider{responses: []string{"{}", `{"gentler":18,"faster":22}`}}
 	s, _ := newEdgeButtonFixture(t, p, config.ModelCapabilityAdvanced, "conversation")
 	s.edgePaces.wg.Wait()
+	for range 20 {
+		s.prepareEdgePaces()
+	}
+	s.edgePaces.wg.Wait()
+	if p.callCount() != 1 {
+		t.Fatalf("rapid preparation retried a failed provider %d times", p.callCount())
+	}
+	s.edgePaces.mu.Lock()
+	s.edgePaces.work.retryAt = time.Now().Add(-time.Second)
+	s.edgePaces.mu.Unlock()
 	s.prepareEdgePaces()
 	s.edgePaces.wg.Wait()
 	if p.callCount() != 2 {
@@ -116,6 +126,52 @@ func TestFailedEdgePreparationCanRecoverOnTheSameHold(t *testing.T) {
 	s.edgePaces.mu.Unlock()
 	if work == nil || work.err != nil || work.choices.Faster != 22 || s.currentMotionEngine().Snapshot().Target.SpeedPercent != 20 {
 		t.Fatal("the retry must prepare a usable choice and leave the current hold alone")
+	}
+}
+
+func TestEdgeButtonCanUseModelDuringPreparationCooldown(t *testing.T) {
+	p := &scriptedLLMProvider{responses: []string{"{}", `{"gentler":18,"faster":22}`, `{"gentler":20,"faster":24}`}}
+	s, id := newEdgeButtonFixture(t, p, config.ModelCapabilityAdvanced, "conversation")
+	s.edgePaces.wg.Wait()
+	press := personalizationRequest(t, s, http.MethodPost, "/api/motion/edge/pace?action=faster&hold_id="+id, "{}")
+	if press.Code != http.StatusOK || s.currentMotionEngine().Snapshot().Target.SpeedPercent != 22 {
+		t.Fatal("an explicit press was delayed by a failed preload", press.Body.String())
+	}
+}
+
+type preemptedPaceProvider struct {
+	scriptedLLMProvider
+	started chan struct{}
+	calls   atomic.Int32
+}
+
+func (p *preemptedPaceProvider) StreamChat(ctx context.Context, _ llm.ChatRequest, _ func(string) error) (string, error) {
+	if p.calls.Add(1) == 1 {
+		close(p.started)
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	return `{"gentler":18,"faster":22}`, nil
+}
+
+func TestPreemptedEdgePreparationImmediatelyRetriesOnTheSameHold(t *testing.T) {
+	p := &preemptedPaceProvider{started: make(chan struct{})}
+	s, _ := newEdgeButtonFixture(t, p, config.ModelCapabilityAdvanced, "conversation")
+	select {
+	case <-p.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the first preload did not start")
+	}
+	_, _, release, err := s.llmRequests.acquire(t.Context(), llmRequestInteractive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	s.edgePaces.wg.Wait()
+	s.prepareEdgePaces()
+	s.edgePaces.wg.Wait()
+	if p.calls.Load() != 2 || s.currentMotionEngine().Snapshot().Target.SpeedPercent != 20 {
+		t.Fatal("chat preemption blocked speculation or changed the live hold")
 	}
 }
 

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/mapledaemon/MagicHandy/internal/chat"
 	"github.com/mapledaemon/MagicHandy/internal/config"
 	"github.com/mapledaemon/MagicHandy/internal/modes"
+	"github.com/mapledaemon/MagicHandy/internal/motion"
 )
 
 func isChatStopMessage(message string) bool  { return chat.DirectControl(message) != "" }
@@ -34,6 +36,12 @@ func (s *Server) handleChatPauseFastPath(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
+	engine := s.currentMotionEngine()
+	if engine == nil {
+		writeError(w, http.StatusConflict, errMotionUnavailable)
+		return
+	}
+	stream := engine.Snapshot().StreamID
 	ctx := r.Context()
 	release, err := s.beginDeferredMotion(ctx)
 	if err != nil {
@@ -43,22 +51,9 @@ func (s *Server) handleChatPauseFastPath(w http.ResponseWriter, r *http.Request,
 	dispatch := chatMotionDispatch{Action: chat.EdgePause}
 	err = s.chatWorkspace.WithinActiveSession(ctx, body.SessionID, func(session string) error {
 		body.SessionID = session
-		if ctx.Err() != nil || s.stopSequence.Load() != stop {
-			return modes.ErrEdgeChanged
-		}
-		if _, err := s.stillEdge(ctx, false); err != nil {
-			return err
-		}
-		engine := s.currentMotionEngine()
-		if engine == nil {
-			return modes.ErrEdgeChanged
-		}
-		dispatch.Engine = engine.Snapshot()
-		if !dispatch.Engine.StillHold || s.stopSequence.Load() != stop {
-			return modes.ErrEdgeChanged
-		}
-		dispatch.Applied = true
-		return nil
+		state, err := s.pauseChatStream(r, engine, stream, stop)
+		dispatch.Engine, dispatch.Applied = state, err == nil
+		return err
 	})
 	release()
 	if err != nil {
@@ -66,6 +61,38 @@ func (s *Server) handleChatPauseFastPath(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	s.writeChatControlReply(w, r, body, settings, dispatch, nil, stop)
+}
+
+func (s *Server) pauseChatStream(r *http.Request, engine *motion.Engine, stream string, stop uint64) (motion.ActiveMotionState, error) {
+	// Once admitted, Pause belongs to this controller and run. Closing the
+	// browser must not leave motion running. Stop and handoff revoke the binding.
+	ctx, cancel := context.WithTimeout(s.lifecycleCtx, 15*time.Second)
+	defer cancel()
+	detach := s.controller.bindRequest(controllerActor(r, clientIDFromRequest(r)), cancel)
+	if detach == nil {
+		return motion.ActiveMotionState{}, modes.ErrEdgeChanged
+	}
+	defer detach()
+	initial := engine.Snapshot()
+	if r.Context().Err() != nil || ctx.Err() != nil || s.stopSequence.Load() != stop || s.currentMotionEngine() != engine ||
+		stream == "" || initial.StreamID != stream || (!initial.StillHold && !initial.AllowsMovingHold()) {
+		return initial, modes.ErrEdgeChanged
+	}
+	// A model edit already committed to this stream is part of the destination.
+	// Cancel first, then obtain the guarded plan. Later human edits keep priority.
+	s.interruptForEdge()
+	before := engine.Snapshot()
+	if before.StreamID != stream {
+		return before, modes.ErrEdgeChanged
+	}
+	if _, err := s.pauseStillEdge(ctx, engine, before, nil, false); err != nil {
+		return engine.Snapshot(), err
+	}
+	state := engine.Snapshot()
+	if ctx.Err() != nil || !state.StillHold || state.StreamID != stream || s.currentMotionEngine() != engine || s.stopSequence.Load() != stop {
+		return state, modes.ErrEdgeChanged
+	}
+	return state, nil
 }
 
 func (s *Server) stopFromChat(ctx context.Context) (chatMotionDispatch, error) {
