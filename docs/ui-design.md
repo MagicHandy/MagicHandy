@@ -57,7 +57,10 @@ modifier. Sliders, selectors and radio groups keep their native navigation
 keys, including keypad arrows with Num Lock off. Keypad Enter activates a
 focused form button, link or disclosure. The Edge controls and listening mic
 keep the session shortcuts. An unavailable action leaves the key available
-to the browser. Space has no session
+to the browser. After a live keypad shortcut, keypad Enter continues the
+same sequence as Return. A new focus, click or scroll returns Enter to
+the focused widget. The focused red Stop always takes keypad Enter.
+Space has no session
 action. Each preset retains its own custom bindings.
 
 Settings → General → **Edge controls** defaults to **Only in response to

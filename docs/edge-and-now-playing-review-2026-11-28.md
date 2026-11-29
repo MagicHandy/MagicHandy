@@ -77,6 +77,11 @@ sending a GoTo. Its position display waits out that interval. A device that
 retires from a linked run also loses its position graphic when it was the
 last remaining position output.
 
+A separate running reversal test compared the first second after changing
+direction with the orientation in effect when each point was accepted.
+The 95th-percentile screen error was 1.88 points for the Original Handy
+and 1.79 points for the generic display.
+
 The Handy millimetre readout can reuse its validated startup geometry. In
 the installed Handy 2 Pro trace, the full stroke covered 5.00–119.66 mm.
 The new conversion gives 84 mm and 105 mm at the two distinct stationary

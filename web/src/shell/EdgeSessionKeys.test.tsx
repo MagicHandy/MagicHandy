@@ -206,4 +206,18 @@ describe("Edge keyboard controls", () => {
     fireEvent.keyUp(document.body, { code: "KeyC", key: "c" });
     expect(action).not.toHaveBeenCalled();
   });
+
+  it("keeps Return in the current run of keypad controls until focus or pointer navigation", () => {
+    const action = vi.fn();
+    render(<><EdgeSessionKeys onAction={action} /><button>Start Autopilot</button></>);
+    const other = screen.getByRole("button", { name: "Start Autopilot" });
+    reactAct(() => other.focus());
+    expect(fireEvent.keyDown(other, { code: "NumpadEnter", key: "Enter" })).toBe(true);
+    fireEvent.keyDown(other, { code: "Numpad2", key: "ArrowDown" });
+    fireEvent.keyUp(other, { code: "Numpad2", key: "ArrowDown" });
+    expect(fireEvent.keyDown(other, { code: "NumpadEnter", key: "Enter" })).toBe(false);
+    expect(action.mock.calls.flat()).toEqual(["still", "return"]);
+    fireEvent.pointerDown(other);
+    expect(fireEvent.keyDown(other, { code: "NumpadEnter", key: "Enter" })).toBe(true);
+  });
 });

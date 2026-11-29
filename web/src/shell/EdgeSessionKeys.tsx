@@ -33,11 +33,11 @@ function textEntry(target: EventTarget | null) {
   );
 }
 
-function nativeNavigation(event: KeyboardEvent) {
+function nativeNavigation(event: KeyboardEvent, shortcutTarget: EventTarget | null) {
   const target = event.target;
   if (!(target instanceof Element)) return false;
   if (event.code === "NumpadEnter" && target.closest(".stop-button")) return true;
-  if (event.code === "NumpadEnter" && target.closest("button, a[href], summary, input[type=button], input[type=submit]") &&
+  if (event.code === "NumpadEnter" && target !== shortcutTarget && target.closest("button, a[href], summary, input[type=button], input[type=submit]") &&
       !target.closest(".edge-control, .voice-mic-button[data-active=true]")) return true;
   // Num Lock changes a key's meaning to the focused widget, while its physical
   // code still identifies the same session shortcut elsewhere.
@@ -75,11 +75,13 @@ export function EdgeSessionKeys({
 
   useEffect(() => {
     let foreground = true;
+    let shortcutTarget: EventTarget | null = null;
     const pressed = new Set<string>();
     const consumed = new Set<string>();
     const available = (target: EventTarget | null) =>
       foreground && !document.hidden && !textEntry(target);
     function refresh(target: EventTarget | null) {
+      shortcutTarget = null;
       consumed.clear();
       pressed.clear();
       modifier.current = "";
@@ -112,11 +114,12 @@ export function EdgeSessionKeys({
         textEntry(document.activeElement) ||
         e.key === "Escape" ||
         e.key === "Tab" ||
-        nativeNavigation(e)
+        nativeNavigation(e, shortcutTarget)
       );
     }
     function down(e: KeyboardEvent) {
       if (skip(e)) {
+        shortcutTarget = null;
         modifier.current = "";
         return;
       }
@@ -138,9 +141,14 @@ export function EdgeSessionKeys({
       }
       modifier.current = "";
       const action = lookup(edgeBinding(e));
+      if (!action) shortcutTarget = null;
       if (action && latest.current.canRun?.(action) !== false) {
         e.preventDefault();
         consumed.add(e.code);
+        // Keep a keypad sequence on the Edge controls even when the last Tab
+        // left focus on another button. A new focus or click restores that
+        // button's native Enter. Emergency Stop always keeps native priority.
+        shortcutTarget = e.target;
         latest.current.onAction(action);
       }
     }
@@ -156,7 +164,7 @@ export function EdgeSessionKeys({
         latest.current.onAction(action);
       }
     }
-    const pointerChord = () => { modifier.current = ""; };
+    const pointerChord = () => { modifier.current = ""; shortcutTarget = null; };
     refresh(document.activeElement);
     document.addEventListener("focusin", focusIn);
     document.addEventListener("focusout", focusOut);

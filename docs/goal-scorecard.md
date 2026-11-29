@@ -9,7 +9,7 @@ embedded frontend. The keyboard diagram loads with setup or Settings.
 | Measurement | Windows alpha.92 | Live Edge controls |
 | --- | ---: | ---: |
 | Stripped executable | 25,814,016 | 26,065,408 |
-| Main JavaScript, raw / gzip | 838,381 / 226,286 | 857,580 / 232,571 |
+| Main JavaScript, raw / gzip | 838,381 / 226,286 | 857,642 / 232,609 |
 | Main CSS, raw / gzip | 196,888 / 33,993 | 199,835 / 34,511 |
 
 The current column includes the Now Playing clock and the peer-review fixes.
