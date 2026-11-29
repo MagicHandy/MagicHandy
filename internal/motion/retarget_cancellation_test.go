@@ -11,6 +11,32 @@ import (
 	"github.com/mapledaemon/MagicHandy/internal/transport"
 )
 
+type planCommitContext struct {
+	context.Context
+	beforeCheck func()
+}
+
+func (c planCommitContext) Err() error {
+	c.beforeCheck()
+	return c.Context.Err()
+}
+
+func TestRetargetChecksCancellationUnderThePlanLock(t *testing.T) {
+	engine := &Engine{running: true, runEpoch: 1, plan: MotionPlan{ID: "original"}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	proposal := planCommitContext{ctx, func() {
+		if engine.mu.TryLock() {
+			engine.mu.Unlock()
+			t.Error("a Pause snapshot can slip between checking this reply and committing its plan")
+		}
+		cancel()
+	}}
+	if err := engine.retarget(proposal, 1, testTarget(), "chat_target"); !errors.Is(err, context.Canceled) || engine.plan.ID != "original" {
+		t.Fatal("canceled reply changed the plan after the Pause snapshot", err, engine.plan.ID)
+	}
+}
+
 func TestCanceledQueuedRetargetDoesNotChangeOrStopMotion(t *testing.T) {
 	owner := transport.NewFake()
 	engine := newTestEngine(t, owner, nil, time.Hour)

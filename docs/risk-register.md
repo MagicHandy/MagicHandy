@@ -117,11 +117,32 @@ An older model reply or scheduled return could overwrite a newer holding/Stop
 intent. Motion command receipts, mode generations, cancellation and engine
 plan-ID guards fence these operations. Repeated Edge is idempotent; Return is
 separate. Stop clears the override, a lost transport latches recovery off, and
-model errors retain a manual hold. Limits or chat revoke automatic return.
+model errors retain a manual hold. A qualified Advanced chat turn suspends
+the countdown while its answer is pending. The remaining time resumes after
+a readback or pace edit. An ambiguous correction holds for clarification.
+Other chat configurations and newer limits revoke automatic return.
 Current engine snapshots reconcile changed plans before exposing holding state.
 A chat reply that Edge cancels says Edge interrupted it, or once saved that Edge
 canceled its motion and speech, and its failure record names `edge` rather than
 a settings change or Emergency Stop.
+
+The displayed hold ID fences pace buttons and Return against a different
+hold. A still hold requires an explicit resume. One-use feedback belongs to
+the active chat and its clear operation checks the note revision. Desktop
+shortcuts yield to focused text entry, ignore key repeat, and cancel pending
+modifiers on focus loss. Hands-free listening leaves them available. Escape and the mounted Stop keep their independent
+paths.
+
+Preloaded pace choices contain candidate numbers only and are tied to the
+current hold, plan, model, chat and Stop sequence. The pressed direction and
+its valid bounds are checked on the server. Only an applied adjustment enters
+that chat's history. Pause, Return and Stop remain available during inference.
+
+An autonomous Edge or Pause requires the saved opt-in, a qualifying motion
+planner, the original running plan and the same Autopilot generation at
+dispatch. Revoking permission discards prepared work. A scheduled Pause
+cannot resume itself. Autonomous choices are recorded as mode events and do
+not add evidence of a human press.
 
 An accepted Edge command cannot erase device-buffered points. The UI explains
 that queued motion may briefly continue and retains the independent Stop

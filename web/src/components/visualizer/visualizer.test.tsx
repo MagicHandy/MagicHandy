@@ -82,6 +82,39 @@ describe("visualizer drawings", () => {
     expect(screen.getByText("55 mm")).toBeInTheDocument();
   });
 
+  it("uses the displayed Handy's own calibration and never adopts a different linked unit", () => {
+    const motion = running("handy_2_pro", 68.9);
+    const engine = motion.engine!;
+    engine.settings = { ...engine.settings!, stroke_min_percent: 0, stroke_max_percent: 100 };
+    engine.stroke_calibration_mm = { primary: [5, 119.66], "handy-test": [3, 103] };
+    const view = render(<MotionVisualizer motion={motion} />);
+    expect(screen.getByText("84 mm").parentElement).toHaveAttribute("title", "69% of device-calibrated travel");
+    engine.linked_session = { status: "ready", continue_healthy: true, retired_devices: [] };
+    view.rerender(<MotionVisualizer motion={motion} device={{ id: "handy-test", model: "handy_original" }} />);
+    expect(screen.getByText("72 mm")).toBeInTheDocument();
+    view.rerender(<MotionVisualizer motion={motion} device={{ id: "handy-other", model: "handy_2_pro" }} />);
+    expect(screen.getByText("86 mm").parentElement).toHaveAttribute("title", "69% of nominal travel for this model");
+  });
+
+  it("leaves the position unknown when only a future queue tail is available", () => {
+    const motion = running();
+    delete motion.engine!.current_sample;
+    motion.engine!.last_sample = { time_ms: 2000, position_percent: 100 };
+    const { container } = render(<MotionVisualizer motion={motion} />);
+    expect(screen.getByRole("img")).toHaveAccessibleName(/position unavailable/i);
+    expect(container.querySelector("svg")).not.toHaveAttribute("data-position");
+    expect(container.querySelector(".viz-commanded strong")).toHaveTextContent("—");
+  });
+
+  it("withholds an Ultra position when direction changes across already queued commands", () => {
+    const motion = running();
+    motion.engine!.stroke_direction_transition = true;
+    const view = render(<MotionVisualizer motion={motion} device={{ id: "autoblow", generic: true }} />);
+    expect(screen.getByRole("img")).toHaveAccessibleName(/position unavailable/i);
+    view.rerender(<MotionVisualizer motion={motion} device={{ id: "handy", model: "handy_original" }} />);
+    expect(screen.getByRole("img")).toHaveAccessibleName(/commanded position estimate/i);
+  });
+
   it("shows the scanning bar for Intiface, in percent only", () => {
     const { container } = render(<MotionVisualizer motion={running("handy_2_pro", 50)} device={{ owner: "intiface" }} />);
     expect(screen.getByRole("img", { name: /motion running/i })).toHaveAttribute("data-kind", "scan");

@@ -104,6 +104,17 @@ func (s *Server) handleMotionTempo(w http.ResponseWriter, r *http.Request) {
 // applyTempo changes the tempo of the running run, or starts a tempo-only run
 // from idle. stopSequence is the Stop epoch the request was admitted under.
 func (s *Server) applyTempo(ctx context.Context, spec motion.TempoSpec, stopSequence uint64, source, label string) (motion.ActiveMotionState, error) {
+	if plan := activeEdgeBase(ctx); plan != "" {
+		engine := s.currentMotionEngine()
+		if engine == nil || s.stopSequence.Load() != stopSequence {
+			return motion.ActiveMotionState{}, modes.ErrEdgeChanged
+		}
+		state := engine.Snapshot()
+		if state.PlanID != plan || !state.AllowsMovingHold() {
+			return state, modes.ErrEdgeChanged
+		}
+		return engine.ApplyTempoIfCurrent(ctx, spec, engine.AdmissionGeneration(), state.Generation)
+	}
 	if engine := s.currentMotionEngine(); engine != nil {
 		state := engine.Snapshot()
 		if state.Paused {

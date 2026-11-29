@@ -62,6 +62,7 @@ type Engine struct {
 	tempoOutput        bool
 	linearStartPending bool
 	stillHold          bool
+	stillHoldPending   bool
 	edgeFrameAccepted  bool
 	edgeHandoffMillis  int64
 	mu                 sync.Mutex
@@ -98,6 +99,11 @@ type Engine struct {
 	nextSampleMillis               int64
 	lastSample                     *MotionSample
 	currentSample                  *MotionSample
+	strokeCommands                 []transport.TimedPoint
+	displayStrokeWindow            transport.StrokeWindowCommand
+	directionChangeTail            int64
+	directionChangePending         bool
+	strokeCalibrationMM            map[string][2]float64
 	lastResult                     *transport.CommandResult
 	lastError                      string
 	startupRecovery                *StartupRecoveryState
@@ -126,9 +132,10 @@ type Engine struct {
 // CurrentSample follows the playback clock; LastSample is the accepted
 // transport-buffer tail and may be ahead of playback.
 type ActiveMotionState struct {
-	EdgeAllowed                bool                           `json:"edge_allowed,omitempty"`
-	EdgePhase                  string                         `json:"edge_phase,omitempty"`
-	StillHold                  bool                           `json:"still_hold,omitempty"`
+	EdgeAllowed                bool   `json:"edge_allowed,omitempty"`
+	EdgePhase                  string `json:"edge_phase,omitempty"`
+	StillHold                  bool   `json:"still_hold,omitempty"`
+	stillHoldPending           bool
 	PreviousFlowSpeedPercent   int                            `json:"-"`
 	LinkedSession              *transport.LinkedSessionStatus `json:"linked_session,omitempty"`
 	Running                    bool                           `json:"running"`
@@ -146,6 +153,9 @@ type ActiveMotionState struct {
 	NextSampleMillis           int64                          `json:"next_sample_ms"`
 	RecentCommandLatencyMillis int64                          `json:"recent_command_latency_ms"`
 	CurrentSample              *MotionSample                  `json:"current_sample,omitempty"`
+	StrokePlayback             *StrokePlayback                `json:"stroke_playback,omitempty"`
+	StrokeDirectionTransition  bool                           `json:"stroke_direction_transition,omitempty"`
+	StrokeCalibrationMM        map[string][2]float64          `json:"stroke_calibration_mm,omitempty"`
 	LastSample                 *MotionSample                  `json:"last_sample,omitempty"`
 	LastResult                 *transport.CommandResult       `json:"last_result,omitempty"`
 	LastError                  string                         `json:"last_error,omitempty"`
@@ -366,13 +376,10 @@ func (e *Engine) applyRunningTarget(ctx context.Context, runEpoch uint64, target
 	if err != nil {
 		return e.Snapshot(), err
 	}
-	if err := ctx.Err(); err != nil {
-		return e.Snapshot(), err
-	}
 	if err := dispatchCtx.Err(); err != nil {
 		return e.Snapshot(), err
 	}
-	if err := e.retarget(runEpoch, target, reason); err != nil {
+	if err := e.retarget(ctx, runEpoch, target, reason); err != nil {
 		return e.Snapshot(), err
 	}
 	err = e.dispatchInteractiveEdit(dispatchCtx, runEpoch, "retarget_points")
@@ -459,6 +466,7 @@ func (e *Engine) pause(ctx context.Context, reason, planID string) (ActiveMotion
 	e.pausedTempo, e.pausedTempoMillis = e.tempo, played
 	e.runMillisAccum += played
 	pauseAdmission := e.stopGeneration
+	e.stillHoldPending = planID != ""
 	e.stopBarriers++
 	cancel, done, _ := e.stopLoopLocked()
 	e.mu.Unlock()
@@ -480,6 +488,7 @@ func (e *Engine) pause(ctx context.Context, reason, planID string) (ActiveMotion
 	// The loop is dead either way, so the engine is paused even if the
 	// transport stop errored; the error stays visible in the snapshot.
 	e.mu.Lock()
+	e.stillHoldPending = false
 	if e.stopGeneration == pauseAdmission {
 		e.paused = true
 		e.stillHold = planID != "" && err == nil
@@ -589,7 +598,7 @@ func (e *Engine) beginResume(loopCtx context.Context, reason string, cancel cont
 	e.streamID = fmt.Sprintf("%s-%06d", e.streamIDPrefix, e.generation)
 	e.startedAt = e.now()
 	e.nextSampleMillis = 0
-	e.edgeFrameAccepted, e.edgeHandoffMillis = false, 0
+	e.resetStrokeObservationLocked()
 	e.pendingEdit = nil
 	e.lastResult = nil
 	e.lastError = ""
@@ -643,6 +652,7 @@ func (e *Engine) restorePaused(runEpoch uint64, stopAdmission uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.runEpoch == runEpoch && e.stopGeneration == stopAdmission && !e.running && e.stopBarriers == 0 {
+		e.strokeCalibrationMM = nil
 		e.paused = true
 	}
 }
@@ -709,7 +719,9 @@ func (e *Engine) Observation() ActiveMotionState {
 	defer e.mu.Unlock()
 	target := e.plan.Target
 	target.Pattern, target.Program, target.Media, target.prepared = nil, nil, nil, nil
-	return e.snapshotLocked(target)
+	state := e.snapshotLocked(target)
+	e.addStrokePlaybackLocked(&state)
+	return state
 }
 
 func (e *Engine) begin(ctx context.Context, loopCtx context.Context, target MotionTarget, settings config.MotionSettings, cancel context.CancelFunc, admission uint64, promoting bool) (uint64, error) {
@@ -743,7 +755,7 @@ func (e *Engine) begin(ctx context.Context, loopCtx context.Context, target Moti
 	e.settings = settings
 	e.startedAt = e.now()
 	e.nextSampleMillis = 0
-	e.edgeFrameAccepted, e.edgeHandoffMillis = false, 0
+	e.resetStrokeObservationLocked()
 	e.pendingEdit = nil
 	e.lastSample = nil
 	e.currentSample = nil
@@ -791,9 +803,14 @@ func (e *Engine) begin(ctx context.Context, loopCtx context.Context, target Moti
 	return e.runEpoch, nil
 }
 
-func (e *Engine) retarget(runEpoch uint64, target MotionTarget, reason string) error {
+func (e *Engine) retarget(ctx context.Context, runEpoch uint64, target MotionTarget, reason string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// A later control can cancel this proposal while it waits for the plan
+	// lock. Check here so its next snapshot sees every already-committed edit.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := e.validateRunLocked(runEpoch); err != nil {
 		return err
 	}

@@ -18,6 +18,7 @@ func (s *Server) motionControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/motion/resume", s.handleMotionResume)
 	mux.HandleFunc("POST /api/motion/reset-position", s.handleMotionPositionReset)
 	mux.HandleFunc("POST /api/motion/edge", s.handleEdge)
+	mux.HandleFunc("POST /api/motion/edge/pace", s.handleEdgePace)
 	mux.HandleFunc("POST /api/motion/edge/resume", s.handleEdgeResume)
 }
 
@@ -38,16 +39,29 @@ func (s *Server) handleEdgeControl(w http.ResponseWriter, r *http.Request, retur
 		writeError(w, http.StatusConflict, err)
 		return
 	}
+	if returning {
+		s.prepareEdgePaces()
+	}
 	writeJSON(w, http.StatusOK, status)
 }
 
 func (s *Server) edgeControl(r *http.Request, returning bool) (modes.Status, error) {
+	query := r.URL.Query()
+	if !returning {
+		switch query.Get("action") {
+		case "stay":
+			return s.modes.KeepEdge(r.Context(), query.Get("hold_id"))
+		case "":
+		default:
+			return modes.Status{}, errors.New("unknown Edge control")
+		}
+	}
 	switch r.URL.Query().Get("style") {
 	case "still":
 		return s.stillEdge(r.Context(), returning)
 	case "", "moving":
 		if returning {
-			return s.resumeEdge(r.Context())
+			return s.modes.ResumeEdgeFor(r.Context(), query.Get("hold_id"))
 		}
 		return s.activateEdge(r.Context())
 	default:
@@ -61,39 +75,68 @@ func (s *Server) stillEdge(ctx context.Context, returning bool) (modes.Status, e
 		return modes.Status{}, errMotionUnavailable
 	}
 	before := engine.Snapshot()
-	if returning {
-		if !before.StillHold {
-			return modes.Status{}, errors.New("there is no still hold to resume")
-		}
-		done, ok := s.modes.BeginUserResume()
-		current := engine.Snapshot()
-		if !ok || !current.StillHold || current.PlanID != before.PlanID || ctx.Err() != nil {
-			done(false)
-			return modes.Status{}, errors.New("the still hold changed")
-		}
-		state, err := s.motion.life.Resume(ctx, engine, func() config.MotionSettings {
-			latest, _ := s.store.Snapshot()
-			return latest.EffectiveMotion()
-		})
-		done(err == nil && state.Running && !state.Paused)
-		return s.modes.Status(), err
+	ticket, _ := ctx.Value(edgeChatKey{}).(*modes.EdgeTurn)
+	if ticket != nil && before.PlanID != ticket.PlanID {
+		return modes.Status{}, modes.ErrEdgeChanged
 	}
-	if !before.AllowsMovingHold() {
+	if returning {
+		return s.resumeStillEdge(ctx, engine, before, ticket)
+	}
+	return s.pauseStillEdge(ctx, engine, before, ticket, ticket == nil)
+}
+
+func (s *Server) pauseStillEdge(ctx context.Context, engine *motion.Engine, before motion.ActiveMotionState, ticket *modes.EdgeTurn, interruptReply bool) (modes.Status, error) {
+	if !before.AllowsStillHold() {
 		return modes.Status{}, motion.ErrEdgeUnavailable
 	}
 	session, seq := s.edgeChatAnchor(ctx)
-	done, ok := s.modes.BeginUserPause()
+	done, ok := s.modes.BeginEdgePause(ticket)
 	current := engine.Snapshot()
-	if !ok || !current.AllowsMovingHold() || current.PlanID != before.PlanID || ctx.Err() != nil {
+	if !ok || (!current.AllowsMovingHold() && !current.StillHold) || current.PlanID != before.PlanID || ctx.Err() != nil || s.currentMotionEngine() != engine {
 		done(false)
 		return modes.Status{}, errors.New("the running motion changed")
 	}
-	s.interruptForEdge()
+	if interruptReply {
+		s.interruptForEdge()
+	}
+	if current.StillHold {
+		// Reaffirming a pause cancels a pending reply that could resume it.
+		// Keep the original pause receipt and its resume destination.
+		done(false)
+		return s.modes.Status(), nil
+	}
 	at := time.Now()
 	state, err := engine.HoldStill(ctx, current.PlanID)
 	done(state.Paused)
+	if state.Paused {
+		s.observations.notifyMotionChange()
+	}
 	if err == nil && state.StillHold {
-		s.recordEdge(ctx, session, at, seq, "still", 0)
+		s.edgePaces.reset(false)
+		if ticket == nil || !ticket.Autonomous() {
+			s.recordEdge(ctx, session, at, seq, "still", 0)
+		}
+	}
+	return s.modes.Status(), err
+}
+
+func (s *Server) resumeStillEdge(ctx context.Context, engine *motion.Engine, before motion.ActiveMotionState, ticket *modes.EdgeTurn) (modes.Status, error) {
+	if !before.StillHold {
+		return modes.Status{}, errors.New("there is no still hold to resume")
+	}
+	done, ok := s.modes.BeginEdgeResume(ticket)
+	current := engine.Snapshot()
+	if !ok || !current.StillHold || current.PlanID != before.PlanID || ctx.Err() != nil {
+		done(false)
+		return modes.Status{}, modes.ErrEdgeChanged
+	}
+	if ticket == nil {
+		s.interruptForEdge()
+	}
+	state, err := s.motion.life.Resume(ctx, engine, func() config.MotionSettings { latest, _ := s.store.Snapshot(); return latest.EffectiveMotion() })
+	done(err == nil && state.Running && !state.Paused)
+	if err == nil {
+		s.prepareEdgePaces()
 	}
 	return s.modes.Status(), err
 }
@@ -121,13 +164,23 @@ func (s *Server) decideEdge(ctx context.Context, input modes.EdgeInput) (modes.E
 		service.MaxTokens = max(settings.LLM.MaxOutputTokens, settings.LLM.ConnectionOutputFloor())
 		service.ReasoningBudgetTokens = managedLlamaReasoningBudget(settings.LLM, s.managedLLM.Snapshot().Runtime.Current)
 		if settings.LLM.MotionPlanner.ContextPolicy != config.ContextTechnical && input.ChatSessionID == admission.session && input.ChatSessionID != "" {
-			read, cancel := context.WithTimeout(providerCtx, 25*time.Millisecond)
-			service.Feedback, _ = s.chatLog.EdgeFeedbackBefore(read, input.ChatSessionID, input.PressedAt, input.AfterSeq)
-			cancel()
+			if input.NextNote != nil {
+				service.Feedback = &chat.EdgeFeedback{Remarks: []string{input.NextNote.Text}}
+			} else if !input.ScopedFeedback {
+				read, cancel := context.WithTimeout(providerCtx, 25*time.Millisecond)
+				service.Feedback, _ = s.chatLog.EdgeFeedbackBefore(read, input.ChatSessionID, input.PressedAt, input.AfterSeq)
+				cancel()
+			}
 		}
 	}
 	state := chat.EdgeContext{TempoOnly: input.TempoOnly, PreviousSpeed: input.PreviousSpeed, HoldingSpeed: input.HoldingSpeed,
 		SpeedMin: input.SpeedMin, SpeedMax: input.SpeedMax, RangeMin: input.RangeMin, RangeMax: input.RangeMax}
+	if settings.LLM.MotionPlanner.ContextPolicy != config.ContextTechnical && len(input.PaceFeedback) > 0 {
+		session, readErr := s.chatLog.ActiveSessionIDContext(providerCtx)
+		if readErr == nil && input.PaceSession == session {
+			state.RecentAdjustments = input.PaceFeedback
+		}
+	}
 	plan, _, err := service.Complete(providerCtx, state)
 	if err == nil && settings.LLM.AdvancedMotion() {
 		err = s.validateCloudAdmission(providerCtx, admission)
@@ -170,6 +223,9 @@ func (s *Server) edgeChatAnchor(ctx context.Context) (string, int64) {
 }
 
 func (s *Server) recordMovingEdge(ctx context.Context, input modes.EdgeInput) {
+	if input.Autonomous {
+		return
+	}
 	kind := "moving"
 	if input.TempoOnly {
 		kind = "motor_tempo"
@@ -194,7 +250,7 @@ func (s *Server) chatEdgeObservation(ctx context.Context, session string) *chat.
 }
 
 func (s *Server) recordEdgePlan(ctx context.Context, input modes.EdgeInput, plan modes.EdgeDecision) {
-	if input.ChatSessionID != "" {
+	if input.ChatSessionID != "" && !input.Autonomous {
 		ctx, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
 		defer cancel()
 		if err := s.chatLog.RecordEdgePlan(ctx, input.ChatSessionID, input.PressedAt, chat.EdgePlan(plan)); err != nil {

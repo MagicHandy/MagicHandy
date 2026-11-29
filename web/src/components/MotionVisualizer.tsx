@@ -1,7 +1,7 @@
 import { formatNumber, t } from "../i18n";
 // The single authoritative visualizer. It renders engine state only and labels
 // position as a commanded estimate — never a guessed or device-confirmed value.
-import type { ComponentType } from "react";
+import { useRef, type ComponentType, type ReactNode } from "react";
 import type { MotionInfo } from "../api/types";
 import { clampPercent } from "../util/format";
 import { handyTravelMillimetres, visualizerKind, type VisualizerDevice, type VisualizerKind } from "./visualizer/device";
@@ -11,6 +11,7 @@ import { OriginalHandyFront } from "./visualizer/OriginalHandyFront";
 import { RibbonTrace } from "./visualizer/RibbonTrace";
 import { ScanBar } from "./visualizer/ScanBar";
 import type { DrawingProps } from "./visualizer/types";
+import { useStrokePlayback, physicalStrokePosition } from "./visualizer/useStrokePlayback";
 
 const DRAWINGS: Record<VisualizerKind, ComponentType<DrawingProps>> = {
   "handy-dots": HandyDotDisplay,
@@ -29,7 +30,7 @@ function paceLimiterLabel(limiter: string): string {
   return limiter.replaceAll("_", " ");
 }
 
-export function MotionVisualizer({ motion, mini = false, graphicOnly = false, device, kind: kindOverride }: {
+export function MotionVisualizer({ motion, mini = false, graphicOnly = false, device, kind: kindOverride, children }: {
   motion: MotionInfo | null;
   mini?: boolean;
   /** Draws the device only: Now playing shows the state, title and pace. */
@@ -38,6 +39,8 @@ export function MotionVisualizer({ motion, mini = false, graphicOnly = false, de
   device?: VisualizerDevice;
   /** Forces a drawing, including a disabled one (design review and tests). */
   kind?: VisualizerKind;
+  /** Adjacent readouts use the same rounded physical position as the drawing. */
+  children?: (position: number | undefined) => ReactNode;
 }) {
   const engine = motion?.engine;
   const running = engine?.running === true;
@@ -47,12 +50,9 @@ export function MotionVisualizer({ motion, mini = false, graphicOnly = false, de
   const secondBound = clampPercent(engine?.settings?.stroke_max_percent, 100);
   const min = Math.min(firstBound, secondBound);
   const max = Math.max(firstBound, secondBound);
-  const semanticPosition = clampPercent(
-    engine?.current_sample?.position_percent ?? engine?.last_sample?.position_percent,
-    50,
-  );
-  const wirePosition = engine?.settings?.reverse_direction ? 100 - semanticPosition : semanticPosition;
-  const pos = min + (wirePosition / 100) * (max - min);
+  const reversed = engine?.settings?.reverse_direction === true;
+  const pos = physicalStrokePosition(engine?.current_sample?.position_percent ?? 50, min, max, reversed);
+  const drawingRef = useRef<SVGSVGElement>(null);
   const hasError = Boolean(engine?.startup_recovery || engine?.last_error || motion?.error);
   let state = "idle";
   if (motion?.available === false) {
@@ -75,7 +75,6 @@ export function MotionVisualizer({ motion, mini = false, graphicOnly = false, de
           : state === "starting" ? t("Starting")
             : state === "running" ? t("Running")
               : t("Idle");
-  const roundedPosition = Math.round(pos);
   const active = running || starting || paused || engine?.completing === true;
   const speed = active && typeof engine?.target?.speed_percent === "number"
     ? `${Math.round(clampPercent(engine.target.speed_percent, 0))}%`
@@ -136,39 +135,53 @@ export function MotionVisualizer({ motion, mini = false, graphicOnly = false, de
   const dynamicMeta = dynamic
     ? `${dynamicSectionLabel || (dynamicAnchors.length ? dynamicAnchors.join(" → ") : `${t("Center")} ${dynamic.center_percent}%`)} · ${!dynamicSectionLabel && dynamicSpanProfile ? `${dynamicSpanProfile} · ` : ""}${dynamic.segment_seconds}s · ${source}`
     : "";
-  const model = engine?.settings?.handy_model || device?.model;
+  const model = device?.model || engine?.settings?.handy_model;
   const kind = kindOverride ?? visualizerKind({ owner: device?.owner, model, generic: device?.generic });
+  const unknownUltraPosition = device?.id === "autoblow" && engine?.stroke_direction_transition === true;
+  const displayedPosition = useStrokePlayback(drawingRef, unknownUltraPosition ? null : motion, kind, mini, min, max, reversed) ?? pos;
+  const roundedPosition = Math.round(displayedPosition);
   const Drawing = DRAWINGS[kind];
   const handy = kind !== "scan" && kind !== "ribbon";
-  const travelMillimetres = handyTravelMillimetres(model);
-  const millimetres = Math.round((pos / 100) * travelMillimetres);
-  const label = t("Motion {state}; pattern {pattern}; commanded position estimate {position} percent; stroke range {minimum} to {maximum} percent", {
+  const calibration = engine?.stroke_calibration_mm?.[engine.linked_session ? (device?.id ?? "handy") : "primary"];
+  const calibrated = calibration && Number.isFinite(calibration[0]) && Number.isFinite(calibration[1]) && calibration[1] > calibration[0];
+  const origin = calibrated ? calibration[0] : 0;
+  const travelMillimetres = calibrated ? calibration[1] - origin : handyTravelMillimetres(model);
+  const millimetres = Math.round(origin + displayedPosition / 100 * travelMillimetres);
+  const hasPosition = active && !unknownUltraPosition && Number.isFinite(engine?.current_sample?.position_percent);
+  const positionText = hasPosition ? (handy ? t("{n} mm", { n: millimetres }) : t("{n}%", { n: roundedPosition })) : "—";
+  let positionTitle: string | undefined;
+  if (hasPosition && handy) {
+    positionTitle = calibrated ? t("{n}% of device-calibrated travel", { n: roundedPosition })
+      : t("{n}% of nominal travel for this model", { n: roundedPosition });
+  }
+  const label = hasPosition ? t("Motion {state}; pattern {pattern}; commanded position estimate {position} percent; stroke range {minimum} to {maximum} percent", {
     state: stateLabel,
     pattern: patternName,
     position: formatNumber(roundedPosition),
     minimum: formatNumber(Math.round(min)),
     maximum: formatNumber(Math.round(max)),
-  });
+  }) : t("Motion {state} · pattern {pattern} · position unavailable", { state: stateLabel, pattern: patternName });
 
-  return (
-    <div className={`visualizer${mini ? " mini" : ""}`} data-state={state} data-kind={kind} role="img" aria-label={label}>
+  return (<>
+    <div className={`visualizer${mini ? " mini" : ""}`} data-state={state} data-kind={kind} data-position-known={hasPosition} role="img" aria-label={label}>
       <Drawing
-        position={pos}
+        position={displayedPosition}
         min={min}
         max={max}
-        active={active}
+        active={hasPosition}
         mini={mini}
-        travelMillimetres={travelMillimetres}
+        millimetres={millimetres}
         svgProps={{
+          ref: drawingRef,
           className: "viz-device",
-          "data-position": roundedPosition,
+          "data-position": hasPosition ? roundedPosition : undefined,
           "data-range-min": Math.round(min),
           "data-range-max": Math.round(max),
         } as DrawingProps["svgProps"]}
       />
       {!mini && graphicOnly && (
         <div className="viz-telemetry viz-telemetry-compact">
-          <span className="viz-commanded" title={handy ? t("{n}%", { n: roundedPosition }) : undefined}><strong>{handy ? t("{n} mm", { n: millimetres }) : t("{n}%", { n: roundedPosition })}</strong><small>{t("commanded")}</small></span>
+          <span className="viz-commanded" title={positionTitle}><strong>{positionText}</strong><small>{t("commanded")}</small></span>
         </div>
       )}
       {!mini && !graphicOnly && (
@@ -176,7 +189,7 @@ export function MotionVisualizer({ motion, mini = false, graphicOnly = false, de
           <div className="viz-telemetry">
             <div className="viz-summary">
               <span className="viz-state"><span className="viz-state-dot" aria-hidden="true" />{stateLabel}</span>
-              <span className="viz-commanded" title={handy ? t("{n}%", { n: roundedPosition }) : undefined}><strong>{handy ? t("{n} mm", { n: millimetres }) : t("{n}%", { n: roundedPosition })}</strong><small>{t("commanded")}</small></span>
+              <span className="viz-commanded" title={positionTitle}><strong>{positionText}</strong><small>{t("commanded")}</small></span>
             </div>
             <div className="viz-pattern">
               <span>{dynamic ? t("Motion") : t("Pattern")}</span>
@@ -213,5 +226,6 @@ export function MotionVisualizer({ motion, mini = false, graphicOnly = false, de
         </>
       )}
     </div>
-  );
+    {children?.(hasPosition ? roundedPosition : undefined)}
+  </>);
 }

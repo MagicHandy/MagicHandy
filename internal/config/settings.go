@@ -643,6 +643,7 @@ func DefaultSettings() Settings {
 			Port: DefaultServerPort,
 		},
 		UI: UISettings{
+			EdgeKeyboard:           copyEdgeKeyboard(nil),
 			Locale:                 LocaleEnglish,
 			Theme:                  ThemeSteelAzure,
 			SetupCompleted:         false,
@@ -843,6 +844,9 @@ func (s Settings) ApplyUpdate(update SettingsUpdate) (Settings, error) {
 	}
 	next.Server = update.Server
 	if update.UI != nil {
+		if update.UI.EdgeKeyboard != nil {
+			next.UI.EdgeKeyboard = copyEdgeKeyboard(update.UI.EdgeKeyboard)
+		}
 		next.UI.Locale = strings.TrimSpace(update.UI.Locale)
 		theme := strings.TrimSpace(update.UI.Theme)
 		if theme != "" {
@@ -1164,33 +1168,8 @@ func validateSettings(settings Settings) error {
 	return validateVoiceSettings(settings.Voice)
 }
 
-func validateUISettings(settings UISettings) error {
-	if !oneOf(settings.Locale, LocaleEnglish, LocaleSpanish, LocalePortugueseBrazil, LocaleSimplifiedChinese, LocaleJapanese) {
-		return fmt.Errorf("unknown UI locale %q", settings.Locale)
-	}
-	if !IsSupportedUITheme(settings.Theme) {
-		return fmt.Errorf("unknown UI theme %q", settings.Theme)
-	}
-	if !oneOf(settings.UpdateCheckMode, UpdateCheckAutomatic, UpdateCheckManual) {
-		return fmt.Errorf("unknown update check mode %q", settings.UpdateCheckMode)
-	}
-	if !oneOf(settings.RuntimeUpdateMode, UpdateCheckAutomatic, UpdateCheckManual) {
-		return fmt.Errorf("unknown runtime update mode %q", settings.RuntimeUpdateMode)
-	}
-	seenCategories := make(map[string]struct{}, len(settings.NotificationCategories))
-	for _, category := range settings.NotificationCategories {
-		if !oneOf(category, NotificationCategoryApp, NotificationCategorySystem, NotificationCategoryLibrary, NotificationCategoryVoice, NotificationCategoryUpdates) {
-			return fmt.Errorf("unknown notification category %q", category)
-		}
-		if _, duplicate := seenCategories[category]; duplicate {
-			return fmt.Errorf("duplicate notification category %q", category)
-		}
-		seenCategories[category] = struct{}{}
-	}
-	return nil
-}
-
 func applyMissingDefaults(settings Settings) Settings {
+	settings.UI.EdgeKeyboard = copyEdgeKeyboard(settings.UI.EdgeKeyboard)
 	defaults := DefaultSettings()
 	if settings.Server.Port == 0 {
 		settings.Server.Port = defaults.Server.Port
@@ -1372,6 +1351,7 @@ func validateIntifaceServerAddress(address string) error {
 }
 
 func cloneSettings(settings Settings) Settings {
+	settings.UI.EdgeKeyboard = copyEdgeKeyboard(settings.UI.EdgeKeyboard)
 	settings.Device.HandyConnections = append([]HandyConnection(nil), settings.Device.HandyConnections...)
 	if settings.Device.PlaybackDevices != nil {
 		settings.Device.PlaybackDevices = append([]string{}, settings.Device.PlaybackDevices...)

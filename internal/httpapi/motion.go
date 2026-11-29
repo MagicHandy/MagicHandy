@@ -24,6 +24,10 @@ var errServerQuiescing = errors.New("MagicHandy is shutting down")
 
 const motionEventInterval = 125 * time.Millisecond
 
+// Nearby subscribers can share a capture. Leave room for ticker jitter so
+// one stream advances to a fresh playback estimate on its next emission.
+const motionObservationShareWindow = motionEventInterval / 2
+
 // motionRuntime owns the live motion engine used by the manual UI controls.
 // It is nil-safe: when the configured transport is not a full command
 // transport, the engine is absent and motion endpoints report unavailable
@@ -90,10 +94,11 @@ func (s *Server) motionObservation(shared bool) map[string]any {
 	s.observations.motionMu.Lock()
 	defer s.observations.motionMu.Unlock()
 	now, sequence := time.Now(), s.stopSequence.Load()
-	if shared && s.observations.motionValue != nil && s.observations.motionStop == sequence && now.Sub(s.observations.motionCaptured) < motionEventInterval {
+	if shared && s.observations.motionValue != nil && s.observations.motionStop == sequence && now.Sub(s.observations.motionCaptured) < motionObservationShareWindow {
 		return maps.Clone(s.observations.motionValue)
 	}
 	state := s.motionStateValue()
+	state["stop_sequence"] = sequence
 	state["observation"] = s.observationStamp()
 	s.observations.motionCaptured, s.observations.motionStop, s.observations.motionValue = now, sequence, state
 	return maps.Clone(state)
@@ -144,6 +149,7 @@ func (s *Server) handleMotionEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		return s.deliverRemoteCommands(w, r, remoteTab, &remoteAfter)
 	}
+	changed := s.observations.nextMotionChange()
 	if !emit(false) {
 		return
 	}
@@ -156,10 +162,13 @@ func (s *Server) handleMotionEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-r.Context().Done():
 			return
+		case <-changed:
+			changed = s.observations.nextMotionChange()
+			ticker.Reset(motionEventInterval)
 		case <-ticker.C:
-			if !emit(true) {
-				return
-			}
+		}
+		if !emit(true) {
+			return
 		}
 	}
 }
@@ -533,6 +542,7 @@ func (s *Server) invalidateWorkForStop(reason string, origins ...context.Context
 	// Local readiness checks and warmups are not chat turns. Cancel their
 	// scheduler lane too, including installations without account sessions.
 	s.llmRequests.invalidate()
+	s.edgePaces.reset(false)
 	s.cloudRequests.invalidate()
 	s.motionReview.invalidate()
 	s.hostedRequests.invalidate()
@@ -593,6 +603,9 @@ func (s *Server) handleMotionPause(w http.ResponseWriter, r *http.Request) {
 	}
 	state, err := engine.Pause(r.Context(), "ui_pause")
 	finishModePause(state.Paused)
+	if state.Paused {
+		s.observations.notifyMotionChange()
+	}
 	s.writeMotionResult(w, r, state, err)
 }
 
@@ -936,6 +949,7 @@ func (s *Server) Quiesce() {
 func (s *Server) Close() {
 	s.closeOnce.Do(func() {
 		s.Quiesce()
+		s.edgePaces.reset(true)
 		s.motionReview.close()
 		if s.cloudPlanning.auth != nil {
 			s.cloudPlanning.auth.Close()

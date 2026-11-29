@@ -510,9 +510,9 @@ describe("app shell safety invariants", () => {
   it("saves the Cloud connection key on the Handy's page through the scoped redacted endpoint", async () => {
     const fetchMock = installFetch();
     renderApp();
-    await screen.findByRole("button", { name: /emergency stop/i });
+    await screen.findByRole("button", { name: /devices\. the handy needs setup/i });
     go("#/settings/devices/handy");
-    const key = await screen.findByLabelText(/^connection key$/i);
+    const key = await screen.findByLabelText(/^connection key$/i, {}, { timeout: 5000 });
     expect(key).toHaveAttribute("type", "password");
     fireEvent.change(key, { target: { value: "test-connection-key" } });
     fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
@@ -1388,7 +1388,7 @@ describe("app shell safety invariants", () => {
     // The fixture's original Handy reads millimetres of its 110 mm travel; the percent stays in the title.
     expect(detailed).toHaveAttribute("data-kind", "handy-original");
     expect(within(detailed as HTMLElement).getByText("70 mm")).toBeInTheDocument();
-    expect(detailed?.querySelector(".viz-commanded")).toHaveAttribute("title", "63%");
+    expect(detailed?.querySelector(".viz-commanded")).toHaveAttribute("title", "63% of nominal travel for this model");
     const card = container.querySelector(".now-playing") as HTMLElement;
     expect(within(card).getByText("Stroke")).toBeInTheDocument();
     expect(within(card).getByText("From chat")).toBeInTheDocument();

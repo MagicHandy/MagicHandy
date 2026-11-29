@@ -662,6 +662,7 @@ describe("SetupRoute", () => {
 
     expect(screen.getByText("Chat: Gemma 4 12B fixture")).toBeVisible();
     expect(screen.getAllByText("Requirements met")).toHaveLength(1);
+    fireEvent.change(screen.getByRole("combobox", { name: "Keyboard layout" }), { target: { value: "compact" } });
     fireEvent.click(screen.getByRole("radio", { name: /Explicit/ }));
     fireEvent.click(screen.getByRole("checkbox", { name: /Speak replies aloud/ }));
     fireEvent.click(screen.getByRole("checkbox", { name: /Talk instead of typing/ }));
@@ -670,6 +671,7 @@ describe("SetupRoute", () => {
     await screen.findByRole("heading", { name: "Installing selected features" });
 
     expect(api.saveSetupPreferences).toHaveBeenCalledWith({
+      edge_keyboard_preset: "compact",
       llm: expect.objectContaining({ chat_voice: "explicit", provider: "llama_cpp", llama_cpp_mode: "managed", local_capability_level: "intermediate", llama_cpp_context_size: 32768, max_output_tokens: 512 }),
     });
     expect(api.installSetupPlan).toHaveBeenCalledWith({
@@ -679,6 +681,18 @@ describe("SetupRoute", () => {
       parakeet: true,
       enable_voice: true,
     });
+  });
+
+  it("saves the keyboard preset with the Custom device step", async () => {
+    render(<SetupRoute />);
+    await startCustomSetup();
+    await continueTo("Choose how MagicHandy reaches your device");
+    expect(screen.getByText("Preview key layout").closest("details")).not.toHaveAttribute("open");
+    const selector = screen.getByRole("combobox", { name: "Keyboard layout" });
+    expect(selector).toHaveValue("numpad");
+    fireEvent.change(selector, { target: { value: "compact" } });
+    await continueTo("Set up the chat AI");
+    expect(api.saveSetupPreferences).toHaveBeenCalledWith(expect.objectContaining({ edge_keyboard_preset: "compact" }));
   });
 
   it("Easy setup says which requirements a computer without an NVIDIA card misses", async () => {

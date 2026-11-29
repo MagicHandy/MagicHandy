@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { EdgeKeyboardSettings } from "../components/EdgeKeyboardSettings";
+import { defaultEdgeKeyboard } from "../util/edge-keyboard";
+import type { EdgePreset } from "../api/edge-types";
 import { api } from "../api/client";
 import type { LLMCatalog } from "../api/catalog-types";
 import type {
@@ -358,6 +361,12 @@ export function SetupRoute() {
     await refresh();
   };
 
+  const [keyboardChoice, setKeyboardChoice] = useState<EdgePreset>();
+  const savedKeyboard = settings?.ui?.edge_keyboard ?? defaultEdgeKeyboard;
+  const setupKeyboard = { ...savedKeyboard, preset: keyboardChoice ?? savedKeyboard.preset };
+  const keyboardControls = <EdgeKeyboardSettings setup value={setupKeyboard} disabled={locked || installationActive}
+    onChange={next => setKeyboardChoice(next.preset)} />;
+
   function patchLLM(patch: Partial<PublicSettings["llm"]>) {
     if (patch.local_capability_level !== undefined) capabilityChosen.current = true;
     setBackupChecked(false);
@@ -409,6 +418,7 @@ export function SetupRoute() {
     } else if (currentStep === "device") {
       await savePreferences({
         device_owner: settings.device.hsp_dispatch_owner,
+        edge_keyboard_preset: setupKeyboard.preset,
         handy_model: handyModel,
         ...(connectionKey.trim() ? { connection_key: connectionKey.trim() } : {}),
       });
@@ -422,7 +432,7 @@ export function SetupRoute() {
       await savePreferences({ llm: { ...settings.llm, retry_refusal_locally: backupChoice === true, ...(installed ? { model: installed } : {}) } });
     } else if (currentStep === "easy") {
       const installed = runtimeChoice === "managed" ? selectedCatalogModel?.installed_model_id : undefined;
-      await savePreferences({ llm: installed ? { ...settings.llm, model: installed } : settings.llm });
+        await savePreferences({ llm: installed ? { ...settings.llm, model: installed } : settings.llm, edge_keyboard_preset: setupKeyboard.preset });
       if (connectionKey.trim()) {
         await savePreferences({ device_owner: "cloud_rest", handy_model: handyModel, connection_key: connectionKey.trim() });
         setConnectionKey("");
@@ -656,6 +666,7 @@ export function SetupRoute() {
           {currentStep === "welcome" && <WelcomeStep locked={locked} settings={settings} patch={(patch) => setSettings({ ...settings, ...patch })} />}
           {currentStep === "welcome" && <SetupModeChoice mode={mode} setMode={changeMode} />}
           {currentStep === "easy" && <EasySetupStep
+            keyboardControls={keyboardControls}
             setup={setup}
             settings={settings}
             catalog={catalog}
@@ -713,6 +724,7 @@ export function SetupRoute() {
               if (mounted.current) setSettings((current) => current && { ...current, device: { ...current.device, configured_devices: saved.device.configured_devices, playback_devices: saved.device.playback_devices } });
             }).catch((error: unknown) => show(error instanceof Error ? translateKnown(error.message) : t("The device could not be changed."), "error"))}
           />}
+          {currentStep === "device" && keyboardControls}
           {(currentStep === "chat" || currentStep === "backup") && <SetupBackupOrChat
             backup={currentStep === "backup"}
             enabled={backupChoice}

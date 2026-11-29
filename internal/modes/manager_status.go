@@ -25,6 +25,9 @@ func (m *Manager) Status() Status {
 		if !m.edge.resumeAt.IsZero() {
 			snapshot.ResumeInSeconds = max(0, int((m.edge.resumeAt.Sub(m.options.Now())+time.Second-1)/time.Second))
 		}
+		if m.edge.remaining > 0 {
+			snapshot.ResumeInSeconds = int((m.edge.remaining + time.Second - 1) / time.Second)
+		}
 		edge = &snapshot
 	}
 	m.mu.Unlock()

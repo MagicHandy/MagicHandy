@@ -13,7 +13,7 @@ export function HandyTwoFront(props: DrawingProps) {
   const carriage = { "--viz-carriage-y": `${y(props.position)}px` } as CSSProperties;
   const digits = dotText(props.active ? String(Math.round(props.position)) : "--", 104, 138, 2.9);
   return (
-    <svg {...props.svgProps} viewBox="0 0 160 220" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+    <svg {...props.svgProps} data-travel-bottom={TRAVEL_BOTTOM} data-travel-top={TRAVEL_TOP} viewBox="0 0 160 220" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
       {!props.mini && <path className="viz-track" d={`M9 ${TRAVEL_TOP}V${TRAVEL_BOTTOM}`} />}
       {!props.mini && props.active && <path className="viz-stroke-range" d={`M6 ${y(props.max)}h6M9 ${y(props.max)}V${y(props.min)}M6 ${y(props.min)}h6`} />}
       <rect className="viz-body" x="64" y="10" width="76" height="200" rx="30" />

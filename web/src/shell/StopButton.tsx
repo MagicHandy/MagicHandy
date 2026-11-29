@@ -48,7 +48,7 @@ export function StopButton({ className = "", onStopped }: { className?: string; 
     if (sequence === undefined) return;
     if (lastStopSequence.current !== undefined && sequence !== lastStopSequence.current) {
       stopAllAudioPlayback();
-      window.dispatchEvent(new Event("magichandy:emergency-stop"));
+      window.dispatchEvent(new CustomEvent("magichandy:emergency-stop", { detail: { stopSequence: sequence } }));
     }
     lastStopSequence.current = sequence;
   }, [state?.stop_sequence]);
@@ -61,7 +61,9 @@ export function StopButton({ className = "", onStopped }: { className?: string; 
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const requestStop=()=>void stop();
+    window.addEventListener("magichandy:request-stop",requestStop);
+    return () => {window.removeEventListener("keydown", onKey);window.removeEventListener("magichandy:request-stop",requestStop);};
   }, [stop]);
 
   const button = (

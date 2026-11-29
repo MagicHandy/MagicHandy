@@ -737,6 +737,10 @@ only label for a control.
   the workspace, so content and the keyboard do not hide Stop. Chat stacks the
   conversation above the control cards.
 - Field rows stack whenever the field is narrower than 560px.
+- Keep the two Edge actions and pace controls in stable positions. Show the
+  commanded pace and name the destination of Return. At short heights, give
+  Stop its own space and allow the controls above it to scroll. Keep the
+  keyboard diagram inside the setup and Settings disclosures.
 
 ## Motion And Accessibility
 

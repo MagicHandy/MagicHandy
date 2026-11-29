@@ -124,6 +124,7 @@ func (s *Server) handleRemoteState(w http.ResponseWriter, r *http.Request) {
 	state := s.remoteState(r)
 	if !state.OtherAccount {
 		state.Session = s.remoteSession(r.Context(), remoteIdentity(r, clientIDFromRequest(r)))
+		s.addRemoteEdgeNote(&state)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"remote": state})
 }
@@ -288,6 +289,7 @@ func (s *Server) handleRemoteEvents(w http.ResponseWriter, r *http.Request) {
 		state.StopSequence, state.CanControl = s.stopSequence.Load(), true
 		if !state.OtherAccount {
 			state.Session = s.remoteSession(r.Context(), viewer)
+			s.addRemoteEdgeNote(&state)
 		}
 		if first || state.Revision != sent.Revision || state.Connected != sent.Connected || state.StopSequence != sent.StopSequence ||
 			!state.Session.Equal(sent.Session) {

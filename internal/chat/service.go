@@ -36,6 +36,7 @@ type Request struct {
 
 // Result is the validated chat turn outcome.
 type Result struct {
+	Edge             *EdgeInstruction `json:"-"`
 	Input            *llm.ChatRequest `json:"-"`
 	Response         AssistantResponse
 	Raw              string
@@ -88,6 +89,7 @@ func ValidateUserMessage(message string) (string, error) {
 // Prompt is the resolved behavior profile; Memories are the enabled memory
 // texts (empty when the memory switch is off; chat must work without them).
 type Service struct {
+	EdgeHold              *LiveEdgeContext
 	Provider              llm.Provider
 	Prompt                PromptSet
 	Model                 string
@@ -177,6 +179,13 @@ func (s Service) Complete(ctx context.Context, request Request, emit func(Stream
 	if s.Provider == nil {
 		return Result{}, errors.New("LLM provider is required")
 	}
+	if s.EdgeHold != nil && !s.EdgeHold.EntryOnly && !s.TrustedMotionInput {
+		return s.completeEdgeChat(ctx, request, emit)
+	}
+	return s.completeOrdinaryChat(ctx, request, emit)
+}
+
+func (s Service) completeOrdinaryChat(ctx context.Context, request Request, emit func(StreamEvent) error) (Result, error) {
 	userMessage, err := ValidateUserMessage(request.Message)
 	if err != nil {
 		return Result{}, err
@@ -488,6 +497,9 @@ func (s Service) parseAndValidateResponse(raw string, capabilities Capabilities,
 	if err != nil {
 		return AssistantResponse{}, err
 	}
+	if response.Motion != nil && matchesExplicitPatternPace(userMessage, *response.Motion, capabilities, s.MotionContext) {
+		response.Motion = &MotionCommand{Action: MotionActionTarget, SpeedPercent: response.Motion.SpeedPercent}
+	}
 	if err := s.normalizeAndValidateDynamicAction(&response, capabilities); err != nil {
 		return response, err
 	}
@@ -529,7 +541,7 @@ func (s Service) stripUnauthorizedMotion(
 	capabilities Capabilities,
 	userMessage string,
 ) bool {
-	if response.Motion == nil || s.TrustedMotionInput || s.authorizesHostedStart(*response.Motion, capabilities) ||
+	if response.Motion == nil || s.TrustedMotionInput || s.authorizesHostedStart(*response.Motion, capabilities) || s.authorizesEdgeReplacement(*response.Motion) ||
 		userAuthorizesMotionCommandForCapabilities(userMessage, *response.Motion, capabilities, s.MotionContext) ||
 		authorizesNamedContinuousStart(userMessage, *response.Motion, capabilities, s.MotionContext) {
 		return false

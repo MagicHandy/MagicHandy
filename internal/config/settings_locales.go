@@ -1,5 +1,7 @@
 package config
 
+import "fmt"
+
 const (
 	// LocaleEnglish is the default interface and prompt-catalog locale.
 	LocaleEnglish = "en"
@@ -37,10 +39,11 @@ var DefaultNotificationCategories = []string{
 
 // UISettings contains presentation preferences shared by every browser client.
 type UISettings struct {
-	Locale          string `json:"locale"`
-	Theme           string `json:"theme"`
-	SetupCompleted  bool   `json:"setup_completed"`
-	UpdateCheckMode string `json:"update_check_mode,omitempty"`
+	EdgeKeyboard    *EdgeKeyboardSettings `json:"edge_keyboard,omitempty"`
+	Locale          string                `json:"locale"`
+	Theme           string                `json:"theme"`
+	SetupCompleted  bool                  `json:"setup_completed"`
+	UpdateCheckMode string                `json:"update_check_mode,omitempty"`
 	// RuntimeUpdateMode is automatic when MagicHandy may install the llama.cpp
 	// runtime its release pins as soon as it starts; manual only notifies.
 	RuntimeUpdateMode      string   `json:"runtime_update_mode,omitempty"`
@@ -71,4 +74,35 @@ func PromptSetForLocale(locale string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+func validateUISettings(settings UISettings) error {
+	if settings.EdgeKeyboard != nil {
+		if err := settings.EdgeKeyboard.validate(); err != nil {
+			return err
+		}
+	}
+	if !oneOf(settings.Locale, LocaleEnglish, LocaleSpanish, LocalePortugueseBrazil, LocaleSimplifiedChinese, LocaleJapanese) {
+		return fmt.Errorf("unknown UI locale %q", settings.Locale)
+	}
+	if !IsSupportedUITheme(settings.Theme) {
+		return fmt.Errorf("unknown UI theme %q", settings.Theme)
+	}
+	if !oneOf(settings.UpdateCheckMode, UpdateCheckAutomatic, UpdateCheckManual) {
+		return fmt.Errorf("unknown update check mode %q", settings.UpdateCheckMode)
+	}
+	if !oneOf(settings.RuntimeUpdateMode, UpdateCheckAutomatic, UpdateCheckManual) {
+		return fmt.Errorf("unknown runtime update mode %q", settings.RuntimeUpdateMode)
+	}
+	seenCategories := make(map[string]struct{}, len(settings.NotificationCategories))
+	for _, category := range settings.NotificationCategories {
+		if !oneOf(category, NotificationCategoryApp, NotificationCategorySystem, NotificationCategoryLibrary, NotificationCategoryVoice, NotificationCategoryUpdates) {
+			return fmt.Errorf("unknown notification category %q", category)
+		}
+		if _, duplicate := seenCategories[category]; duplicate {
+			return fmt.Errorf("duplicate notification category %q", category)
+		}
+		seenCategories[category] = struct{}{}
+	}
+	return nil
 }

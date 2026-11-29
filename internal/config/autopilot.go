@@ -78,6 +78,7 @@ const (
 // pending model decisions, and playback acknowledgements are runtime state and
 // never belong in the settings document.
 type AutopilotSettings struct {
+	AllowEdgeControls     bool   `json:"allow_edge_controls"`
 	SpeechCadence         string `json:"speech_cadence"`
 	SpeechMinSeconds      int    `json:"speech_min_seconds"`
 	SpeechMaxSeconds      int    `json:"speech_max_seconds"`

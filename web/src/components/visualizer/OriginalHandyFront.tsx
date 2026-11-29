@@ -20,7 +20,7 @@ export function OriginalHandyFront(props: DrawingProps) {
     return (
       // The attachment sits left of the body, so the view is shifted to centre
       // the drawing (x 10–136) rather than the 160-wide frame.
-      <svg {...props.svgProps} viewBox="-7 0 160 220" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+      <svg {...props.svgProps} data-travel-bottom={TRAVEL_BOTTOM} data-travel-top={TRAVEL_TOP} viewBox="-7 0 160 220" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
         <path className="viz-body viz-body-mini" d={BODY} />
         <path className="viz-panel" d={PANEL} />
         <circle className="viz-device-led" cx="104" cy="140" r="11" />
@@ -32,7 +32,7 @@ export function OriginalHandyFront(props: DrawingProps) {
     );
   }
   return (
-    <svg {...props.svgProps} viewBox="0 0 160 220" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+    <svg {...props.svgProps} data-travel-bottom={TRAVEL_BOTTOM} data-travel-top={TRAVEL_TOP} viewBox="0 0 160 220" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
       <path className="viz-track" d={`M9 ${TRAVEL_TOP}V${TRAVEL_BOTTOM}`} />
       {props.active && <path className="viz-stroke-range" d={`M6 ${y(props.max)}h6M9 ${y(props.max)}V${y(props.min)}M6 ${y(props.min)}h6`} />}
       <defs>

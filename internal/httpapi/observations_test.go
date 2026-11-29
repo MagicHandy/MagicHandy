@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mapledaemon/MagicHandy/internal/motion"
 	"github.com/mapledaemon/MagicHandy/internal/transport"
 )
 
@@ -32,6 +33,68 @@ func serveObservationRequest(s *Server, path string) *httptest.ResponseRecorder 
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, withController(httptest.NewRequest(http.MethodGet, path, nil)))
 	return w
+}
+
+func TestPauseWakesViewersAndReplacesCachedPlayback(t *testing.T) {
+	for _, route := range []string{"/api/motion/pause", "/api/motion/edge?style=still"} {
+		t.Run(route, func(t *testing.T) {
+			fake := transport.NewFake()
+			s := newTestServerWithRuntime(t, Runtime{Transport: fake, MotionTransport: fake, MotionSimulated: true})
+			callMotion(t, s, http.MethodPost, "/api/motion/start", `{"pattern":"flow-full-sweeps","speed_percent":42}`)
+			first, second := s.observations.nextMotionChange(), s.observations.nextMotionChange()
+			playing := s.motionObservation(true)
+			if !playing["engine"].(motion.ActiveMotionState).Running {
+				t.Fatal("expected a running stream")
+			}
+			callMotion(t, s, http.MethodPost, route, "{}")
+			for _, viewer := range []<-chan struct{}{first, second} {
+				select {
+				case <-viewer:
+				default:
+					t.Fatal("viewer is waiting for another ordinary tick after Pause")
+				}
+			}
+			capture := s.motionObservation(true)
+			paused := capture["engine"].(motion.ActiveMotionState)
+			if !paused.Paused || paused.StrokePlayback != nil || capture["observation"].(observationStamp).Revision <= playing["observation"].(observationStamp).Revision {
+				t.Fatal("a viewer can still animate an old running capture", paused)
+			}
+			select {
+			case <-s.observations.nextMotionChange():
+				t.Fatal("a new subscriber immediately replays an old wake-up")
+			default:
+			}
+		})
+	}
+}
+
+func TestMotionStreamSharesConcurrentCapturesWithoutRepeatingTheNextTick(t *testing.T) {
+	s := newTestServer(t)
+	revision := func() uint64 {
+		return s.motionObservation(true)["observation"].(observationStamp).Revision
+	}
+	setCaptureAge := func(age time.Duration) {
+		s.observations.motionMu.Lock()
+		s.observations.motionCaptured = time.Now().Add(-age)
+		s.observations.motionMu.Unlock()
+	}
+	first := revision()
+	setCaptureAge(5 * time.Millisecond)
+	if got := revision(); got != first {
+		t.Fatal("nearby subscribers did not share a capture", first, got)
+	}
+	// A dispatch that ran 25 ms late precedes the next scheduled 125 ms
+	// tick by only 100 ms. Its frozen playback cursor cannot serve both.
+	setCaptureAge(motionEventInterval - 25*time.Millisecond)
+	second := revision()
+	if second <= first {
+		t.Fatal("the next stream tick repeated the earlier playback cursor", first, second)
+	}
+	setCaptureAge(5 * time.Millisecond)
+	s.stopSequence.Add(1)
+	if got := revision(); got <= second {
+		t.Fatal("a Stop inside the sharing window did not invalidate the old observation")
+	}
 }
 
 func TestSlowFullStateDoesNotBlockMotionObservationAndRetainsCaptureOrder(t *testing.T) {

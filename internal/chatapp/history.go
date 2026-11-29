@@ -38,21 +38,20 @@ func (w *Workspace) Observe(ctx context.Context, trackMood bool) (Observation, e
 	return state, err
 }
 
-// StopRecord contains the transcript metadata accepted after a completed Stop.
-type StopRecord struct {
+// ControlRecord contains the transcript metadata for a direct chat control.
+type ControlRecord struct {
 	SessionID   string
 	UserSeq     int64
 	ReplySeq    int64
 	Diagnostics chat.MessageDiagnostics
 }
 
-// RecordStoppedReply is best-effort history after physical Stop has completed
-// or timed out. It cannot dispatch motion or speech, and stale session IDs never
-// redirect the transcript into the new active chat.
-func (w *Workspace) RecordStoppedReply(requestedID, message, reply, clientID string, trackMood bool, diagnostics chat.MessageDiagnostics) (StopRecord, error) {
+// RecordControlReply appends best-effort history after Stop or reversible
+// Pause. A stale session ID cannot redirect the receipt into another chat.
+func (w *Workspace) RecordControlReply(requestedID, message, reply, clientID string, trackMood bool, diagnostics chat.MessageDiagnostics) (ControlRecord, error) {
 	w.lifecycleMu.Lock()
 	defer w.lifecycleMu.Unlock()
-	record := StopRecord{Diagnostics: diagnostics}
+	record := ControlRecord{Diagnostics: diagnostics}
 	activeID, err := w.resolveActive(context.Background(), requestedID)
 	if err != nil {
 		return record, err

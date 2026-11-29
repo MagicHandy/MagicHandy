@@ -48,11 +48,11 @@
   aspect-ratio: auto;
 }
 
-/* Moving parts ride a CSS transform so samples glide between updates. */
+/* Frame positions use the acknowledged command timeline and playback clock. */
 .viz-carriage {
-  transform: translateY(var(--viz-carriage-y, 0));
-  transition: transform 0.13s linear;
+  transform: translateY(var(--viz-frame-y, var(--viz-carriage-y, 0px)));
 }
+.visualizer[data-position-known="false"] .viz-carriage { visibility: hidden; }
 .viz-device-led { fill: var(--viz-state); }
 .viz-device-led-ring { fill: none; stroke: var(--viz-state); stroke-opacity: 0.35; stroke-width: 1; }
 .viz-marker { fill: var(--text); }

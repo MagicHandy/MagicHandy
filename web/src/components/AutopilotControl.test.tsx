@@ -281,10 +281,10 @@ describe("AutopilotControl", () => {
     expect(screen.getByText("Motion 13 s · Speech Off")).toBeInTheDocument();
   });
 
-  it("serializes rapid set-point edits and persists the final choice", async () => {
+  it("serializes timing edits without restoring a stale Edge permission", async () => {
     app.state = {
       modes: { mode: "autopilot" },
-      settings: { autopilot: autopilotPreferences },
+      settings: { autopilot: { ...autopilotPreferences, allow_edge_controls: true } },
     };
     let resolveFirst!: (value: { autopilot: typeof autopilotPreferences }) => void;
     saveAutopilotPreferences
@@ -296,6 +296,7 @@ describe("AutopilotControl", () => {
     fireEvent.change(slider, { target: { value: "4" } });
     fireEvent.change(slider, { target: { value: "7" } });
     expect(saveAutopilotPreferences).toHaveBeenCalledTimes(1);
+    expect(saveAutopilotPreferences.mock.calls[0][0]).not.toHaveProperty("allow_edge_controls");
 
     await act(async () => {
       resolveFirst({ autopilot: { ...autopilotPreferences, motion_change_level: 5 } });

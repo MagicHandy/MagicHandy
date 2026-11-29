@@ -114,7 +114,7 @@ func TestCloudRESTTransportReadsMotionStartupState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadMotionStartupState: %v", err)
 	}
-	if state.PositionWithinStrokePercent != 73 || state.PositionAbsolute != 75 || state.SpeedAbsolute != 0 ||
+	if !state.AbsoluteInMillimetres || state.PositionWithinStrokePercent != 73 || state.PositionAbsolute != 75 || state.SpeedAbsolute != 0 ||
 		state.StrokeMinPercent != 20 || state.StrokeMaxPercent != 80 ||
 		state.StrokeMinAbsolute != 20 || state.StrokeMaxAbsolute != 80 {
 		t.Fatalf("startup state = %+v", state)

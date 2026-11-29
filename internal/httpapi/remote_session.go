@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/mapledaemon/MagicHandy/internal/audit"
+	"github.com/mapledaemon/MagicHandy/internal/config"
 	"github.com/mapledaemon/MagicHandy/internal/modes"
 	"github.com/mapledaemon/MagicHandy/internal/remote"
 )
@@ -82,11 +83,15 @@ func (s *Server) remoteSession(ctx context.Context, viewer remote.Identity) *rem
 		session.Running, session.Paused = snapshot.Running, snapshot.Paused
 		// The same admission as the desktop's Edge button.
 		session.EdgeAllowed, session.EdgePhase, session.StillHold = snapshot.EdgeAllowed, snapshot.EdgePhase, snapshot.StillHold
+		session.TargetPace = snapshot.Target.SpeedPercent
+		if snapshot.Target.TempoOnly && snapshot.Tempo != nil {
+			session.TargetPace = int(snapshot.Tempo.LevelPercent)
+		}
 	}
 	if s.modes != nil {
 		if edge := s.modes.Status().EdgeHold; edge != nil {
 			session.Edge = &remote.EdgeHold{Active: edge.Active, Phase: edge.Phase, Automatic: edge.Automatic,
-				ResumeInSeconds: edge.ResumeInSeconds, Message: edge.Message}
+				ResumeInSeconds: edge.ResumeInSeconds, Message: edge.Message, ID: edge.ID, HoldingPace: edge.HoldingPace, PreviousPace: edge.PreviousPace, MinimumPace: edge.MinimumPace, MaximumPace: edge.MaximumPace, TempoOnly: edge.TempoOnly}
 		}
 	}
 	return session
@@ -94,6 +99,14 @@ func (s *Server) remoteSession(ctx context.Context, viewer remote.Identity) *rem
 
 func (s *Server) handleRemoteEdge(w http.ResponseWriter, r *http.Request) {
 	s.remoteEdge(w, r, false)
+}
+
+func (s *Server) addRemoteEdgeNote(state *remote.State) {
+	if state.Chat != nil && state.Session != nil && state.Session.Alive {
+		if n := s.modes.EdgeNote(state.Chat.SessionID); n != nil {
+			state.Session.EdgeNoteSeq = n.Seq
+		}
+	}
 }
 
 func (s *Server) handleRemoteEdgeResume(w http.ResponseWriter, r *http.Request) {
@@ -139,15 +152,27 @@ func (s *Server) remoteEdge(w http.ResponseWriter, r *http.Request, returning bo
 		writeError(w, http.StatusConflict, errRemoteNoSession)
 		return
 	}
-	_, err := s.edgeControl(r, returning)
+	operation := "motion"
+	var err error
+	if r.Method == http.MethodDelete {
+		operation = "chat"
+		err = s.clearEdgeNote(r)
+	} else if r.URL.Path == "/api/remote/edge/pace" {
+		_, err = s.adjustEdgePace(r)
+	} else {
+		_, err = s.edgeControl(r, returning)
+	}
 	outcome, status := "success", http.StatusOK
 	if err != nil {
 		outcome, status = "rejected", http.StatusConflict
 	}
-	s.recordAccessEvent(r.Context(), audit.Event{Kind: audit.CommandFinished, Outcome: outcome, Operation: "motion", HTTPStatus: status})
+	s.recordAccessEvent(r.Context(), audit.Event{Kind: audit.CommandFinished, Outcome: outcome, Operation: operation, HTTPStatus: status})
 	if err != nil {
 		writeError(w, status, err)
 		return
+	}
+	if returning {
+		s.prepareEdgePaces()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"session": s.remoteSession(r.Context(), sender)})
 }
@@ -156,8 +181,10 @@ func (s *Server) remoteEdge(w http.ResponseWriter, r *http.Request, returning bo
 // planning in flight are canceled without the Stop path; their own contexts and
 // plan guards reject late work. A canceled reply names Edge as its cause.
 func (s *Server) activateEdge(ctx context.Context) (modes.Status, error) {
+	defer s.prepareEdgePaces()
 	session, seq := s.edgeChatAnchor(ctx)
-	return s.modes.ActivateChatEdge(ctx, session, seq)
+	settings, _ := s.store.Snapshot()
+	return s.modes.ActivateScopedEdge(ctx, session, seq, edgeFeedbackEnabled(settings.LLM.ConversationSettings()) && edgePlannerUsesFeedback(settings.LLM) && settings.LLM.MotionGenerationMode != config.LLMMotionModeOff)
 }
 
 func (s *Server) interruptForEdge() {
@@ -165,8 +192,4 @@ func (s *Server) interruptForEdge() {
 	s.motionReview.invalidate()
 	s.cloudRequests.invalidate()
 	s.autopilotHold.release()
-}
-
-func (s *Server) resumeEdge(ctx context.Context) (modes.Status, error) {
-	return s.modes.ResumeEdge(ctx)
 }

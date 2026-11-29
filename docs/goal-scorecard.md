@@ -1,5 +1,67 @@
 # Goal Scorecard
 
+## 2026-11-28 — Live Edge controls and desktop shortcuts
+
+Matched Windows amd64 builds used Go 1.26.11, `CGO_ENABLED=0`,
+`-buildvcs=false -trimpath` and `-ldflags "-s -w"`. Sizes in bytes include the
+embedded frontend. The keyboard diagram loads with setup or Settings.
+
+| Measurement | Windows alpha.92 | Live Edge controls |
+| --- | ---: | ---: |
+| Stripped executable | 25,814,016 | 26,075,136 |
+| Main JavaScript, raw / gzip | 838,381 / 226,286 | 857,422 / 232,607 |
+| Main CSS, raw / gzip | 196,888 / 33,993 | 199,835 / 34,511 |
+
+The current column includes the Now Playing clock and the peer-review fixes.
+[Edge controls and Now Playing review](edge-and-now-playing-review-2026-11-28.md)
+
+Signed-in GPT-6.1 Terra at Advanced with reasoning passed all eighteen steps
+in each of Dynamic, Pattern Library, Layered and Creative v2 on a simulated
+Handy in three runs. A conversational request for stillness used one completion.
+Direct Pause and Stop each used zero. A
+separate replay restored 64 earlier messages from the same chat. A current
+pace adjustment increased the hold from 20% to 25%, a partial correction
+kept it at 25%, and an explicit Return eventually restored 80%. The selected
+planner also honored a next-only instruction of 76 seconds and a 24% return.
+The setup-selected local Gemma 4 E4B (Simple) and 12B (Intermediate) each
+passed three ordinary-chat and Stop checks through the pinned b11533 runner.
+
+Separate button trials used Faster, Faster, then Gentler on the same moving
+hold. Times measure the HTTP response after the press on the simulator.
+
+| Setup model | Commanded paces | Three press latencies |
+| --- | --- | --- |
+| Gemma 4 E4B, Simple | 20 → 22 → 25 → 23% | 270–411 ms on demand |
+| Gemma 4 12B, Intermediate | 20 → 21 → 22 → 21% | 327–427 ms on demand |
+| GPT-6.1 Terra, Advanced with reasoning | 20 → 23 → 26 → 23% | 1–2 ms with both alternatives ready |
+
+An earlier E4B trial chose 45% from 20% in one tap. The button contract now
+exposes a relative nudge range and validates the direction and magnitude before
+dispatch. After three consecutive Gentler presses and Stop, the next new
+entry was 19% on both local models and 18% with Terra. A separate application
+restart test used a single requested change from 20% to 15%. The same saved
+chat then entered at 17% and a different chat entered at 20%. Speculative
+choices and interrupted requests produced no stored feedback.
+
+The live Advanced chat suite exercised the exact messages “Edge now” and
+“Pause”. Pause kept the Emergency Stop sequence and its resume destination.
+With the optional Autopilot permission enabled, Terra separately chose both
+buttons on an already running simulator and correctly attributed each hold to
+Autopilot on readback. With permission off, the choices are absent from the
+model request. Browser and component checks cover automatic hotkeys, text
+entry, shortcut recording, native Stop activation and hands-free listening.
+
+The curves compiled by the shared engine retained their 25–75% travel during
+the 20%, 25% and 42% hold tests. Their four-stroke periods measured 4.456,
+3.752 and 2.392 seconds respectively. An earlier build acknowledged the
+42% request and commanded 21%. The entry fit now applies at entry and an
+explicit adjustment uses the shared engine's normal pace limits. A desktop
+browser replay exercised both keyboard presets and both setup paths. Stop
+remained visible at 1200 × 680, 1024 × 490, 390 × 700 and 320 × 568. These
+measurements describe simulated commands. Physical activation and comfort
+still require device feedback.
+[Control behavior](ui-design.md#holding-control) · [Model contract](decisions/0076-edge-feedback-in-the-planning-role.md)
+
 ## 2026-11-27 — Saved-chat recall and worker lifecycle review
 
 With Go 1.26.11 on Windows amd64, the stripped core grew from 25,788,416

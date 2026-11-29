@@ -135,7 +135,9 @@
   .remote-chat-form .chat-compose-row textarea { font-size: 16px; }
   .remote-safety { padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); }
   .remote-safety > span { display: none; }
-  .remote-safety-actions { width: 100%; }
+  .remote-safety-actions { width:100%;display:grid;grid-template-columns:minmax(0,1fr);gap:6px; }
+  .remote-safety .remote-edge { width:100%;max-height:40dvh;overflow-y:auto; }
+  .remote-safety .edge-actions button,.remote-safety .edge-return {min-height:44px;}
   .remote-safety .remote-edge { flex: 1 1 0; width: auto; }
   .remote-safety .remote-stop { flex: 1 1 0; width: 100%; }
 }

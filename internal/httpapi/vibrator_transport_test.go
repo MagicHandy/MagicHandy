@@ -25,7 +25,9 @@ func newVibratorTestServer(t *testing.T, playback ...string) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := newTestServerWithRuntime(t, Runtime{IntifaceSimulatorAddress: sim.Address()})
+	// Vibration fixtures supply their own chat responses. Install a provider
+	// before activation so a managed model cannot preload concurrently.
+	server := newTestServerWithRuntime(t, Runtime{IntifaceSimulatorAddress: sim.Address(), LLMProvider: &scriptedLLMProvider{}})
 	t.Cleanup(func() {
 		server.Close()
 		_ = sim.Close()

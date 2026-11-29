@@ -83,7 +83,8 @@ function voiceInputText(requirement: SetupRequirement): string {
   return t("The speech recognition installer is not included in this installation.");
 }
 
-export function EasySetupStep({ setup, settings, catalog, voiceChoice, voiceInput, connectionKey, locked, qwenReference, aiSetup, useLocalAI, chatEnabled, setChatVoice, setVoiceOutput, setVoiceChoice, setVoiceInput, setConnectionKey }: {
+export function EasySetupStep({ setup, settings, catalog, voiceChoice, voiceInput, connectionKey, locked, qwenReference, aiSetup, keyboardControls,useLocalAI, chatEnabled, setChatVoice, setVoiceOutput, setVoiceChoice, setVoiceInput, setConnectionKey }: {
+  keyboardControls?:ReactNode;
   setup: SetupStatus;
   settings: PublicSettings;
   catalog: LLMCatalog | null;
@@ -187,6 +188,7 @@ export function EasySetupStep({ setup, settings, catalog, voiceChoice, voiceInpu
         </div>
       </section>
 
+      {keyboardControls}
       <p className={shortOfSpace ? "form-status form-status-error" : "hint-block"} role={shortOfSpace ? "alert" : undefined}>{spaceMessage}</p>
     </div>
   );

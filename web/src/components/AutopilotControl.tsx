@@ -377,7 +377,11 @@ function AutopilotPreferences({
       let requested: AutopilotSettings | null = next;
       while (requested) {
         queuedSaveRef.current = null;
-        const response = await api.saveAutopilotPreferences(requested);
+        // Only General settings edits Edge permission. A queued timing change
+        // may still carry the snapshot from before the user revoked it.
+        const timing = { ...requested };
+        delete timing.allow_edge_controls;
+        const response = await api.saveAutopilotPreferences(timing);
         const queued = queuedSaveRef.current;
         if (!queued) {
           draftRef.current = response.autopilot;

@@ -79,6 +79,10 @@ type Options struct {
 	EdgeAdmitted func()
 	EdgeApplied  func(context.Context, EdgeInput)
 	EdgePlanned  func(context.Context, EdgeInput, EdgeDecision)
+	// EdgePaceHistory reads bounded same-chat feedback for a fresh entry.
+	EdgePaceHistory    func(context.Context, string, bool) (string, []motion.EdgePaceSample)
+	EdgePaceApplied    func(string, bool, motion.EdgePaceSample)
+	ApplyAutopilotEdge func(context.Context, string, string, uint64) error
 	// DecideSpeech runs the independent autonomous speech contract.
 	DecideSpeech DecideFunc
 	// CanAnnounce is false while autonomous speech would deepen a TTS backlog.
@@ -148,6 +152,8 @@ type Manager struct {
 	freestyle     freestyleState
 	events        modeEventState
 	edge          *edgeState
+	edgeSession   string
+	nextEdgeNote  *EdgeNote
 }
 
 // NewManager creates an idle mode manager.
@@ -368,6 +374,10 @@ func (m *Manager) startNextSegment(ctx context.Context, mode string, reason stri
 		return
 	}
 	m.recordPlanningOutcome(choice, generation)
+	if choice.edgeAction != "" {
+		m.backoff(mode, generation, "start_waiting_for_model", ErrEdgeChanged)
+		return
+	}
 	if !choice.segment.hasContent() {
 		detail := "model did not provide a startable motion target"
 		if note := strings.TrimSpace(choice.note); note != "" {

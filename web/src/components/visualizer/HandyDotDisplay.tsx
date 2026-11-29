@@ -48,7 +48,7 @@ function DotColumn({ props, column, radius }: { props: DrawingProps; column: Col
   return <>
     <g className="viz-track">{dots.map((d) => d.kind === "off" && <circle key={`${d.x},${d.y}`} cx={d.x} cy={d.y} r={radius} />)}</g>
     <g className="viz-stroke-range">{dots.map((d) => d.kind === "range" && <circle key={`${d.x},${d.y}`} cx={d.x} cy={d.y} r={radius} />)}</g>
-    <g className="viz-carriage" style={carriage}>
+    <g className="viz-carriage" data-travel-bottom={top + (rows - 1) * pitch} data-travel-top={top} style={carriage}>
       {props.active && Array.from({ length: columns }, (_, col) => <circle key={col} cx={left + col * pitch} cy={0} r={radius} />)}
     </g>
   </>;
@@ -65,7 +65,7 @@ export function HandyDotDisplay(props: DrawingProps) {
     );
   }
   const digits = props.active ? String(Math.round(props.position)) : "--";
-  const millimetres = props.active ? String(Math.round((props.position / 100) * props.travelMillimetres)) : "";
+  const millimetres = props.active ? String(props.millimetres) : "";
   const big = dotText(digits, 80, 9.5, digits.length > 2 ? 3.6 : 4.4);
   const small = dotText(millimetres, 80, 46.5, 2.4);
   const bigRadius = digits.length > 2 ? 1.35 : 1.6;

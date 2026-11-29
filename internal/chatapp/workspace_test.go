@@ -211,14 +211,14 @@ func TestTurnAdmissionInvalidatedDuringStorageRead(t *testing.T) {
 func TestStopHistoryPreservesSessionAndObservation(t *testing.T) {
 	w, log, session := testWorkspace(t, nil)
 	diagnostics := chat.MessageDiagnostics{Source: "deterministic_stop"}
-	stale, err := w.RecordStoppedReply("stale-session", "stop", "Stopped.", "client", false, diagnostics)
+	stale, err := w.RecordControlReply("stale-session", "stop", "Stopped.", "client", false, diagnostics)
 	if err == nil || stale.SessionID != "" {
 		t.Fatalf("stale stop history = %+v, %v", stale, err)
 	}
 	if seq, _ := log.LatestSeqSession(session); seq != 0 {
 		t.Fatal("stale Stop wrote to the current chat")
 	}
-	record, err := w.RecordStoppedReply(session, "stop", "Stopped.", "client", false, diagnostics)
+	record, err := w.RecordControlReply(session, "stop", "Stopped.", "client", false, diagnostics)
 	if err != nil || record.UserSeq <= 0 || record.ReplySeq <= record.UserSeq {
 		t.Fatalf("stop record = %+v, %v", record, err)
 	}

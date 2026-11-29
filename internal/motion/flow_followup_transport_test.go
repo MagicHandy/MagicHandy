@@ -108,7 +108,7 @@ func TestLayeredStopDuringExpensiveEdgeJoinCannotResume(t *testing.T) {
 	engine.startedAt, engine.nextSampleMillis = time.Unix(0, 0), at
 	engine.runCtx, engine.cancel = runCtx, cancel
 	planned := make(chan error, 1)
-	go func() { planned <- engine.retarget(1, hold, "edge") }()
+	go func() { planned <- engine.retarget(t.Context(), 1, hold, "edge") }()
 	<-entered
 	stopped := make(chan error, 1)
 	attempted := make(chan struct{})

@@ -42,6 +42,7 @@ export interface MotionSettings {
 
 
 export interface AutopilotSettings {
+  allow_edge_controls?: boolean;
   speech_cadence: "off" | "quiet" | "natural" | "talkative" | "custom" | string;
   speech_min_seconds: number;
   speech_max_seconds: number;
@@ -85,7 +86,18 @@ export interface MotionPaceSummary {
   limiters?: Array<"device_velocity" | "acceleration" | "jerk" | "reversal_spacing" | "curve_geometry" | string>;
 }
 
+export interface StrokePlayback {
+  at_ms: number;
+  /** Ordered [stream milliseconds, semantic percent] from accepted position commands. */
+  points: [number, number][];
+}
+
 export interface EngineSnapshot {
+  stream_id?: string;
+  started_at?: string;
+  stroke_playback?: StrokePlayback;
+  stroke_direction_transition?: boolean;
+  stroke_calibration_mm?: Record<string, [number, number]>;
   edge_allowed?: boolean;
   edge_phase?: string;
   still_hold?: boolean;
@@ -146,6 +158,7 @@ export interface BackendObservation {
 
 export interface MotionInfo {
   observation?: BackendObservation;
+  stop_sequence?: number;
   available: boolean;
   error?: string;
   engine?: EngineSnapshot;
@@ -550,14 +563,7 @@ export interface LLMMotionCapabilities {
 }
 
 export interface ModesStatus {
-  edge_hold?: {
-    active: boolean;
-    phase: "applying" | "planning" | "holding" | "failed";
-    automatic: boolean;
-    resume_at?: string;
-    resume_in_seconds?: number;
-    message?: string;
-  };
+  edge_hold?: import("./edge-types").EdgeHoldView;
   running?: boolean;
   mode?: string;
   active_mode?: string;
@@ -1108,6 +1114,7 @@ export interface PublicSettings {
     runtime_update_mode?: "automatic" | "manual" | string;
     notification_categories?: NotificationCategory[];
     show_remote_navigation?: boolean;
+    edge_keyboard?: import("./edge-types").EdgeKeyboardSettings;
   };
   media?: MediaSettingsPayload;
   device: import("./coyote-types").PublicDeviceSettings;
@@ -1357,6 +1364,7 @@ export interface SettingsUpdate {
     runtime_update_mode?: "automatic" | "manual" | string;
     notification_categories: NotificationCategory[];
     show_remote_navigation?: boolean;
+    edge_keyboard?: import("./edge-types").EdgeKeyboardSettings;
   };
   media: MediaSettingsPayload;
   device: import("./coyote-types").DeviceSettingsUpdate;
@@ -1433,7 +1441,7 @@ export interface AppState {
   memory?: MemoryState | Record<string, unknown>;
   llm?: Record<string, unknown>;
   voice?: VoiceState;
-  chat?: { available?: boolean; latest_seq?: number; revision?: number; active_session_id?: string; current_mood?: AssistantMood | "" };
+  chat?: { available?: boolean; latest_seq?: number; revision?: number; active_session_id?: string; current_mood?: AssistantMood | ""; next_edge_note_seq?: number };
   library?: LibrarySummary;
   media?: MediaSummary;
   transport?: Record<string, unknown>;

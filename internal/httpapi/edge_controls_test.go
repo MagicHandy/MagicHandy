@@ -193,6 +193,44 @@ func TestStillEdgeRemoteRequiresExplicitReturnAndStopWins(t *testing.T) {
 	}
 }
 
+func TestTempoEdgeNudgesRetainTheSavedMotorPlan(t *testing.T) {
+	s, _ := newAutoblowTestServer(t)
+	playOnly(t, s, config.DeviceVacuGlide)
+	saveVacuGlideToken(t, s)
+	connectVacuGlide(t, s)
+	if code, body := tempoRequest(t, s, `{"tempo":{"mode":"steady","level_percent":64}}`); code != http.StatusOK {
+		t.Fatalf("start tempo: %d %s", code, body)
+	}
+	waitUntil(t, "a running motor level", func() bool {
+		state := s.currentMotionEngine().Snapshot()
+		return state.Tempo != nil && state.Tempo.LevelPercent > 20
+	})
+	status, err := s.modes.ActivateScopedEdge(t.Context(), "tempo", 1, true)
+	if err != nil || status.EdgeHold == nil || !status.EdgeHold.TempoOnly {
+		t.Fatal(status, err)
+	}
+	id, before := status.EdgeHold.ID, status.EdgeHold.HoldingPace
+	_, turn, err := s.modes.BeginEdgePace(t.Context(), id, "tempo", true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.modes.ApplyEdgeChat(t.Context(), turn, "tune", before+5, nil, nil)
+	s.modes.EndEdgePace(turn)
+	status = s.modes.Status()
+	target := s.currentMotionEngine().Snapshot().Target
+	if err != nil || target.Tempo == nil || target.Flow != nil || target.Tempo.LevelPercent != before+5 || status.EdgeHold.HoldingPace != before+5 {
+		t.Fatal(target, err)
+	}
+	if _, err = s.modes.ResumeEdgeFor(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	target = s.currentMotionEngine().Snapshot().Target
+	if target.Tempo == nil || target.Tempo.LevelPercent != 64 || !target.TempoOnly {
+		t.Fatal(target)
+	}
+	stopMotion(t, s)
+}
+
 func TestPausedMovingEdgeRejectsStaleDesktopPress(t *testing.T) {
 	s := newTestServer(t)
 	for _, step := range []struct{ path, body string }{

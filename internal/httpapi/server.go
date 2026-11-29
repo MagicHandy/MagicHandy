@@ -132,6 +132,7 @@ type Server struct {
 	hostedRequests    hostedRequestLanes
 	cloudPlanning     cloudPlanningRuntime
 	motionReview      motionReviewRuntime
+	edgePaces         edgePaceCache
 	llmAutoloadMu     sync.Mutex
 	llmAutoloadCancel context.CancelFunc
 	llmAutoloadWG     sync.WaitGroup

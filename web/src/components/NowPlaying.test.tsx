@@ -1,5 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { engineStateLabel } from "./diagnostics-report";
 import type { AppState } from "../api/types";
 import { NowPlayingCard, NowPlayingPill } from "./NowPlaying";
@@ -16,7 +16,7 @@ vi.mock("../state/app-state", () => ({
 }));
 vi.mock("../devices/runtime", () => ({ useDeviceWatch: () => undefined, useDeviceContext: () => app.ctx }));
 vi.mock("./StartupRecoveryNotice", () => ({ StartupRecoveryNotice: () => null }));
-vi.mock("./MotionVisualizer", () => ({ MotionVisualizer: () => <div role="img" aria-label="Device drawing" /> }));
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function tempoRun() {
   app.state = { settings: { device: { configured_devices: ["vacuglide"], playback_devices: ["vacuglide"] } }, modes: { mode: "autopilot" } };
@@ -38,7 +38,7 @@ describe("Now playing", () => {
     expect(screen.getByRole("meter", { name: "Tempo: 48%" })).toHaveAttribute("value", "48");
     expect(screen.getByRole("img", { name: "Tempo over the next 8 seconds" })).toBeInTheDocument();
     expect(screen.getByText("Motor 49% sent · stroke +1 · cloud 84 ms")).toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: "Device drawing" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /^Motion / })).not.toBeInTheDocument();
     expect(screen.getByText("04:12")).toBeInTheDocument();
   });
 
@@ -51,11 +51,21 @@ describe("Now playing", () => {
     render(<NowPlayingCard />);
     expect(screen.getByText("From chat")).toBeInTheDocument();
     expect(screen.getByRole("meter", { name: "Pace: 62%" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Device drawing" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /^Motion / })).toBeInTheDocument();
     const devices = screen.getByRole("list", { name: "In this run" });
     expect(within(devices).getByText("follows the pace")).toBeInTheDocument();
+    expect(within(devices).getByText("60%")).toBeInTheDocument();
     expect(within(devices).getByText("motor at 52%")).toBeInTheDocument();
     expect(within(devices).getByText("40%")).toBeInTheDocument();
+  });
+
+  it("omits stroke artwork after the last position device retires from a mixed run", () => {
+    app.state = { settings: { device: { playback_devices: ["handy", "coyote"] } } };
+    app.motion = { available: true, engine: { running: true, target: { speed_percent: 50 },
+      linked_session: { status: "degraded", retired_devices: ["handy"] } } };
+    render(<NowPlayingCard />);
+    expect(screen.queryByRole("img", { name: /^Motion / })).not.toBeInTheDocument();
+    expect(screen.getByText("Unavailable")).toBeInTheDocument();
   });
 
   it.each([[true, "Idle", "idle"], [false, "Unavailable", "unavailable"]] as const)("agrees with diagnostics when readiness is %s and the engine is absent", (available, label, phase) => {
@@ -83,7 +93,7 @@ describe("Now playing", () => {
     render(<NowPlayingCard />);
     expect(screen.getByText("Waves")).toBeInTheDocument();
     expect(screen.getByRole("meter", { name: "Vibration: 60%" })).toHaveAttribute("value", "60");
-    expect(screen.queryByRole("img", { name: "Device drawing" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /^Motion / })).not.toBeInTheDocument();
     expect(screen.getByText("Last commands sent to Intiface, not measured vibration.")).toBeInTheDocument();
   });
 
@@ -121,11 +131,43 @@ describe("Now playing", () => {
     expect(screen.queryByText("Autopilot is choosing")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["queued", "Edge requested"],
+    ["slowing", "Slowing"],
+    ["holding", "Edge hold"],
+  ])("shows the backend's %s handoff phase in Now playing", (phase, label) => {
+    app.motion = { available: true, engine: { running: true, edge_phase: phase, target: { source: "edge", tempo_only: true }, tempo: { mode: "steady", level_percent: 10 } } };
+    render(<NowPlayingCard />);
+    expect(screen.getByText(label)).toBeInTheDocument();
+    if (phase !== "holding") expect(screen.queryByText("Edge hold")).not.toBeInTheDocument();
+  });
+
   it("keeps position status for an Ultra with a vibrator", () => {
     app.state = { settings: { device: { playback_devices: ["autoblow", "vibrator"] } } };
     app.motion = { available: true, engine: { running: true, target: { speed_percent: 60 } } };
     render(<NowPlayingCard />);
     expect(screen.getByRole("meter", { name: "Pace: 60%" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Device drawing" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /^Motion / })).toBeInTheDocument();
+  });
+
+  it("reads linked positions at the same display time as the drawing and leaves motor levels alone", () => {
+    let now = 0;
+    let frame: FrameRequestCallback | undefined;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => { frame = fn; return 1; });
+    vi.stubGlobal("cancelAnimationFrame", () => { frame = undefined; });
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    app.state = { settings: { device: { playback_devices: ["handy", "autoblow", "vibrator"] } } };
+    app.ctx = { intiface: { vibrator: { motors: [{ level_percent: 37 }] } } };
+    app.motion = { available: true, engine: { running: true, current_sample: { position_percent: 20 },
+      settings: { stroke_min_percent: 10, stroke_max_percent: 90, reverse_direction: true },
+      stroke_playback: { at_ms: 0, points: [[0, 20], [100, 80]] } } };
+    const view = render(<NowPlayingCard />);
+    act(() => { now = 100; frame?.(now); });
+    const devices = within(screen.getByRole("list", { name: "In this run" }));
+    expect(devices.getAllByText("26%")).toHaveLength(2);
+    expect(devices.getByText("37%")).toBeVisible();
+    expect(view.container.querySelector(".viz-device")).toHaveAttribute("data-position", "26");
+    expect(screen.getByRole("img", { name: /commanded position estimate 26 percent/ })).toBeVisible();
   });
 });
