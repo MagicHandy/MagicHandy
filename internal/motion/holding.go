@@ -18,9 +18,16 @@ func (s ActiveMotionState) AllowsMovingHold() bool {
 		s.Target.MediaID == "" && s.Target.ProgramID == ""
 }
 
+// AllowsStillHold includes an already admitted Pause while the transport
+// confirms it. The visible StillHold flag remains an acknowledged state.
+func (s ActiveMotionState) AllowsStillHold() bool {
+	return s.AllowsMovingHold() || s.StillHold || s.stillHoldPending
+}
+
 func (e *Engine) addEdgeSnapshotLocked(state *ActiveMotionState, playback int64) {
 	state.EdgeAllowed = state.AllowsMovingHold()
 	state.StillHold = e.paused && e.stillHold
+	state.stillHoldPending = e.stillHoldPending
 	if state.EdgeAllowed && state.Target.Source == "edge" {
 		state.EdgePhase = e.holdingPhaseLocked(playback)
 	}

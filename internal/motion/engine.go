@@ -62,6 +62,7 @@ type Engine struct {
 	tempoOutput        bool
 	linearStartPending bool
 	stillHold          bool
+	stillHoldPending   bool
 	edgeFrameAccepted  bool
 	edgeHandoffMillis  int64
 	mu                 sync.Mutex
@@ -131,9 +132,10 @@ type Engine struct {
 // CurrentSample follows the playback clock; LastSample is the accepted
 // transport-buffer tail and may be ahead of playback.
 type ActiveMotionState struct {
-	EdgeAllowed                bool                           `json:"edge_allowed,omitempty"`
-	EdgePhase                  string                         `json:"edge_phase,omitempty"`
-	StillHold                  bool                           `json:"still_hold,omitempty"`
+	EdgeAllowed                bool   `json:"edge_allowed,omitempty"`
+	EdgePhase                  string `json:"edge_phase,omitempty"`
+	StillHold                  bool   `json:"still_hold,omitempty"`
+	stillHoldPending           bool
 	PreviousFlowSpeedPercent   int                            `json:"-"`
 	LinkedSession              *transport.LinkedSessionStatus `json:"linked_session,omitempty"`
 	Running                    bool                           `json:"running"`
@@ -464,6 +466,7 @@ func (e *Engine) pause(ctx context.Context, reason, planID string) (ActiveMotion
 	e.pausedTempo, e.pausedTempoMillis = e.tempo, played
 	e.runMillisAccum += played
 	pauseAdmission := e.stopGeneration
+	e.stillHoldPending = planID != ""
 	e.stopBarriers++
 	cancel, done, _ := e.stopLoopLocked()
 	e.mu.Unlock()
@@ -485,6 +488,7 @@ func (e *Engine) pause(ctx context.Context, reason, planID string) (ActiveMotion
 	// The loop is dead either way, so the engine is paused even if the
 	// transport stop errored; the error stays visible in the snapshot.
 	e.mu.Lock()
+	e.stillHoldPending = false
 	if e.stopGeneration == pauseAdmission {
 		e.paused = true
 		e.stillHold = planID != "" && err == nil

@@ -86,7 +86,7 @@ func (s *Server) stillEdge(ctx context.Context, returning bool) (modes.Status, e
 }
 
 func (s *Server) pauseStillEdge(ctx context.Context, engine *motion.Engine, before motion.ActiveMotionState, ticket *modes.EdgeTurn, interruptReply bool) (modes.Status, error) {
-	if !before.AllowsMovingHold() && !before.StillHold {
+	if !before.AllowsStillHold() {
 		return modes.Status{}, motion.ErrEdgeUnavailable
 	}
 	session, seq := s.edgeChatAnchor(ctx)

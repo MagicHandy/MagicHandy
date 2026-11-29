@@ -29,8 +29,10 @@ Private session data was used only for the maintainer's local replay.
   admitted operation now keeps a bounded lifetime tied to the controller
   and stream. A pending model edit checks cancellation under the engine's
   plan lock. A newer manual edit, controller takeover, chat switch or Stop
-  still takes precedence. Reaffirming an Autopilot-authored Pause preserves
-  its authorship and original Return destination.
+  still takes precedence. Two exact Pauses that arrive before the first
+  device acknowledgement now produce a single device operation. Both
+  retain the reversible hold. Reaffirming an Autopilot-authored Pause
+  preserves its authorship and original Return destination.
 - A queued change to Autopilot timing previously resent a stale value for
   its Edge permission. Timing saves now omit that field. Keyboard tests
   cover Num Lock off in selectors and radio groups, native button activation,
@@ -48,10 +50,12 @@ Private session data was used only for the maintainer's local replay.
   holding pace and its latest applied feedback. Narrowing live limits also
   updates the pace range and the Return destination shown by the controls.
 
-Signed-in Terra completed 144 of 144 steps across two runs of the four
-motion modes. Exact Pause took under 1 ms in three modes and 6 ms in Layered.
-Conversational requests for stillness took 2.35–2.58 s and one completion.
-These timings cover the app's chat handler and simulated device receipts.
+Signed-in Terra completed 216 of 216 steps across three runs of the four
+motion modes. In the closing run, exact Pause took 1–7 ms with zero model
+calls. Conversational requests for stillness took 2.04–2.78 s and one
+completion. These timings cover the app's chat handler and simulated
+device receipts. Both local Gemmas also passed their three ordinary-chat
+and Stop cases.
 
 ## Now Playing
 

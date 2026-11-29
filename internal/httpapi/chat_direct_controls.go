@@ -24,8 +24,7 @@ func (s *Server) usesReversibleChatPause(settings config.Settings, body chatStre
 	if engine == nil {
 		return false
 	}
-	state := engine.Snapshot()
-	return state.StillHold || state.AllowsMovingHold()
+	return engine.Snapshot().AllowsStillHold()
 }
 
 func (s *Server) handleChatPauseFastPath(w http.ResponseWriter, r *http.Request, body chatStreamRequest, settings config.LLMSettings) {
@@ -75,7 +74,7 @@ func (s *Server) pauseChatStream(r *http.Request, engine *motion.Engine, stream 
 	defer detach()
 	initial := engine.Snapshot()
 	if r.Context().Err() != nil || ctx.Err() != nil || s.stopSequence.Load() != stop || s.currentMotionEngine() != engine ||
-		stream == "" || initial.StreamID != stream || (!initial.StillHold && !initial.AllowsMovingHold()) {
+		stream == "" || initial.StreamID != stream || !initial.AllowsStillHold() {
 		return initial, modes.ErrEdgeChanged
 	}
 	// A model edit already committed to this stream is part of the destination.

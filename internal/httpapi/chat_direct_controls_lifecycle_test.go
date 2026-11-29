@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,7 +40,7 @@ func TestAdmittedChatPauseRaces(t *testing.T) {
 			defer release(false)
 			ctx, disconnect := context.WithCancel(t.Context())
 			defer disconnect()
-			response := startDirectPauseRequest(ctx, s)
+			response := startDirectPauseRequest(ctx, s, "0")
 			waitForChatPauseIntent(t, s)
 			changeWhilePauseWaits(turnCtx, t, s, scenario, disconnect)
 			release(false)
@@ -120,12 +121,12 @@ func checkChatPauseRace(turnCtx context.Context, t *testing.T, s *Server, scenar
 	}
 }
 
-func startDirectPauseRequest(ctx context.Context, s *Server) <-chan *httptest.ResponseRecorder {
+func startDirectPauseRequest(ctx context.Context, s *Server, epoch string) <-chan *httptest.ResponseRecorder {
 	result := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		req := withController(httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/chat/stream", strings.NewReader(`{"message":"Pause"}`)))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(stopSequenceHeader, "0")
+		req.Header.Set(stopSequenceHeader, epoch)
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, req)
 		result <- w
@@ -150,13 +151,75 @@ func TestChatPauseAfterAnOlderTargetCommitted(t *testing.T) {
 	if _, err := engine.ApplyTarget(oldTurn, target, "chat_target"); err != nil {
 		t.Fatal(err)
 	}
-	assertDirectPauseReceipt(t, <-startDirectPauseRequest(t.Context(), s))
+	assertDirectPauseReceipt(t, <-startDirectPauseRequest(t.Context(), s, "0"))
 	if !engine.Snapshot().StillHold || oldTurn.Err() == nil {
 		t.Fatal("the earlier committed edit kept running")
 	}
 	w := personalizationRequest(t, s, http.MethodPost, "/api/motion/edge/resume?style=still", "{}")
 	if w.Code != http.StatusOK || engine.Snapshot().Target.SpeedPercent != target.SpeedPercent {
 		t.Fatal("Return lost the accepted chat target", w.Code, engine.Snapshot().Target)
+	}
+}
+
+func TestDuplicateChatPauseWhileDeviceAcknowledgementIsPending(t *testing.T) {
+	owner := &blockingStopTransport{Fake: transport.NewFake(), started: make(chan struct{}), release: make(chan struct{})}
+	s := newTestServerWithRuntime(t, Runtime{Transport: owner, MotionTransport: owner})
+	saveSettings(t, s.store, func(c config.Settings) config.Settings {
+		c.LLM.LocalCapabilityLevel = config.ModelCapabilityAdvanced
+		c.LLM.LlamaCPPContextSize, c.LLM.MaxOutputTokens = 65536, 1024
+		return c
+	})
+	unblock := sync.OnceFunc(func() { close(owner.release) })
+	defer unblock()
+	callMotion(t, s, http.MethodPost, "/api/motion/start", `{"pattern":"flow-full-sweeps","speed_percent":42}`)
+	start := len(owner.Commands())
+	first := startDirectPauseRequest(t.Context(), s, "0")
+	select {
+	case <-owner.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Pause never reached the device")
+	}
+	if s.currentMotionEngine().Snapshot().StillHold {
+		t.Fatal("a pending device acknowledgement was reported as a confirmed hold")
+	}
+	select {
+	case stale := <-startDirectPauseRequest(t.Context(), s, "12"):
+		if stale.Code != http.StatusConflict || s.stopSequence.Load() != 0 {
+			t.Fatal("a stale Pause entered the pending device hold", stale.Code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a stale Pause waited on the device acknowledgement")
+	}
+	revision := func() uint64 {
+		s.controller.mu.Lock()
+		defer s.controller.mu.Unlock()
+		return s.controller.revision
+	}
+	prior := revision()
+	second := startDirectPauseRequest(t.Context(), s, "0")
+	deadline := time.Now().Add(3 * time.Second)
+	for revision() == prior && s.stopSequence.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if revision() == prior && s.stopSequence.Load() == 0 {
+		t.Fatal("duplicate did not reach admission while the device was waiting")
+	}
+	unblock()
+	one, two := <-first, <-second
+	if epoch := s.stopSequence.Load(); epoch != 0 {
+		t.Fatalf("overlapping exact Pause became global Stop: epoch=%d status=%d/%d", epoch, one.Code, two.Code)
+	}
+	assertDirectPauseReceipt(t, one)
+	assertDirectPauseReceipt(t, two)
+	stops := 0
+	for _, action := range owner.Commands()[start:] {
+		if action.Kind == transport.CommandKindStop {
+			stops++
+		}
+	}
+	w := personalizationRequest(t, s, http.MethodPost, "/api/motion/edge/resume?style=still", "{}")
+	if stops != 1 || w.Code != http.StatusOK || s.currentMotionEngine().Snapshot().Target.SpeedPercent != 42 {
+		t.Fatal("the two requests did not share the same device hold and destination", stops, w.Code)
 	}
 }
 
