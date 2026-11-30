@@ -3796,5 +3796,20 @@
   "Starting voice…": "Iniciando a voz…",
   "Checking the ElevenLabs connection…": "Verificando a conexão com o ElevenLabs…",
   "It is running, but ElevenLabs refused the connection. The reason is below.": "Está em execução, mas o ElevenLabs recusou a conexão. O motivo aparece abaixo.",
-  "the saved minimum would make this hold faster; choose Pause": "O ritmo mínimo aceleraria este movimento. Escolha Pausar."
+  "the saved minimum would make this hold faster; choose Pause": "O ritmo mínimo aceleraria este movimento. Escolha Pausar.",
+  "Stopped on its own": "Parou sozinho",
+  "Motion stopped at {time}": "O movimento parou às {time}",
+  "Motion stopped": "O movimento parou",
+  "Restarted after a stop at {time}. {reason}": "Reiniciado após uma parada às {time}. {reason}",
+  "Motion stopped on its own: {reason}": "O movimento parou sozinho: {reason}",
+  "Motion stopped on its own": "O movimento parou sozinho",
+  "The connection was too slow to keep the device supplied with motion.": "A conexão estava lenta demais para manter o dispositivo abastecido de movimento.",
+  "The device paused playback itself, for example from its button or another app.": "O dispositivo pausou a reprodução sozinho, por exemplo pelo botão ou por outro app.",
+  "The device stopped playback itself.": "O dispositivo parou a reprodução sozinho.",
+  "The device stopped accepting motion.": "O dispositivo deixou de aceitar movimento.",
+  "A motion update could not be delivered to the device.": "Não foi possível entregar uma atualização de movimento ao dispositivo.",
+  "The motion plan could not continue.": "O plano de movimento não pôde continuar.",
+  "The stroke range could not be applied to the device.": "Não foi possível aplicar a faixa de curso ao dispositivo.",
+  "A device output stopped responding.": "Uma saída do dispositivo parou de responder.",
+  "Motion stopped after a device problem.": "O movimento parou por um problema no dispositivo."
 }

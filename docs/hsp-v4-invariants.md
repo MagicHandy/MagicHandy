@@ -211,22 +211,34 @@ The lead calculation uses the timestamp of the last point actually emitted,
 not the nominal end of its sampling window. It accounts for both observed
 append latency and the dispatch-loop polling interval. A buffered owner may
 declare a higher minimum; the engine must reach it before Play and maintain it
-while active. Interactive Cloud REST targets 1.5 seconds of remaining coverage
-when the refill arrives. The trigger adds one dispatch interval (normally 200
-ms) and the slowest recent command round trip, up to the existing 2 second
-interactive ceiling. The same threshold primes playback. Retargets still
-splice at the first uncommitted point, and fixed media uses its own lead.
+while active. Interactive Cloud REST targets 2.5 seconds of remaining coverage
+when the refill arrives ([ADR 0077](decisions/0077-cloud-starvation-recovery-and-visible-faults.md);
+1.5 seconds through alpha.93). The trigger adds one dispatch interval (normally
+200 ms) and the slowest recent command round trip, capped at one second. The
+edit lead keeps its 2 second interactive ceiling. The same threshold primes
+playback. Retargets still splice at the first uncommitted point, and fixed media
+uses its own lead.
 
 At 25% pace, delaying the eighth active append to a simulated Original Handy
 gave the following margins against the previous accepted tail. A negative
-margin means the peer reported starvation and the engine stopped. Each run
-used the production Cloud encoder and a deterministic clock.
+margin means the peer reported starvation. Each run used the production Cloud
+encoder and a deterministic clock.
 
-| Injected delay | alpha.90 scheduler | Arrival-aware scheduler |
-| --- | ---: | ---: |
-| 1.0 s | +304 ms | +504 ms |
-| 1.4 s | −96 ms | +104 ms |
-| 1.8 s | −496 ms | −296 ms |
+| Injected delay | alpha.90 scheduler | 1.5 s arrival margin | 2.5 s arrival margin |
+| --- | ---: | ---: | ---: |
+| 1.0 s | +304 ms | +504 ms | +1,566 ms |
+| 1.4 s | −96 ms | +104 ms | not measured |
+| 1.8 s | −496 ms | −296 ms | +766 ms |
+| 2.4 s | not measured | not measured | +166 ms |
+| 3.2 s | not measured | not measured | −634 ms, re-anchored |
+
+Through alpha.93 a negative margin stopped the run. An interactive Cloud run now
+re-anchors its clock to HSP `current_time` on the first starving report and
+continues; after the 3.2 s case the smallest later margin was +1,030 ms. An
+episode longer than 4 seconds, a fifth episode within a minute, a paused,
+stopped or uninitialized device, clock-locked media, linked sessions and
+Browser Bluetooth still fail-stop. The anchor uses the moment the read was sent,
+so the engine clock is never behind the device.
 
 The regression also retargets during a delayed append, cancels a held request
 with Emergency Stop, and observes eight seconds for subsequent movement
@@ -239,6 +251,9 @@ Test expectation:
 
 - Cloud has at least 1.5 seconds of emitted-point coverage before Play
 - lead checks compare against the emitted tail and reserve one dispatch tick
+- a brief Cloud starvation re-anchors to `current_time` and keeps the run;
+  persistent, recurring, paused-device, media and linked-session starvation
+  still fail-stop
 - a 2xx `error` envelope records a failed command and leaves the HSP tail index
   unchanged, so a retry retains first-add flush/index semantics
 

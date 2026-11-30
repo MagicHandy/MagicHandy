@@ -109,16 +109,25 @@ func (s *Server) motionStateValue() map[string]any {
 	if engine := s.currentMotionEngine(); engine != nil {
 		snapshot := engine.Observation()
 		if snapshot.Running || snapshot.Paused || snapshot.Completing {
-			return map[string]any{
+			// Any live run is newer than the latest fault.
+			s.settleMotionFault()
+			live := map[string]any{
 				"available": true,
 				"engine":    snapshot,
 			}
+			if fault := s.motionFaultValue(); fault != nil {
+				live["fault"] = fault
+			}
+			return live
 		}
 		if snapshot.StartupRecovery != nil || snapshot.LinkedSession != nil && snapshot.LinkedSession.Status == "failed" {
 			// Keep the failure visible after Stop, independently of whether
 			// the selected connections are ready for another run.
 			state["engine"] = snapshot
 		}
+	}
+	if fault := s.motionFaultValue(); fault != nil {
+		state["fault"] = fault
 	}
 	if err := s.playbackReadiness(); err != nil {
 		state["available"] = false
@@ -478,6 +487,8 @@ func (s *Server) beginGlobalStop(reason string, origins ...context.Context) (fun
 	// Publish every emergency-stop activation, including repeated idle stops,
 	// so browser-owned capture can discard pending speech in every client.
 	finishInvalidation, sequence := s.invalidateWorkForStop(reason, origins...)
+	// A Stop supersedes any fault: motion is now stopped because it was asked to be.
+	s.settleMotionFault()
 	s.nativeBluetooth.owner.Interrupt()
 	s.interruptNamedHandys()
 	// Mark autonomous modes stopped before touching the engine, but drain their
@@ -1003,6 +1014,9 @@ func (s *Server) Close() {
 		if s.traceArchive != nil {
 			s.traceArchive.close()
 		}
+		if s.faultArchive != nil {
+			s.faultArchive.close()
+		}
 		if s.accessAudit != nil {
 			s.recordAccessEvent(context.Background(), audit.Event{Kind: audit.ServerStopped, Outcome: "success", Operation: "shutdown", StopSequence: s.stopSequence.Load()})
 			s.accessAudit.Close()
@@ -1028,7 +1042,8 @@ func (s *Server) motionEngineForStart() (*motion.Engine, uint64, error) {
 		if err != nil {
 			return nil, err
 		}
-		return motion.NewEngine(motion.EngineOptions{Transport: owner, Traces: s.traces, ArchiveTrace: s.persistLastMotionTrace})
+		return motion.NewEngine(motion.EngineOptions{Transport: owner, Traces: s.traces,
+			ArchiveTrace: s.persistLastMotionTrace, ArchiveFault: s.persistMotionFault})
 	})
 }
 

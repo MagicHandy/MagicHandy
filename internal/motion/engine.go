@@ -49,6 +49,9 @@ type EngineOptions struct {
 	// transport locks are released. firstSequence identifies this run inside
 	// the shared sanitized trace ring. Archival failure must never fail Stop.
 	ArchiveTrace func(reason string, firstSequence uint64)
+	// ArchiveFault is notified once the engine has ended a run on its own and
+	// released its locks, with the same trace sequence contract as ArchiveTrace.
+	ArchiveFault func(fault Fault, firstSequence uint64)
 }
 
 // Engine owns one active semantic motion loop.
@@ -77,6 +80,14 @@ type Engine struct {
 	sampleInterval   time.Duration
 	streamIDPrefix   string
 	archiveTrace     func(reason string, firstSequence uint64)
+	archiveFault     func(fault Fault, firstSequence uint64)
+
+	// Starvation recovery (ADR 0077). starvingSince marks an open episode;
+	// starvationEpisodes holds recent episode starts for the recurrence bound.
+	resumesAfterStarvation bool
+	starvingSince          time.Time
+	starvationEpisodes     []time.Time
+	fault                  *Fault
 
 	running                        bool
 	starting                       bool
@@ -159,7 +170,9 @@ type ActiveMotionState struct {
 	LastSample                 *MotionSample                  `json:"last_sample,omitempty"`
 	LastResult                 *transport.CommandResult       `json:"last_result,omitempty"`
 	LastError                  string                         `json:"last_error,omitempty"`
-	StartupRecovery            *StartupRecoveryState          `json:"startup_recovery,omitempty"`
+	// Fault names why the engine ended its last run on its own (ADR 0077).
+	Fault           *Fault                `json:"fault,omitempty"`
+	StartupRecovery *StartupRecoveryState `json:"startup_recovery,omitempty"`
 	// Pace is the compact backend-authoritative Creative output readout. It is
 	// safe for the motion SSE because it contains no curve points or payloads.
 	Pace *PaceSummary `json:"pace,omitempty"`
@@ -187,6 +200,7 @@ func NewEngine(options EngineOptions) (*Engine, error) {
 		sampleInterval:     options.SampleInterval,
 		streamIDPrefix:     options.StreamIDPrefix,
 		archiveTrace:       options.ArchiveTrace,
+		archiveFault:       options.ArchiveFault,
 		preservePlanKnots:  true,
 		maximumChunkPoints: maximumAdaptiveChunkPoints,
 		startupWait:        waitForMotionStartup,
@@ -206,6 +220,8 @@ func NewEngine(options EngineOptions) (*Engine, error) {
 			engine.minimumBufferedLeadMillis = max(int64(1), capabilities.MinimumBufferedLead.Milliseconds())
 		}
 		engine.refillArrivalMarginMillis = capabilities.RefillArrivalMargin.Milliseconds()
+		_, reads := options.Transport.(transport.PlaybackClockReader)
+		engine.resumesAfterStarvation = capabilities.ResumesAfterStarvation && reads
 		if capabilities.MinimumMediaBufferedLead > 0 {
 			engine.minimumMediaBufferedLeadMillis = max(
 				int64(1),
@@ -602,9 +618,9 @@ func (e *Engine) beginResume(loopCtx context.Context, reason string, cancel cont
 	e.pendingEdit = nil
 	e.lastResult = nil
 	e.lastError = ""
-	e.startupRecovery = nil
 	e.latencyMillis = nil
 	e.transition = nil
+	e.resetRunFaultsLocked()
 	e.frozenPhase = e.pausedPhase
 	if settings != nil {
 		e.settings = normalizeMotionSettings(*settings)
@@ -763,7 +779,7 @@ func (e *Engine) begin(ctx context.Context, loopCtx context.Context, target Moti
 	e.lastError = ""
 	e.latencyMillis = nil
 	e.transition = nil
-	e.startupRecovery = nil
+	e.resetRunFaultsLocked()
 	e.paused = false
 	e.completing = false
 	e.starting = true
@@ -1061,29 +1077,37 @@ func (e *Engine) ensurePlaybackHealthy(ctx context.Context, runEpoch uint64, rea
 		return err
 	}
 	starting := e.starting
+	resumable := e.resumesThroughStarvationLocked()
 	e.mu.Unlock()
 	diagnostics := e.transport.Diagnostics()
 	state := strings.ToLower(strings.TrimSpace(diagnostics.PlaybackState))
 	if starting && (state == "not_initialized" || state == "stopped") {
 		return nil
 	}
+	if resumable && playbackStateIsStarvation(state) {
+		return e.continueThroughStarvation(ctx, runEpoch, reason, diagnostics.PlaybackState)
+	}
 	if !playbackStateNeedsRecovery(state) {
+		if resumable {
+			e.endStarvationEpisode(runEpoch)
+		}
 		return nil
 	}
 	message := fmt.Sprintf("motion recovery stopped active stream after playback state %q during %s", diagnostics.PlaybackState, reason)
 	if diagnostics.LastError != "" && diagnostics.LastError != "redacted" {
 		message += ": " + diagnostics.LastError
 	}
-	return e.stopForRecovery(ctx, runEpoch, "recovery_"+reason, message)
+	return e.stopForRecovery(ctx, runEpoch, "recovery_"+reason, playbackFaultKind(state), message)
 }
 
 // stopForRecovery halts the active stream when playback goes unhealthy. It is
 // reachable from the dispatch loop goroutine itself (runLoop ->
 // dispatchIfLeadNeeded -> ensurePlaybackHealthy), so loop-originated recovery
 // must not wait on the loop's own done channel. Request-originated recovery can
-// wait to drain an in-flight append before sending the safety stop.
-func (e *Engine) stopForRecovery(ctx context.Context, runEpoch uint64, reason string, message string) error {
-	recovery, err := e.prepareRecovery(runEpoch, message)
+// wait to drain an in-flight append before sending the safety stop. kind is one
+// of the Fault constants and names the cause for the UI.
+func (e *Engine) stopForRecovery(ctx context.Context, runEpoch uint64, reason, kind, message string) error {
+	recovery, err := e.prepareRecovery(runEpoch, kind, message)
 	if err != nil {
 		return err
 	}
@@ -1095,7 +1119,7 @@ type recoveryState struct {
 	done   <-chan struct{}
 }
 
-func (e *Engine) prepareRecovery(runEpoch uint64, message string) (recoveryState, error) {
+func (e *Engine) prepareRecovery(runEpoch uint64, kind, message string) (recoveryState, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.validateRunLocked(runEpoch) != nil {
@@ -1103,9 +1127,11 @@ func (e *Engine) prepareRecovery(runEpoch uint64, message string) (recoveryState
 	}
 	e.stopBarriers++
 	recovery := recoveryState{cancel: e.cancel, done: e.done}
-	playbackMillis := e.estimatedPlaybackMillisLocked(e.now())
+	now := e.now()
+	playbackMillis := e.estimatedPlaybackMillisLocked(now)
 	e.frozenPhase = e.plan.PhaseAt(playbackMillis)
 	e.captureCurrentSampleLocked(playbackMillis)
+	e.fault = &Fault{Kind: kind, At: now.UTC().Format(time.RFC3339Nano), RunMillis: e.runMillisAccum + playbackMillis}
 	e.running = false
 	e.starting = false
 	e.cancel = nil
@@ -1139,9 +1165,27 @@ func (e *Engine) finishRecovery(ctx context.Context, reason string, message stri
 	e.finishStopped(result, cause)
 	e.mu.Lock()
 	e.endStopBarrierLocked()
+	var fault *Fault
+	if e.fault != nil {
+		copied := *e.fault
+		fault = &copied
+	}
+	firstTraceSequence := e.traceStartSequence
 	e.mu.Unlock()
 	e.commandMu.Unlock()
+	if e.archiveFault != nil && fault != nil && firstTraceSequence > 0 {
+		e.archiveFault(*fault, firstTraceSequence)
+	}
 	return cause
+}
+
+// resetRunFaultsLocked forgets the previous run's startup recovery, fault and
+// starvation history when a new run or resume begins.
+func (e *Engine) resetRunFaultsLocked() {
+	e.startupRecovery = nil
+	e.starvingSince = time.Time{}
+	e.starvationEpisodes = nil
+	e.fault = nil
 }
 
 func recoveryFromLoop(ctx context.Context) bool {

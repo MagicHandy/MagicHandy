@@ -40,6 +40,10 @@ func (e *Engine) snapshotLocked(target MotionTarget) ActiveMotionState {
 		recovery := *e.startupRecovery
 		state.StartupRecovery = &recovery
 	}
+	if e.fault != nil {
+		fault := *e.fault
+		state.Fault = &fault
+	}
 	if provider, ok := e.transport.(transport.LinkedSessionStatusProvider); ok {
 		status := provider.LinkedSessionStatus()
 		state.LinkedSession = &status

@@ -3796,5 +3796,20 @@
   "Starting voice…": "Iniciando la voz…",
   "Checking the ElevenLabs connection…": "Comprobando la conexión con ElevenLabs…",
   "It is running, but ElevenLabs refused the connection. The reason is below.": "Está en ejecución, pero ElevenLabs rechazó la conexión. El motivo aparece abajo.",
-  "the saved minimum would make this hold faster; choose Pause": "El ritmo mínimo aceleraría este movimiento. Elige Pausar."
+  "the saved minimum would make this hold faster; choose Pause": "El ritmo mínimo aceleraría este movimiento. Elige Pausar.",
+  "Stopped on its own": "Se detuvo sola",
+  "Motion stopped at {time}": "El movimiento se detuvo a las {time}",
+  "Motion stopped": "El movimiento se detuvo",
+  "Restarted after a stop at {time}. {reason}": "Se reanudó tras una parada a las {time}. {reason}",
+  "Motion stopped on its own: {reason}": "El movimiento se detuvo solo: {reason}",
+  "Motion stopped on its own": "El movimiento se detuvo solo",
+  "The connection was too slow to keep the device supplied with motion.": "La conexión era demasiado lenta para mantener el dispositivo abastecido de movimiento.",
+  "The device paused playback itself, for example from its button or another app.": "El dispositivo pausó la reproducción por sí mismo, por ejemplo desde su botón u otra aplicación.",
+  "The device stopped playback itself.": "El dispositivo detuvo la reproducción por sí mismo.",
+  "The device stopped accepting motion.": "El dispositivo dejó de aceptar movimiento.",
+  "A motion update could not be delivered to the device.": "No se pudo entregar una actualización de movimiento al dispositivo.",
+  "The motion plan could not continue.": "El plan de movimiento no pudo continuar.",
+  "The stroke range could not be applied to the device.": "No se pudo aplicar el rango de recorrido al dispositivo.",
+  "A device output stopped responding.": "Una salida del dispositivo dejó de responder.",
+  "Motion stopped after a device problem.": "El movimiento se detuvo por un problema del dispositivo."
 }

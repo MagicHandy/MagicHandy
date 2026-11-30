@@ -1,5 +1,25 @@
 # Goal Scorecard
 
+## 2026-11-30 — Cloud starvation recovery and visible faults
+
+Both columns were built here with Go 1.26.11, `CGO_ENABLED=0`,
+`-buildvcs=false -trimpath` and `-ldflags "-s -w"`, alpha.93 from a clean
+`git archive` of `8d07b806`. Gzip uses the default level for both columns.
+
+| Measurement | Windows alpha.93 | Starvation recovery |
+| --- | ---: | ---: |
+| Stripped executable | 26,075,136 | 26,122,240 (+47,104, 0.18%) |
+| Canonical UI, 25 files | 3,083,227 | 3,091,943 (+8,716, 0.28%) |
+| Main JavaScript, raw / gzip | 857,422 / 232,052 | 860,630 / 232,930 |
+| Main CSS, raw / gzip | 199,835 / 34,550 | 199,878 / 34,558 |
+
+The weight is the starvation recovery, the fault record and archive route, the
+fault view in Now playing and notifications, and 15 strings in each of five
+locales. No dependency, worker or goroutine is added. The fault archive is one
+more bounded app_kv document of at most 1 MiB, written only when the engine
+ends a run itself. No idle-RSS or cold-start change is claimed.
+[ADR 0077](decisions/0077-cloud-starvation-recovery-and-visible-faults.md)
+
 ## 2026-11-28 — Live Edge controls and desktop shortcuts
 
 Matched Windows amd64 builds used Go 1.26.11, `CGO_ENABLED=0`,

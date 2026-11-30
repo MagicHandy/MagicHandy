@@ -34,7 +34,7 @@ func (e *Engine) dispatchThrough(
 			return err
 		}
 		message := fmt.Sprintf("motion frame rejected during %s: %v", reason, err)
-		recovery, prepareErr := e.prepareRecovery(runEpoch, message)
+		recovery, prepareErr := e.prepareRecovery(runEpoch, FaultFrameRejected, message)
 		e.commandMu.Unlock()
 		if prepareErr != nil {
 			return prepareErr
@@ -79,7 +79,7 @@ func (e *Engine) dispatchThrough(
 	}
 
 	message := fmt.Sprintf("motion recovery stopped active stream after point dispatch failed during %s", reason)
-	recovery, prepareErr := e.prepareRecovery(runEpoch, message)
+	recovery, prepareErr := e.prepareRecovery(runEpoch, FaultDispatchFailed, message)
 	e.commandMu.Unlock()
 	if prepareErr != nil {
 		return prepareErr
@@ -117,9 +117,11 @@ func (e *Engine) refillLeadMillisLocked() int64 {
 		return lead
 	}
 	// The accepted tail can lose one polling interval plus an append round
-	// trip. Keep the interactive ceiling even after an unusually slow command.
-	arrival := e.refillArrivalMarginMillis + e.dispatchInterval.Milliseconds() + e.recentCommandLatencyMillisLocked()
-	return max(lead, min(arrival, maxLeadMillis))
+	// trip before the refill lands. The owner's arrival margin is kept in
+	// full; only the latency allowance is capped, so one unusually slow
+	// command cannot inflate the interactive horizon without bound.
+	latency := min(e.recentCommandLatencyMillisLocked(), maxRefillLatencyAllowanceMillis)
+	return max(lead, e.refillArrivalMarginMillis+e.dispatchInterval.Milliseconds()+latency)
 }
 
 func (e *Engine) refillTailMillisLocked(requiredTail int64) int64 {
@@ -203,7 +205,7 @@ func (e *Engine) setStrokeWindowCommand(
 	}
 
 	message := fmt.Sprintf("motion recovery stopped active stream after stroke-window update failed during %s", reason)
-	recovery, prepareErr := e.prepareRecovery(runEpoch, message)
+	recovery, prepareErr := e.prepareRecovery(runEpoch, FaultStrokeWindow, message)
 	e.commandMu.Unlock()
 	if prepareErr != nil {
 		return prepareErr

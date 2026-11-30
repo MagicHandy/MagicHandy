@@ -114,6 +114,8 @@ type Server struct {
 	stopAdmission       stopAdmissionRuntime
 	traces              *diagnostics.TraceRing
 	traceArchive        *traceArchiveWriter
+	faultArchive        *traceArchiveWriter
+	faults              motionFaultState
 	transport           transport.DiagnosticsProvider
 	cloud               cloudRuntime
 	bluetooth           bluetoothRuntime
@@ -315,6 +317,7 @@ func (s *Server) openRuntimeDomains(runtime Runtime, settings config.Settings) e
 
 func (s *Server) activate(runtime Runtime, settings config.Settings) {
 	s.traceArchive = newTraceArchiveWriter(s.writeLastMotionTrace)
+	s.faultArchive = newTraceArchiveWriter(s.writeLastMotionFault)
 	s.auditStore = audit.NewStore(s.store.Datastore())
 	s.accessAudit = audit.NewRecorder(s.auditStore)
 	s.accessAudit.Record(audit.Event{Kind: audit.ServerStarted, Outcome: "success", Epoch: s.controller.epoch})

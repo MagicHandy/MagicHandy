@@ -4,19 +4,20 @@ import { motionPhase } from "../state/motion-phase";
 // devices take part, from the backend snapshot only. Controls live elsewhere;
 // every value is a commanded estimate, never a measurement.
 import { isHandy, playbackDevices, playsPositions } from "../api/devices";
-import type { EngineSnapshot, PublicSettings } from "../api/types";
+import type { EngineSnapshot, MotionFault, PublicSettings } from "../api/types";
 import { useDeviceContext, useDeviceWatch } from "../devices/runtime";
 import type { DeviceContext } from "../devices/types";
 import { t, translateKnown } from "../i18n";
 import { useAppState, useMotionState } from "../state/app-state";
 import { formatClock } from "../util/format";
+import { motionFaultReason, motionFaultTime, recentlyRecovered } from "../util/motion-fault";
 import { MotionVisualizer } from "./MotionVisualizer";
 import { routineName, showsTempo, tempoModeLabel } from "./TempoReadout";
 import { StartupRecoveryNotice } from "./StartupRecoveryNotice";
 import { showsVibration } from "./VibrationReadout";
 import { visualizerDeviceFor } from "./visualizer/device";
 
-type PlayState = "playing" | "paused" | "starting" | "stopping" | "stopped" | "unavailable";
+type PlayState = "playing" | "paused" | "starting" | "stopping" | "stopped" | "fault" | "unavailable";
 
 interface DeviceLine {
   id: string;
@@ -42,11 +43,14 @@ export interface NowPlayingView {
   honest: string;
   details?: string;
   elapsed: string;
+  /** Why the engine stopped on its own, or that it restarted after doing so. */
+  faultNote?: string;
 }
 
-function playState(engine: EngineSnapshot | undefined, available: boolean | undefined): PlayState {
+function playState(engine: EngineSnapshot | undefined, available: boolean | undefined, fault: MotionFault | undefined): PlayState {
   const phase = motionPhase(engine, available);
-  return phase === "running" ? "playing" : phase === "idle" ? "stopped" : phase;
+  if (phase === "idle") return fault?.active ? "fault" : "stopped";
+  return phase === "running" ? "playing" : phase;
 }
 
 function stateLabel(state: PlayState): string {
@@ -56,6 +60,7 @@ function stateLabel(state: PlayState): string {
     case "starting": return t("Starting");
     case "stopping": return t("Stopping");
     case "unavailable": return t("Unavailable");
+    case "fault": return t("Stopped on its own");
     default: return t("Idle");
   }
 }
@@ -124,7 +129,8 @@ export function useNowPlaying(): NowPlayingView {
   const motion = useMotionState();
   const engine = motion?.engine;
   const settings = state?.settings;
-  const current = playState(engine, motion?.available);
+  const fault = motion?.fault;
+  const current = playState(engine, motion?.available, fault);
   const running = current === "playing" || current === "stopping";
   const tempo = showsTempo(settings, motion);
   const vibration = !tempo && showsVibration(settings, motion);
@@ -143,7 +149,16 @@ export function useNowPlaying(): NowPlayingView {
     honest: t("Commanded values, not measurements."),
     elapsed: formatClock(engine?.running_ms),
   };
+  if (current === "fault" && fault) {
+    const time = motionFaultTime(fault.at);
+    view.title = time ? t("Motion stopped at {time}", { time }) : t("Motion stopped");
+    view.subtitle = motionFaultReason(fault.kind);
+    return view;
+  }
   if (current === "stopped" || current === "unavailable") return view;
+  if (running && recentlyRecovered(fault, engine?.started_at)) {
+    view.faultNote = t("Restarted after a stop at {time}. {reason}", { time: motionFaultTime(fault!.at), reason: motionFaultReason(fault!.kind) });
+  }
   if (tempo) {
     const readout = engine?.tempo;
     view.title = readout?.mode === "routine" ? routineName(readout.routine) : tempoModeLabel(readout, true);
@@ -235,6 +250,7 @@ export function NowPlayingCard() {
         </>
       )}
       {!view.stroke && <DeviceList devices={view.devices} />}
+      {view.faultNote && <p className="now-fault-note" role="note">{view.faultNote}</p>}
       {active && <p className="now-honest">{view.honest}</p>}
       {view.details && active && (
         <details className="now-details"><summary>{t("Details")}</summary><p>{view.details}</p></details>
@@ -251,7 +267,7 @@ export function NowPlayingPill() {
   return (
     <div className="now-pill" role="status" aria-label={active
       ? t("Now playing: {title}, {label} {percent}%", { title: view.title, label: view.levelLabel, percent: view.level })
-      : view.stateLabel}>
+      : view.state === "fault" && view.subtitle ? t("Motion stopped on its own: {reason}", { reason: view.subtitle }) : view.stateLabel}>
       <StateDot state={view.state} />
       <span className="now-pill-title">{active ? view.title : view.stateLabel}</span>
       {active && <span className="now-pill-bar" aria-hidden="true"><span style={{ inlineSize: `${view.level}%` }} /></span>}
@@ -263,5 +279,5 @@ export function NowPlayingPill() {
 
 /** Something is in a run, so its level, time and honesty line mean something. */
 function isActive(state: PlayState): boolean {
-  return state !== "stopped" && state !== "unavailable";
+  return state === "playing" || state === "paused" || state === "starting" || state === "stopping";
 }

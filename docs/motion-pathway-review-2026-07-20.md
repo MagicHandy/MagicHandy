@@ -187,6 +187,9 @@ was reviewed as a reference. It keeps up to 30 seconds eager-buffered, groups
 resynchronizes the device clock. MagicHandy adopts the deeper fixed-stream
 buffering lesson, not Syncopathy's separate motion path or
 `pauseOnStarving: false`; starvation remains fail-stopped here.
+*Superseded for interactive Cloud motion on 2026-11-30 by
+[ADR 0077](decisions/0077-cloud-starvation-recovery-and-visible-faults.md):
+a brief starvation re-anchors to `current_time` and the run continues.*
 
 A separate pattern defect matched the report that slow chat patterns lingered
 at reversals. Zero PCHIP slope at an extremum shaped the entire interval on

@@ -1541,6 +1541,12 @@ The Autoblow Ultra and the VacuGlide are two more descriptors
   The details sit behind a disclosure. Every value is a commanded estimate.
   The status bar shows the same readout as one pill and no longer repeats
   the title or carries a separate timer.
+
+  When the engine ends a run on its own, the card and the pill say "Stopped
+  on its own" with the reason and time, in the warning colour, never Stop's
+  red ([ADR 0077](decisions/0077-cloud-starvation-recovery-and-visible-faults.md)).
+  A run that starts afterwards notes the restart for three minutes, and the
+  notification center records each fault once.
 - **Play.** While tempo leads, a separate Play card holds the routines, the
   Tempo slider, the Stroke stepper and Pause the motor, so status never holds
   controls.

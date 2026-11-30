@@ -162,6 +162,19 @@ export interface MotionInfo {
   available: boolean;
   error?: string;
   engine?: EngineSnapshot;
+  /** The latest run the engine ended on its own (ADR 0077). */
+  fault?: MotionFault;
+}
+
+/** Why the engine ended a run without being asked. Kind is a stable identifier. */
+export interface MotionFault {
+  id: number;
+  kind: "starved" | "device_paused" | "device_stopped" | "device_unavailable" | "dispatch_failed"
+    | "frame_rejected" | "stroke_window_failed" | "output_failed" | string;
+  at: string;
+  run_ms: number;
+  /** True until a later run or a Stop supersedes it. */
+  active: boolean;
 }
 
 export interface ControllerSnapshot {

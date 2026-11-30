@@ -111,6 +111,7 @@ host	GET /api/setup/install/{id}/report
 shared	GET /api/state
 shared	GET /api/status
 host	GET /api/traces
+host	GET /api/traces/last-fault
 host	GET /api/traces/last-motion
 gateway	GET /api/transport/bluetooth/commands
 host	GET /api/transport/bluetooth/diagnostics

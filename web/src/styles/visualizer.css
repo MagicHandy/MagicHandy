@@ -239,7 +239,7 @@
 .now-elapsed { margin-inline-start: auto; font-family: var(--font-mono); }
 .now-dot { inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--faint); flex: none; }
 .now-dot[data-state="playing"] { background: var(--ok); }
-.now-dot[data-state="paused"], .now-dot[data-state="starting"], .now-dot[data-state="stopping"] { background: var(--warn); }
+.now-dot[data-state="paused"], .now-dot[data-state="starting"], .now-dot[data-state="stopping"], .now-dot[data-state="fault"] { background: var(--warn); }
 .now-dot[data-state="unavailable"] { background: var(--danger); }
 .now-title { display: grid; gap: 2px; min-width: 0; }
 .now-title strong { font-size: var(--fs-title); font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
@@ -256,6 +256,7 @@
 .now-devices small { color: var(--muted); }
 .now-devices output { font-family: var(--font-mono); color: var(--muted); }
 .now-honest { margin: 0; font-size: var(--fs-hint); color: var(--muted); }
+.now-fault-note { margin: 0; font-size: var(--fs-hint); color: var(--muted); }
 .now-details { font-size: var(--fs-hint); color: var(--muted); }
 .now-details summary { cursor: pointer; }
 .now-details p { margin: 6px 0 0; }
