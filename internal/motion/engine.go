@@ -1016,6 +1016,11 @@ func (e *Engine) stopLoopLocked() (context.CancelFunc, <-chan struct{}, bool) {
 		return func() {}, e.done, true
 	}
 	if !e.running {
+		// Recovery clears running before the loop goroutine finishes stopping
+		// and archiving its fault. Keep waiting on done until the loop exits.
+		if e.done != nil {
+			return func() {}, e.done, true
+		}
 		return func() {}, nil, false
 	}
 	playbackMillis := e.estimatedPlaybackMillisLocked(e.now())
@@ -1136,7 +1141,6 @@ func (e *Engine) prepareRecovery(runEpoch uint64, kind, message string) (recover
 	e.starting = false
 	e.cancel = nil
 	e.runCtx = nil
-	e.done = nil
 	e.lastError = message
 	return recovery, nil
 }

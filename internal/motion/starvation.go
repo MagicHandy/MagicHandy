@@ -159,8 +159,8 @@ func (e *Engine) resyncPlaybackClock(ctx context.Context, runEpoch uint64, episo
 	cleanup()
 	e.recordTransportResultWithAnnotation("starvation_clock_read", nil, transport.Command{Kind: transport.CommandKindHSPState},
 		result, readErr, fmt.Sprintf("episode=%d", episode))
-	e.commandMu.Unlock()
 	if readErr != nil {
+		e.commandMu.Unlock()
 		if verr := e.validateRun(runEpoch); verr != nil {
 			return verr
 		}
@@ -168,9 +168,21 @@ func (e *Engine) resyncPlaybackClock(ctx context.Context, runEpoch uint64, episo
 		return nil
 	}
 
+	// Keep commandMu held until either the clock is re-anchored or recovery
+	// fences the run, so no concurrent append can race a paused or implausible read.
+	if state := strings.ToLower(strings.TrimSpace(reading.PlaybackState)); state != "" && playbackStateNeedsRecovery(state) && !playbackStateIsStarvation(state) {
+		message := fmt.Sprintf("motion recovery stopped active stream after playback state %q during starvation clock read", reading.PlaybackState)
+		return e.failFromCommandLock(ctx, runEpoch, "recovery_starvation_resync", playbackFaultKind(state), message)
+	}
+	if reading.StreamMillis < 0 {
+		message := fmt.Sprintf("motion recovery stopped active stream after negative device playhead %d ms", reading.StreamMillis)
+		return e.failFromCommandLock(ctx, runEpoch, "recovery_starvation_resync", FaultStarved, message)
+	}
+
 	e.mu.Lock()
 	if err := e.validateRunLocked(runEpoch); err != nil {
 		e.mu.Unlock()
+		e.commandMu.Unlock()
 		return err
 	}
 	anchor := requestedAt.Add(-time.Duration(reading.StreamMillis) * time.Millisecond)
@@ -178,7 +190,7 @@ func (e *Engine) resyncPlaybackClock(ctx context.Context, runEpoch uint64, episo
 	if shift > maxStarvationResyncMillis || shift < -maxStarvationResyncMillis {
 		e.mu.Unlock()
 		message := fmt.Sprintf("motion recovery stopped active stream after the device clock disagreed by %d ms", shift)
-		return e.stopForRecovery(ctx, runEpoch, "recovery_starvation_resync", FaultStarved, message)
+		return e.failFromCommandLock(ctx, runEpoch, "recovery_starvation_resync", FaultStarved, message)
 	}
 	// Keep the run timer and session clock continuous: the stall is run time,
 	// it just did not advance the stream.
@@ -187,7 +199,19 @@ func (e *Engine) resyncPlaybackClock(ctx context.Context, runEpoch uint64, episo
 	e.traceStateLocked("starvation_resynced", fmt.Sprintf("shift_ms=%d;device_ms=%d;state=%s;episode=%d",
 		shift, reading.StreamMillis, reading.PlaybackState, episode))
 	e.mu.Unlock()
+	e.commandMu.Unlock()
 	return nil
+}
+
+// failFromCommandLock fences recovery while holding commandMu, then releases
+// commandMu before completing the safety stop.
+func (e *Engine) failFromCommandLock(ctx context.Context, runEpoch uint64, reason, kind, message string) error {
+	recovery, prepareErr := e.prepareRecovery(runEpoch, kind, message)
+	e.commandMu.Unlock()
+	if prepareErr != nil {
+		return prepareErr
+	}
+	return e.finishRecovery(ctx, reason, message, recovery)
 }
 
 func (e *Engine) traceStarvation(runEpoch uint64, annotation string) {

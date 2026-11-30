@@ -18,11 +18,13 @@ import (
 // its play state, and answers playhead reads.
 type starvingTransport struct {
 	*playbackStateTransport
-	resumes  bool
-	clockMu  sync.Mutex
-	playhead func(time.Time) int64
-	readErr  error
-	reads    int
+	resumes   bool
+	clockMu   sync.Mutex
+	playhead  func(time.Time) int64
+	readState string
+	readDelay time.Duration
+	readErr   error
+	reads     int
 }
 
 func newStarvingTransport(resumes bool) *starvingTransport {
@@ -33,17 +35,28 @@ func (t *starvingTransport) MotionTimingCapabilities() transport.MotionTimingCap
 	return transport.MotionTimingCapabilities{ResumesAfterStarvation: t.resumes}
 }
 
-func (t *starvingTransport) ReadPlaybackClock(context.Context) (transport.PlaybackClockReading, transport.CommandResult, error) {
+func (t *starvingTransport) ReadPlaybackClock(ctx context.Context) (transport.PlaybackClockReading, transport.CommandResult, error) {
 	t.clockMu.Lock()
-	defer t.clockMu.Unlock()
 	t.reads++
-	result := transport.CommandResult{Kind: transport.CommandKindHSPState, OK: t.readErr == nil, Status: "http_200"}
-	if t.readErr != nil {
-		return transport.PlaybackClockReading{}, result, t.readErr
+	delay, readState, playhead, readErr := t.readDelay, t.readState, t.playhead, t.readErr
+	t.clockMu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return transport.PlaybackClockReading{}, transport.CommandResult{Kind: transport.CommandKindHSPState, Status: "cancelled"}, ctx.Err()
+		}
 	}
-	reading := transport.PlaybackClockReading{PlaybackState: "playing"}
-	if t.playhead != nil {
-		reading.StreamMillis = t.playhead(time.Now())
+	result := transport.CommandResult{Kind: transport.CommandKindHSPState, OK: readErr == nil, Status: "http_200"}
+	if readErr != nil {
+		return transport.PlaybackClockReading{}, result, readErr
+	}
+	if readState == "" {
+		readState = "playing"
+	}
+	reading := transport.PlaybackClockReading{PlaybackState: readState}
+	if playhead != nil {
+		reading.StreamMillis = playhead(time.Now())
 	}
 	return reading, result, nil
 }
@@ -52,6 +65,12 @@ func (t *starvingTransport) setClock(playhead func(time.Time) int64, err error) 
 	t.clockMu.Lock()
 	defer t.clockMu.Unlock()
 	t.playhead, t.readErr = playhead, err
+}
+
+func (t *starvingTransport) setClockRead(state string, delay time.Duration, playhead func(time.Time) int64) {
+	t.clockMu.Lock()
+	defer t.clockMu.Unlock()
+	t.readState, t.readDelay, t.playhead, t.readErr = state, delay, playhead, nil
 }
 
 func (t *starvingTransport) readCount() int {
@@ -305,6 +324,108 @@ func TestNextStartClearsTheFault(t *testing.T) {
 		}
 		if state := engine.Snapshot(); state.Fault != nil || !state.Running {
 			t.Fatalf("a new run kept the old fault: %+v", state)
+		}
+	})
+}
+
+func TestStarvationClockReadStopsWhenDeviceReportsPausedOrStopped(t *testing.T) {
+	for _, tc := range []struct {
+		readState string
+		wantKind  string
+	}{
+		{"paused", FaultDevicePaused},
+		{"stopped", FaultDeviceStopped},
+		{"not_initialized", FaultDeviceStopped},
+	} {
+		t.Run(tc.readState, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				owner := newStarvingTransport(true)
+				engine := startStarvingEngine(t, owner, diagnostics.NewTraceRing(512), nil)
+				time.Sleep(time.Second)
+				synctest.Wait()
+				original := engineAnchor(engine)
+				owner.setClockRead(tc.readState, 0, func(now time.Time) int64 { return now.Sub(original).Milliseconds() - 500 })
+				owner.SetPlaybackState("starving")
+				time.Sleep(300 * time.Millisecond)
+				synctest.Wait()
+				state := engine.Snapshot()
+				if state.Running || state.Fault == nil || state.Fault.Kind != tc.wantKind {
+					t.Fatalf("clock read state %q: got %+v, want stopped with %q", tc.readState, state, tc.wantKind)
+				}
+				if !engineAnchor(engine).Equal(original) {
+					t.Fatalf("paused/stopped clock read must not re-anchor clock: shifted by %v", engineAnchor(engine).Sub(original))
+				}
+			})
+		})
+	}
+}
+
+func TestStarvationClockReadNeverLeavesEngineBehindWithRoundTripDelay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		owner := newStarvingTransport(true)
+		engine := startStarvingEngine(t, owner, diagnostics.NewTraceRing(512), nil)
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+
+		// The device is 900 ms behind and samples its playhead at the end of a
+		// 300 ms round trip. Anchoring at request send time must keep the
+		// engine at or ahead of the device (here +300 ms), never behind.
+		original := engineAnchor(engine)
+		devicePlayhead := func(now time.Time) int64 { return now.Sub(original).Milliseconds() - 900 }
+		owner.setClockRead("playing", 300*time.Millisecond, devicePlayhead)
+		owner.SetPlaybackState("starving")
+		time.Sleep(600 * time.Millisecond)
+		synctest.Wait()
+
+		engine.mu.Lock()
+		drift := engine.estimatedPlaybackMillisLocked(engine.now()) - devicePlayhead(time.Now())
+		engine.mu.Unlock()
+		if !engine.Snapshot().Running || drift < 300 || drift > 350 {
+			t.Fatalf("running=%t drift=%d ms, want running with engine ~300 ms ahead of device", engine.Snapshot().Running, drift)
+		}
+	})
+}
+
+func TestStopWaitsForRecoveringLoopAndFaultArchive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		owner := newStarvingTransport(true)
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		archived := make(chan struct{})
+		engine, err := NewEngine(EngineOptions{
+			Transport: owner, Traces: diagnostics.NewTraceRing(512),
+			ChunkSize: 4, SampleInterval: 25 * time.Millisecond, DispatchInterval: 200 * time.Millisecond,
+			ArchiveFault: func(Fault, uint64) {
+				close(entered)
+				<-release
+				close(archived)
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := engine.Start(t.Context(), testTarget(), config.DefaultSettings().Motion); err != nil {
+			t.Fatal(err)
+		}
+		owner.SetPlaybackState("paused")
+		<-entered
+
+		stopped := make(chan error, 1)
+		go func() {
+			_, stopErr := engine.Stop(context.Background(), "emergency")
+			stopped <- stopErr
+		}()
+		synctest.Wait()
+		select {
+		case <-stopped:
+			t.Fatal("Stop returned while the recovering loop was still finishing ArchiveFault")
+		default:
+		}
+
+		close(release)
+		<-archived
+		if err := <-stopped; err != nil {
+			t.Fatalf("Stop: %v", err)
 		}
 	})
 }

@@ -16,14 +16,30 @@ type leasedStartupTransport struct {
 	*leasedTransport
 	startup MotionStartupStateProvider
 }
+type leasedClockTransport struct {
+	*leasedTransport
+	clock PlaybackClockReader
+}
+type leasedStartupClockTransport struct {
+	*leasedStartupTransport
+	clock PlaybackClockReader
+}
 
 // NewLeasedTransport fences commands to one connection incarnation.
 func NewLeasedTransport(owner Transport, current func() bool) Transport {
 	lease := &leasedTransport{owner: owner, current: current}
-	if startup, ok := owner.(MotionStartupStateProvider); ok {
+	startup, hasStartup := owner.(MotionStartupStateProvider)
+	clock, hasClock := owner.(PlaybackClockReader)
+	switch {
+	case hasStartup && hasClock:
+		return &leasedStartupClockTransport{&leasedStartupTransport{lease, startup}, clock}
+	case hasStartup:
 		return &leasedStartupTransport{lease, startup}
+	case hasClock:
+		return &leasedClockTransport{lease, clock}
+	default:
+		return lease
 	}
-	return lease
 }
 
 func (l *leasedTransport) valid() error {
@@ -94,4 +110,23 @@ func (l *leasedStartupTransport) ReadMotionStartupState(ctx context.Context) (Mo
 		err = l.valid()
 	}
 	return state, results, err
+}
+
+func (l *leasedTransport) readPlaybackClock(ctx context.Context, reader PlaybackClockReader) (PlaybackClockReading, CommandResult, error) {
+	if err := l.valid(); err != nil {
+		return PlaybackClockReading{}, CommandResult{}, err
+	}
+	reading, result, err := reader.ReadPlaybackClock(ctx)
+	if err == nil {
+		err = l.valid()
+	}
+	return reading, result, err
+}
+
+func (l *leasedClockTransport) ReadPlaybackClock(ctx context.Context) (PlaybackClockReading, CommandResult, error) {
+	return l.readPlaybackClock(ctx, l.clock)
+}
+
+func (l *leasedStartupClockTransport) ReadPlaybackClock(ctx context.Context) (PlaybackClockReading, CommandResult, error) {
+	return l.readPlaybackClock(ctx, l.clock)
 }

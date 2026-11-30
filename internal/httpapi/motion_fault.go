@@ -49,27 +49,24 @@ type motionFaultArchive struct {
 // persistMotionFault is the engine's ArchiveFault callback. The engine calls it
 // after releasing its locks, possibly from its own dispatch goroutine.
 func (s *Server) persistMotionFault(fault motion.Fault, firstSequence uint64) {
+	if firstSequence > 0 && s.store != nil && s.traces != nil && s.faultArchive != nil {
+		run, _, ok, err := boundedMotionTraceArchive(s.currentTraceExport(), firstSequence, s.controller.epoch)
+		if err != nil {
+			s.logger.Warn("motion fault trace could not be bounded", "error", err)
+		} else if ok {
+			document, marshalErr := json.Marshal(motionFaultArchive{SchemaVersion: lastMotionFaultSchema, Fault: fault, Run: run})
+			if marshalErr != nil {
+				s.logger.Warn("motion fault trace could not be encoded", "error", marshalErr)
+			} else {
+				s.faultArchive.record(run.LastSequence, document)
+			}
+		}
+	}
 	s.faults.mu.Lock()
 	s.faults.nextID++
 	s.faults.latest = &motionFaultView{ID: s.faults.nextID, Kind: fault.Kind, At: fault.At, RunMillis: fault.RunMillis, Active: true}
 	s.faults.mu.Unlock()
-	if firstSequence == 0 || s.store == nil || s.traces == nil || s.faultArchive == nil {
-		return
-	}
-	run, _, ok, err := boundedMotionTraceArchive(s.currentTraceExport(), firstSequence, s.controller.epoch)
-	if err != nil {
-		s.logger.Warn("motion fault trace could not be bounded", "error", err)
-		return
-	}
-	if !ok {
-		return
-	}
-	document, err := json.Marshal(motionFaultArchive{SchemaVersion: lastMotionFaultSchema, Fault: fault, Run: run})
-	if err != nil {
-		s.logger.Warn("motion fault trace could not be encoded", "error", err)
-		return
-	}
-	s.faultArchive.record(run.LastSequence, document)
+	s.observations.notifyMotionChange()
 }
 
 // settleMotionFault marks the latest fault superseded by a later run or Stop.

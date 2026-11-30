@@ -50,12 +50,12 @@ func startFaultTestRun(t *testing.T, server *Server) *motion.Engine {
 	return engine
 }
 
-func waitForStopped(t *testing.T, engine *motion.Engine) {
+func waitForFault(t *testing.T, server *Server, engine *motion.Engine) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	for engine.Snapshot().Running {
+	for engine.Snapshot().Running || server.motionFaultValue() == nil {
 		if time.Now().After(deadline) {
-			t.Fatal("the engine did not stop on the unhealthy device")
+			t.Fatal("the engine did not stop and record a fault on the unhealthy device")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -80,7 +80,7 @@ func TestEngineFaultIsReportedArchivedAndSettled(t *testing.T) {
 
 	engine := startFaultTestRun(t, server)
 	device.set("paused")
-	waitForStopped(t, engine)
+	waitForFault(t, server, engine)
 	device.set("playing")
 
 	fault := faultIn(t, server.motionStateValue())
@@ -108,7 +108,7 @@ func TestStopSettlesAnActiveFault(t *testing.T) {
 	server := newTestServerWithRuntime(t, Runtime{Traces: diagnostics.NewTraceRing(512), Transport: transport.NewFake(), MotionTransport: device})
 	engine := startFaultTestRun(t, server)
 	device.set("stopped")
-	waitForStopped(t, engine)
+	waitForFault(t, server, engine)
 	if fault := faultIn(t, server.motionStateValue()); fault == nil || !fault.Active || fault.Kind != motion.FaultDeviceStopped {
 		t.Fatalf("fault = %+v", fault)
 	}
