@@ -3796,5 +3796,20 @@
   "Starting voice…": "Starting voice…",
   "Checking the ElevenLabs connection…": "Checking the ElevenLabs connection…",
   "It is running, but ElevenLabs refused the connection. The reason is below.": "It is running, but ElevenLabs refused the connection. The reason is below.",
-  "the saved minimum would make this hold faster; choose Pause": "The minimum pace would make this hold faster. Choose Pause."
+  "the saved minimum would make this hold faster; choose Pause": "The minimum pace would make this hold faster. Choose Pause.",
+  "Stopped on its own": "Stopped on its own",
+  "Motion stopped at {time}": "Motion stopped at {time}",
+  "Motion stopped": "Motion stopped",
+  "Restarted after a stop at {time}. {reason}": "Restarted after a stop at {time}. {reason}",
+  "Motion stopped on its own: {reason}": "Motion stopped on its own: {reason}",
+  "Motion stopped on its own": "Motion stopped on its own",
+  "The connection was too slow to keep the device supplied with motion.": "The connection was too slow to keep the device supplied with motion.",
+  "The device paused playback itself, for example from its button or another app.": "The device paused playback itself, for example from its button or another app.",
+  "The device stopped playback itself.": "The device stopped playback itself.",
+  "The device stopped accepting motion.": "The device stopped accepting motion.",
+  "A motion update could not be delivered to the device.": "A motion update could not be delivered to the device.",
+  "The motion plan could not continue.": "The motion plan could not continue.",
+  "The stroke range could not be applied to the device.": "The stroke range could not be applied to the device.",
+  "A device output stopped responding.": "A device output stopped responding.",
+  "Motion stopped after a device problem.": "Motion stopped after a device problem."
 }

@@ -2,7 +2,8 @@ import { useEffect, useRef } from "react";
 import { api } from "../api/client";
 import type { MediaJobState, MediaScanState } from "../api/types";
 import { formatNumber, t } from "../i18n";
-import { useAppState, useNotifications, type NotificationDraft } from "../state/app-state";
+import { useAppState, useMotionState, useNotifications, type NotificationDraft } from "../state/app-state";
+import { motionFaultReason } from "../util/motion-fault";
 import { BellIcon, CheckIcon, CloseIcon, TrashIcon } from "./icons";
 
 interface Props {
@@ -167,6 +168,7 @@ export function NotificationCenter({ open, onOpenChange, restoreFocusOnClose = t
 
   return (
     <div className="notification-center" data-open={open} data-active={active}>
+      <MotionFaultNotifier push={push} />
       {open && <section
         id="notification-center-panel"
         className="notification-center-panel"
@@ -343,4 +345,26 @@ function formatNotificationTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(date);
+}
+
+/**
+ * Records each run the engine ended on its own (ADR 0077). It lives in its own
+ * component so the 8 Hz motion stream re-renders only this, not the center.
+ */
+function MotionFaultNotifier({ push }: { push: (draft: NotificationDraft) => void }) {
+  const fault = useMotionState()?.fault;
+  const at = fault?.at;
+  const kind = fault?.kind;
+  useEffect(() => {
+    if (!at || !kind) return;
+    // The center stamps each entry with its own time.
+    push({
+      title: t("Motion stopped on its own"),
+      detail: motionFaultReason(kind),
+      category: "system",
+      tone: "warning",
+      sourceKey: `motion-fault:${at}`,
+    });
+  }, [at, kind, push]);
+  return null;
 }

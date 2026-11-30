@@ -85,6 +85,30 @@ describe("Now playing", () => {
     expect(screen.queryByText("Commanded values, not measurements.")).not.toBeInTheDocument();
   });
 
+  it("says why motion stopped when the engine ended the run itself", () => {
+    app.motion = { available: true, engine: { running: false, paused: false },
+      fault: { id: 1, kind: "starved", at: "2026-11-29T17:13:40Z", run_ms: 360_000, active: true } };
+    render(<><NowPlayingCard /><NowPlayingPill /></>);
+    expect(screen.getAllByText("Stopped on its own").length).toBeGreaterThan(0);
+    expect(screen.getByText(/^Motion stopped at /)).toBeInTheDocument();
+    expect(screen.getByText("The connection was too slow to keep the device supplied with motion.")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Motion stopped on its own: The connection was too slow to keep the device supplied with motion." })).toBeInTheDocument();
+    expect(screen.queryByRole("meter")).not.toBeInTheDocument();
+    expect(document.querySelector(".now-dot")).toHaveAttribute("data-state", "fault");
+  });
+
+  it("notes a recent restart after a fault, and forgets an old or settled-by-Stop one", () => {
+    const at = new Date(Date.now() - 30_000).toISOString();
+    app.motion = { ...(app.motion as object), fault: { id: 2, kind: "dispatch_failed", at, run_ms: 1000, active: false } };
+    (app.motion as { engine: { started_at: string } }).engine.started_at = new Date(Date.now() - 20_000).toISOString();
+    const view = render(<NowPlayingCard />);
+    expect(screen.getByRole("note")).toHaveTextContent(/^Restarted after a stop at .+\. A motion update could not be delivered to the device\.$/);
+
+    (app.motion as { engine: { started_at: string } }).engine.started_at = new Date(Date.now() - 60_000).toISOString();
+    view.rerender(<NowPlayingCard />);
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
   it("shows a vibrator without a Handy as vibration, with no drawing or pace", () => {
     app.state = { settings: { device: { configured_devices: ["vibrator"], playback_devices: ["vibrator"] } } };
     app.motion = { available: true, engine: { running: true, paused: false, running_ms: 30_000,

@@ -254,7 +254,7 @@ func (e *Engine) applyTempo(ctx context.Context, spec TempoSpec, admission uint6
 	err := e.sendTempoLocked(context.WithoutCancel(ctx), epoch)
 	e.commandMu.Unlock()
 	if err != nil && !errors.Is(err, transport.ErrTempoUnavailable) && e.validateRun(epoch) == nil {
-		err = errors.Join(err, e.stopForRecovery(ctx, epoch, "tempo_dispatch_failed", err.Error()))
+		err = errors.Join(err, e.stopForRecovery(ctx, epoch, "tempo_dispatch_failed", FaultOutputFailed, err.Error()))
 	}
 	return e.Snapshot(), err
 }
@@ -275,7 +275,7 @@ func (e *Engine) dispatchTempoIfNeeded(ctx context.Context, epoch uint64) error 
 		return nil
 	}
 	if err != nil && e.validateRun(epoch) == nil {
-		return errors.Join(err, e.stopForRecovery(ctx, epoch, "tempo_dispatch_failed", err.Error()))
+		return errors.Join(err, e.stopForRecovery(ctx, epoch, "tempo_dispatch_failed", FaultOutputFailed, err.Error()))
 	}
 	return err
 }

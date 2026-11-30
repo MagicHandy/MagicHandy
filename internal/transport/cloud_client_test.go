@@ -82,14 +82,40 @@ func TestCloudRESTTransportDispatchesHSPCommands(t *testing.T) {
 
 func TestCloudRESTTransportDeclaresBufferedLead(t *testing.T) {
 	capabilities := (&CloudRESTTransport{}).MotionTimingCapabilities()
-	if capabilities.RefillArrivalMargin != 1500*time.Millisecond {
-		t.Fatalf("interactive refill arrival margin = %v, want 1.5s", capabilities.RefillArrivalMargin)
+	if capabilities.RefillArrivalMargin != 2500*time.Millisecond || !capabilities.ResumesAfterStarvation {
+		t.Fatalf("interactive refill arrival margin = %v, resumes = %t, want 2.5s and pause-on-starving resume",
+			capabilities.RefillArrivalMargin, capabilities.ResumesAfterStarvation)
 	}
 	if capabilities.MinimumBufferedLead != 1500*time.Millisecond {
 		t.Fatalf("minimum buffered lead = %v, want 1.5s", capabilities.MinimumBufferedLead)
 	}
 	if capabilities.MinimumMediaBufferedLead != 10*time.Second {
 		t.Fatalf("minimum media buffered lead = %v, want 10s", capabilities.MinimumMediaBufferedLead)
+	}
+}
+
+func TestCloudRESTTransportReadsThePlaybackClock(t *testing.T) {
+	body := `{"result":{"play_state":1,"current_time":424639,"points":12}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/hsp/state") || r.Method != http.MethodGet {
+			t.Errorf("clock read sent %s %s, want only an HSP state read", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+
+	cloud := newTestCloudTransport(t, server.URL)
+	reading, result, err := cloud.ReadPlaybackClock(context.Background())
+	if err != nil || reading.StreamMillis != 424639 || reading.PlaybackState != "playing" || result.Kind != CommandKindHSPState {
+		t.Fatalf("reading=%+v result=%+v err=%v", reading, result, err)
+	}
+	if cloud.Diagnostics().PlaybackState != "playing" {
+		t.Fatal("the clock read must refresh the remembered playback state")
+	}
+	body = `{"result":{"play_state":1}}`
+	if _, _, err := cloud.ReadPlaybackClock(context.Background()); err == nil {
+		t.Fatal("a state without current_time must not produce a clock")
 	}
 }
 

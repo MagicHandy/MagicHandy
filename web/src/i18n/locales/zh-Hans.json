@@ -3796,5 +3796,20 @@
   "Starting voice…": "正在启动语音…",
   "Checking the ElevenLabs connection…": "正在检查 ElevenLabs 连接…",
   "It is running, but ElevenLabs refused the connection. The reason is below.": "它正在运行，但 ElevenLabs 拒绝了连接。原因见下方。",
-  "the saved minimum would make this hold faster; choose Pause": "最低速度会让保持变快。请选择暂停。"
+  "the saved minimum would make this hold faster; choose Pause": "最低速度会让保持变快。请选择暂停。",
+  "Stopped on its own": "自行停止",
+  "Motion stopped at {time}": "动作于 {time} 停止",
+  "Motion stopped": "动作已停止",
+  "Restarted after a stop at {time}. {reason}": "已在 {time} 停止后重新开始。{reason}",
+  "Motion stopped on its own: {reason}": "动作自行停止：{reason}",
+  "Motion stopped on its own": "动作自行停止",
+  "The connection was too slow to keep the device supplied with motion.": "连接太慢，无法持续为设备提供动作。",
+  "The device paused playback itself, for example from its button or another app.": "设备自行暂停了播放，例如通过其按钮或其他应用。",
+  "The device stopped playback itself.": "设备自行停止了播放。",
+  "The device stopped accepting motion.": "设备不再接受动作。",
+  "A motion update could not be delivered to the device.": "无法将动作更新发送到设备。",
+  "The motion plan could not continue.": "动作计划无法继续。",
+  "The stroke range could not be applied to the device.": "无法将行程范围应用到设备。",
+  "A device output stopped responding.": "某个设备输出停止响应。",
+  "Motion stopped after a device problem.": "动作因设备问题而停止。"
 }

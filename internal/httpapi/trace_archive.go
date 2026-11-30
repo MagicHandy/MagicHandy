@@ -22,6 +22,7 @@ const (
 func (s *Server) traceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/traces", s.handleTraceExport)
 	mux.HandleFunc("GET /api/traces/last-motion", s.handleLastMotionTrace)
+	mux.HandleFunc("GET /api/traces/last-fault", s.handleLastMotionFault)
 }
 
 // motionTraceArchive is the durable, bounded envelope for one stopped run.
@@ -69,19 +70,10 @@ func (s *Server) persistLastMotionTrace(_ string, firstSequence uint64) {
 	}
 }
 
+// writeLastMotionTrace persists the latest stopped run. Motion has already
+// stopped; persistence is diagnostic-only and never fails Stop.
 func (s *Server) writeLastMotionTrace(ctx context.Context, document []byte) {
-	err := s.store.Datastore().WithTx(ctx, func(tx *sql.Tx) error {
-		_, execErr := tx.ExecContext(ctx, `
-			INSERT INTO app_kv(key, value, updated_at) VALUES(?, ?, ?)
-			ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-		`, lastMotionTraceKey, string(document), time.Now().UTC().Format(time.RFC3339Nano))
-		return execErr
-	})
-	if err != nil {
-		// Motion has already stopped. Persistence is diagnostic-only and must not
-		// turn a successful Stop into a user-visible failure.
-		s.logger.Warn("last motion trace could not be persisted", "error", err)
-	}
+	s.writeDiagnosticDocument(ctx, lastMotionTraceKey, document)
 }
 
 func boundedMotionTraceArchive(

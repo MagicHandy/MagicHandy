@@ -21,6 +21,11 @@ const (
 	serverTimeSyncTTLSeconds      = 300
 	cloudMinimumBufferedLead      = 1500 * time.Millisecond
 	cloudMinimumMediaBufferedLead = 10 * time.Second
+	// cloudRefillArrivalMargin is the interactive coverage left when a refill
+	// lands. A Cloud append that arrives more than this late runs the device
+	// dry (ADR 0077); 2.5 s trades about a second of retarget latency for
+	// fewer such stalls than the previous 1.5 s.
+	cloudRefillArrivalMargin = 2500 * time.Millisecond
 )
 
 // CloudEndpointConfig controls the Cloud REST endpoint paths used by the client.
@@ -96,8 +101,10 @@ func (*CloudRESTTransport) MotionSamplingCapabilities() MotionSamplingCapabiliti
 func (*CloudRESTTransport) MotionTimingCapabilities() MotionTimingCapabilities {
 	return MotionTimingCapabilities{
 		MinimumBufferedLead:      cloudMinimumBufferedLead,
-		RefillArrivalMargin:      cloudMinimumBufferedLead,
+		RefillArrivalMargin:      cloudRefillArrivalMargin,
 		MinimumMediaBufferedLead: cloudMinimumMediaBufferedLead,
+		// HSP setup enables pause_on_starving, and every reply carries play_state.
+		ResumesAfterStarvation: true,
 	}
 }
 
@@ -387,6 +394,38 @@ func (t *CloudRESTTransport) CheckConnection(ctx context.Context) (ConnectionChe
 func (t *CloudRESTTransport) ReadState(ctx context.Context) (HSPStateSnapshot, CommandResult, error) {
 	result, body, err := t.dispatchWithBody(ctx, t.builder.BuildHSPState())
 	return stateSnapshotFromBody(body), result, err
+}
+
+// ReadPlaybackClock reads the device's HSP current_time and play_state without
+// sending motion. It holds the HSP lock so the read cannot interleave with an
+// append to the same stream.
+func (t *CloudRESTTransport) ReadPlaybackClock(ctx context.Context) (PlaybackClockReading, CommandResult, error) {
+	t.hspMu.Lock()
+	defer t.hspMu.Unlock()
+	result, body, err := t.dispatchWithBody(ctx, t.builder.BuildHSPState())
+	if err != nil {
+		return PlaybackClockReading{}, result, err
+	}
+	reading, ok := playbackClockFromBody(body)
+	if !ok {
+		return PlaybackClockReading{}, result, errors.New("cloud HSP state did not report current_time")
+	}
+	return reading, result, nil
+}
+
+func playbackClockFromBody(body []byte) (PlaybackClockReading, bool) {
+	var payload any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return PlaybackClockReading{}, false
+	}
+	for _, candidate := range statePayloadCandidates(payload) {
+		current, ok := candidate["current_time"].(float64)
+		if !ok || math.IsNaN(current) || math.IsInf(current, 0) || current < 0 || current > 1<<31-1 {
+			continue
+		}
+		return PlaybackClockReading{StreamMillis: int64(current), PlaybackState: statePlaybackValue(candidate)}, true
+	}
+	return PlaybackClockReading{}, false
 }
 
 // ListenStateEvents reads an HSP server-sent event stream until the context ends.

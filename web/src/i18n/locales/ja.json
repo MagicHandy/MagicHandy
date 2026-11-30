@@ -3796,5 +3796,20 @@
   "Starting voice…": "音声を起動中…",
   "Checking the ElevenLabs connection…": "ElevenLabs への接続を確認中…",
   "It is running, but ElevenLabs refused the connection. The reason is below.": "動作していますが、ElevenLabs が接続を拒否しました。理由は下に表示されています。",
-  "the saved minimum would make this hold faster; choose Pause": "最低ペースでは速くなります。選択してください：一時停止。"
+  "the saved minimum would make this hold faster; choose Pause": "最低ペースでは速くなります。選択してください：一時停止。",
+  "Stopped on its own": "自動的に停止",
+  "Motion stopped at {time}": "{time} に動作が停止しました",
+  "Motion stopped": "動作が停止しました",
+  "Restarted after a stop at {time}. {reason}": "{time} の停止後に再開しました。{reason}",
+  "Motion stopped on its own: {reason}": "動作が自動的に停止しました: {reason}",
+  "Motion stopped on its own": "動作が自動的に停止しました",
+  "The connection was too slow to keep the device supplied with motion.": "接続が遅すぎて、デバイスへの動作の供給が追いつきませんでした。",
+  "The device paused playback itself, for example from its button or another app.": "デバイス自身が再生を一時停止しました（本体のボタンや別のアプリなど）。",
+  "The device stopped playback itself.": "デバイス自身が再生を停止しました。",
+  "The device stopped accepting motion.": "デバイスが動作を受け付けなくなりました。",
+  "A motion update could not be delivered to the device.": "動作の更新をデバイスに届けられませんでした。",
+  "The motion plan could not continue.": "動作プランを続行できませんでした。",
+  "The stroke range could not be applied to the device.": "ストローク範囲をデバイスに適用できませんでした。",
+  "A device output stopped responding.": "デバイスの出力が応答しなくなりました。",
+  "Motion stopped after a device problem.": "デバイスの問題により動作が停止しました。"
 }

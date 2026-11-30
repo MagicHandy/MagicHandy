@@ -80,6 +80,26 @@ type MotionTimingCapabilities struct {
 	// clock-locked media stream. Interactive targets retain
 	// MinimumBufferedLead so retargets do not inherit media-sized latency.
 	MinimumMediaBufferedLead time.Duration
+	// ResumesAfterStarvation reports that the device holds its position when
+	// its accepted points run out and continues from the same stream time
+	// once the next refill is accepted (HSP pause_on_starving). The engine may
+	// then re-anchor its clock and keep an interactive run going instead of
+	// stopping it (ADR 0077). The owner must also implement
+	// PlaybackClockReader.
+	ResumesAfterStarvation bool
+}
+
+// PlaybackClockReading is the device's own stream playhead.
+type PlaybackClockReading struct {
+	StreamMillis  int64
+	PlaybackState string
+}
+
+// PlaybackClockReader reads the device's current stream playhead without
+// sending motion. The engine uses it to re-anchor its clock after the device
+// paused on starvation.
+type PlaybackClockReader interface {
+	ReadPlaybackClock(ctx context.Context) (PlaybackClockReading, CommandResult, error)
 }
 
 // MotionTimingCapabilitiesProvider exposes optional device timing constraints.

@@ -12,6 +12,7 @@ const app = vi.hoisted(() => ({
   voiceEnabled: false,
   workers: undefined as Record<string, { state: string; started_at?: string }> | undefined,
   ttsUpdate: undefined as VoiceModuleUpdate | undefined,
+  motion: null as unknown,
 }));
 
 vi.mock("../api/client", () => ({
@@ -31,6 +32,7 @@ vi.mock("../state/app-state", () => ({
       voice: { workers: app.workers, modules: { tts: { update: app.ttsUpdate } } },
     },
   }),
+  useMotionState: () => app.motion,
   useNotifications: () => ({
     items: [],
     unreadCount: 0,
@@ -50,6 +52,7 @@ describe("NotificationCenter release checks", () => {
     app.voiceEnabled = false;
     app.workers = undefined;
     app.ttsUpdate = undefined;
+    app.motion = null;
     app.push.mockReset();
     updateStatus.mockReset();
     updateStatus.mockResolvedValue({ state: "current", current_version: "1.0.0" });
@@ -106,5 +109,34 @@ describe("NotificationCenter release checks", () => {
     expect(app.push).not.toHaveBeenCalledWith(expect.objectContaining({
       sourceKey: expect.stringContaining("asr"),
     }));
+  });
+});
+
+describe("NotificationCenter motion faults", () => {
+  beforeEach(() => {
+    setLocaleForTest("en", english);
+    app.mode = "manual";
+    app.motion = null;
+    app.push.mockReset();
+    updateStatus.mockReset();
+    updateStatus.mockResolvedValue({ state: "current", current_version: "1.0.0" });
+  });
+
+  it("records each run the engine ended on its own once, keyed by when it happened", () => {
+    app.motion = { available: true, fault: { id: 1, kind: "device_paused", at: "2026-11-29T03:57:21Z", run_ms: 5000, active: true } };
+    const view = render(<NotificationCenter open={false} onOpenChange={vi.fn()} />);
+    const faults = () => app.push.mock.calls.map(([draft]) => draft).filter((draft) => draft.sourceKey?.startsWith("motion-fault:"));
+    expect(faults()).toEqual([expect.objectContaining({
+      title: "Motion stopped on its own",
+      detail: "The device paused playback itself, for example from its button or another app.",
+      category: "system",
+      tone: "warning",
+      sourceKey: "motion-fault:2026-11-29T03:57:21Z",
+    })]);
+
+    // Settling the same fault is not a new one.
+    app.motion = { available: true, fault: { id: 1, kind: "device_paused", at: "2026-11-29T03:57:21Z", run_ms: 5000, active: false } };
+    view.rerender(<NotificationCenter open={false} onOpenChange={vi.fn()} />);
+    expect(faults()).toHaveLength(1);
   });
 });

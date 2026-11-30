@@ -169,6 +169,35 @@ func TestHandyLeaseRejectsEveryStaleWriteButDoesNotStopReplacement(t *testing.T)
 	}
 }
 
+func TestHandyLeaseForwardsPlaybackClockReaderOnlyWhenSupported(t *testing.T) {
+	var valid atomic.Bool
+	valid.Store(true)
+	if _, ok := NewLeasedTransport(NewFake(), valid.Load).(PlaybackClockReader); ok {
+		t.Fatal("leased Fake must not advertise PlaybackClockReader")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"result":{"play_state":1,"current_time":12345}}`))
+	}))
+	defer server.Close()
+	lease := NewLeasedTransport(newTestCloudTransport(t, server.URL), valid.Load)
+	reader, ok := lease.(PlaybackClockReader)
+	if !ok {
+		t.Fatal("leased CloudRESTTransport must implement PlaybackClockReader")
+	}
+	if _, ok := lease.(MotionStartupStateProvider); !ok {
+		t.Fatal("leased CloudRESTTransport must keep MotionStartupStateProvider")
+	}
+	reading, _, err := reader.ReadPlaybackClock(t.Context())
+	if err != nil || reading.StreamMillis != 12345 || reading.PlaybackState != "playing" {
+		t.Fatalf("reading=%+v err=%v", reading, err)
+	}
+	valid.Store(false)
+	if _, _, err := reader.ReadPlaybackClock(t.Context()); err == nil {
+		t.Fatal("stale lease must reject clock reads")
+	}
+}
+
 func TestThreeHandysFailurePolicyAndRetiredPeerCannotRejoin(t *testing.T) {
 	for _, keep := range []bool{false, true} {
 		t.Run(map[bool]string{false: "stop_all", true: "continue"}[keep], func(t *testing.T) {
