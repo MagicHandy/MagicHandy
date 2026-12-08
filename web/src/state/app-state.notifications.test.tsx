@@ -154,4 +154,37 @@ describe("notification feedback channel", () => {
     const stored = JSON.parse(window.sessionStorage.getItem("magichandy-notifications-v1") || "{}") as { sourceKeys?: string[] };
     expect(stored.sourceKeys).toContain("scan-complete:hidden");
   });
+
+  it("keeps when a pushed event happened, and stamps unreadable or future times now", () => {
+    function DatedHarness() {
+      const { items, push } = useNotifications();
+      return (
+        <>
+          <button type="button" onClick={() => push({ title: "Old fault", category: "system", createdAt: "2026-11-29T03:57:21Z" })}>Push old</button>
+          <button type="button" onClick={() => push({ title: "Unreadable", category: "system", createdAt: "not a time" })}>Push unreadable</button>
+          <button type="button" onClick={() => push({ title: "Future", category: "system", createdAt: "2999-01-01T00:00:00Z" })}>Push future</button>
+          <ul aria-label="Notification times">
+            {items.map((item) => <li key={item.id} data-title={item.title}>{item.createdAt}</li>)}
+          </ul>
+        </>
+      );
+    }
+    render(
+      <ToastProvider>
+        <DatedHarness />
+      </ToastProvider>,
+    );
+    const before = Date.now();
+    for (const name of ["Push old", "Push unreadable", "Push future"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+    }
+    const after = Date.now();
+    const time = (title: string) => document.querySelector(`li[data-title="${title}"]`)?.textContent ?? "";
+    expect(time("Old fault")).toBe("2026-11-29T03:57:21.000Z");
+    for (const title of ["Unreadable", "Future"]) {
+      const stamped = Date.parse(time(title));
+      expect(stamped).toBeGreaterThanOrEqual(before);
+      expect(stamped).toBeLessThanOrEqual(after);
+    }
+  });
 });

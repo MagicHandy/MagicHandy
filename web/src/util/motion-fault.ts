@@ -2,6 +2,7 @@
 // backend names the cause; these helpers only translate it for people.
 import type { MotionFault } from "../api/types";
 import { t } from "../i18n";
+import { formatLocalTime } from "./format";
 
 /** How long a recovered fault stays noted in Now playing. */
 const RECENT_FAULT_MS = 3 * 60_000;
@@ -23,12 +24,7 @@ export function motionFaultReason(kind: string): string {
 /** The fault's local time, with its date when it was not today: a restored
  * fault can be from an earlier day. */
 export function motionFaultTime(at: string, now = new Date()): string {
-  const date = new Date(at);
-  if (Number.isNaN(date.getTime())) return "";
-  const today = date.toDateString() === now.toDateString();
-  return new Intl.DateTimeFormat(undefined, today
-    ? { hour: "numeric", minute: "2-digit" }
-    : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(date);
+  return formatLocalTime(at, now);
 }
 
 /** A settled fault that a run started after, within the last few minutes. */

@@ -187,10 +187,20 @@ func TestAutopilotEdgeOfferedOnlyWhenApplicable(t *testing.T) {
 			c.LLM.Connections = []config.ModelConnection{studio}
 			c.LLM.MotionPlanner.Provider, c.LLM.MotionPlanner.ConnectionID = "connection", studio.ID
 		}, false, false},
-		{"Decisions planner", func(c *config.Settings) {
+		// The Decisions service is advanced whatever the conversation model
+		// is, so a simple local chat model must not withhold its Pause.
+		{"Decisions planner with a simple conversation model", func(c *config.Settings) {
+			c.LLM.LocalCapabilityLevel = config.ModelCapabilitySimple
+			c.LLM.MotionPlanner.Provider = config.MotionPlannerDecisions
+		}, false, true},
+		{"Decisions planner with an advanced conversation model", func(c *config.Settings) {
 			c.LLM.LocalCapabilityLevel = config.ModelCapabilityAdvanced
 			c.LLM.MotionPlanner.Provider = config.MotionPlannerDecisions
 		}, false, true},
+		{"Decisions planner not opted in", func(c *config.Settings) {
+			c.LLM.MotionPlanner.Provider = config.MotionPlannerDecisions
+			c.Autopilot.AllowEdgeControls = false
+		}, false, false},
 		{"not opted in", func(c *config.Settings) {
 			c.LLM.LocalCapabilityLevel = config.ModelCapabilityAdvanced
 			c.Autopilot.AllowEdgeControls = false

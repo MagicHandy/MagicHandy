@@ -47,6 +47,10 @@ type motionFaultState struct {
 	// newest and never blocks the caller on storage.
 	revision uint64
 	persist  *traceArchiveWriter
+	// stopped is the engine's own fault as an Emergency Stop left it. A
+	// recovery that ended the same run can archive that fault only after the
+	// Stop settled the latest one, and then records it already settled.
+	stopped *motion.Fault
 }
 
 // persistedMotionFault is the stored copy of the on-screen record.
@@ -80,7 +84,8 @@ func (s *Server) persistMotionFault(fault motion.Fault, firstSequence uint64) {
 	}
 	s.faults.mu.Lock()
 	s.faults.nextID++
-	s.faults.latest = &motionFaultView{ID: s.faults.nextID, Kind: fault.Kind, At: fault.At, RunMillis: fault.RunMillis, Active: true}
+	settledByStop := s.faults.stopped != nil && *s.faults.stopped == fault
+	s.faults.latest = &motionFaultView{ID: s.faults.nextID, Kind: fault.Kind, At: fault.At, RunMillis: fault.RunMillis, Active: !settledByStop}
 	s.recordMotionFaultLocked()
 	s.faults.mu.Unlock()
 	s.observations.notifyMotionChange()
@@ -92,6 +97,24 @@ func (s *Server) persistMotionFault(fault motion.Fault, firstSequence uint64) {
 func (s *Server) settleMotionFault() {
 	s.faults.mu.Lock()
 	defer s.faults.mu.Unlock()
+	s.settleMotionFaultLocked()
+}
+
+// settleMotionFaultAfterStop settles the latest fault once an Emergency Stop
+// has drained the engine. stopped is the engine's fault in the state that Stop
+// returned. A recovery reached from a request can still be archiving that
+// fault, so persistMotionFault records it settled when it arrives.
+func (s *Server) settleMotionFaultAfterStop(stopped *motion.Fault) {
+	s.faults.mu.Lock()
+	defer s.faults.mu.Unlock()
+	if stopped != nil {
+		fault := *stopped
+		s.faults.stopped = &fault
+	}
+	s.settleMotionFaultLocked()
+}
+
+func (s *Server) settleMotionFaultLocked() {
 	if s.faults.latest != nil && s.faults.latest.Active {
 		s.faults.latest.Active = false
 		s.recordMotionFaultLocked()

@@ -53,7 +53,7 @@ Packaged users review the release notes and checksums and run the newer setup
 over the existing installation. Inno Setup uses the stable app identity, closes
 the running `magichandy.exe`, replaces program files, and leaves
 `%APPDATA%\MagicHandy` intact. Database migrations remain the new core's
-responsibility at startup. Reviewed alpha setup remains unsigned under ADR 0014;
+responsibility at startup. Reviewed setup remains unsigned under ADR 0014;
 a new security classification is never a bypass step.
 
 Portable users replace the extracted application directory with the new

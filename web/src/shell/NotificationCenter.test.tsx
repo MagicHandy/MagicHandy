@@ -132,6 +132,8 @@ describe("NotificationCenter motion faults", () => {
       category: "system",
       tone: "warning",
       sourceKey: "motion-fault:2026-11-29T03:57:21Z",
+      // A restored fault keeps its own time rather than the reopen time.
+      createdAt: "2026-11-29T03:57:21Z",
     })]);
 
     // Settling the same fault is not a new one.

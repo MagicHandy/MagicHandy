@@ -1272,8 +1272,8 @@ VirusTotal report:
    SmartScreen bypass. A newly detected public artifact is withdrawn and
    investigated before another version is published.
 8. **Published tags remain immutable.** A withdrawn version keeps its tag and a
-   source-tree notice explaining the withdrawal. A corrected release uses the
-   next SemVer prerelease ordinal.
+   source-tree notice explaining the withdrawal. A corrected release uses a
+   new version: the next prerelease ordinal or, from 1.0.0, the next patch.
 
 Microsoft Artifact Signing and SignPath Foundation are viable protected signing
 services. Selecting and provisioning one is an infrastructure decision that
@@ -1294,7 +1294,7 @@ Positive:
 
 Negative:
 
-- public alpha executables still have no publisher identity and may show
+- public executables still have no publisher identity and may show
   reputation warnings until signing is provisioned;
 - Microsoft's determination covers the submitted alpha.6 hash, not alpha.8,
   alpha.9, alpha.10, alpha.11, alpha.13, or any later package; the later exceptions therefore add

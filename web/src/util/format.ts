@@ -5,6 +5,16 @@ export function formatClock(ms?: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+/** A local time, with its date when it is not today, or "" when unreadable. */
+export function formatLocalTime(value: string, now = new Date()): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const today = date.toDateString() === now.toDateString();
+  return new Intl.DateTimeFormat(undefined, today
+    ? { hour: "numeric", minute: "2-digit" }
+    : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(date);
+}
+
 export function clampPercent(value: number | undefined, fallback: number): number {
   if (typeof value !== "number" || Number.isNaN(value)) return fallback;
   return Math.min(100, Math.max(0, value));

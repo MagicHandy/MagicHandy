@@ -139,12 +139,12 @@ directory. The exact setup then receives lifecycle verification:
 ```powershell
 $commit = (git rev-parse HEAD).Trim()
 .\scripts\release\Build-WindowsRelease.ps1 `
-  -Version 0.1.0-alpha.13 `
+  -Version 1.0.0 `
   -Commit $commit `
   -OutputRoot artifacts\release `
   -SkipFrontendBuild
 .\scripts\release\Test-WindowsRelease.ps1 `
-  -Version 0.1.0-alpha.13 `
+  -Version 1.0.0 `
   -Commit $commit `
   -ArtifactsRoot artifacts\release `
   -ArtifactPolicy ReviewedUnsignedPublic `
@@ -206,7 +206,7 @@ are marked as GitHub prereleases.
 
 ## Release Boundaries
 
-- Reviewed public alpha setup remains visibly unsigned. Do not bypass Defender
+- Reviewed public setup remains visibly unsigned. Do not bypass Defender
   or SmartScreen if a new artifact is classified as unsafe; withdraw and submit
   that exact hash for analysis. A real certificate, protected signing identity,
   timestamp service, and revocation process remain required to retire the

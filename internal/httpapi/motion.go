@@ -489,8 +489,9 @@ func (s *Server) dispatchEmergencyStop(ctx context.Context, reason string, reque
 		return s.stopSelectedTransport(stopCtx, reason+"_no_engine")
 	})
 	// Re-settle after draining the engine so a recovery fault that raced with
-	// Stop cannot leave an active fault badge after Stop completed.
-	s.settleMotionFault()
+	// Stop cannot leave an active fault badge after Stop completed. The
+	// engine's own fault covers a recovery that is still archiving it.
+	s.settleMotionFaultAfterStop(stopped.State.Fault)
 	return emergencyStopResult{state: stopped.State, engineAvailable: stopped.Engine, transportResult: stopped.Result,
 		transportAvailable: !stopped.Engine && stopped.Result.Status != "no_devices" && (err == nil || stopped.Result.Transport != "")}, err
 }

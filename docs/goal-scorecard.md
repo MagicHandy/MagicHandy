@@ -1,5 +1,29 @@
 # Goal Scorecard
 
+## 2026-12-08 — Pre-release review fixes for v1.0.0
+
+Both columns were built here with Go 1.26.11, `CGO_ENABLED=0`,
+`-buildvcs=false -trimpath` and `-ldflags "-s -w"`, the review bug fixes from a
+clean checkout of `2bc65a07`. Gzip is level 9 for both columns.
+
+| Measurement | Review bug fixes | Pre-release review fixes |
+| --- | ---: | ---: |
+| Stripped executable | 26,160,640 | 26,162,688 (+2,048, 0.01%) |
+| Canonical UI, 25 files | 3,092,693 | 3,092,750 (+57, <0.01%) |
+| Main JavaScript, raw / gzip | 860,786 / 233,534 | 860,843 / 233,550 |
+| Main CSS, raw / gzip | 200,118 / 34,560 | 200,118 / 34,560 |
+
+An independent review before the first stable release found five issues, all
+fixed here:
+- the Decisions planner's Autopilot Pause depended on the chat model's level;
+- a recovery fault archived after an Emergency Stop could arrive active;
+- Now playing hid an unsettled fault while motion was unavailable;
+- a restored fault's notification took the time the app reopened;
+- some docs kept alpha wording or an old Go minimum.
+
+No string, dependency or goroutine is added. No idle-RSS or cold-start change is
+claimed.
+
 ## 2026-12-07 — Review bug fixes after alpha.94
 
 Both columns were built here with Go 1.26.11, `CGO_ENABLED=0`,

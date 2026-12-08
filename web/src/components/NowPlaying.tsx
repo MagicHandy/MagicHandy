@@ -149,7 +149,10 @@ export function useNowPlaying(): NowPlayingView {
     honest: t("Commanded values, not measurements."),
     elapsed: formatClock(engine?.running_ms),
   };
-  if (current === "fault" && fault) {
+  // An unsettled fault is explained even while motion is unavailable, for
+  // example after a restart before its Bluetooth device reconnects. The state
+  // label stays Unavailable.
+  if (fault?.active && (current === "fault" || current === "unavailable")) {
     const time = motionFaultTime(fault.at);
     view.title = time ? t("Motion stopped at {time}", { time }) : t("Motion stopped");
     view.subtitle = motionFaultReason(fault.kind);

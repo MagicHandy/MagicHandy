@@ -23,11 +23,17 @@ func autopilotEdgeControlsFor(settings config.Settings) autopilotEdgeControls {
 	if !settings.Autopilot.AllowEdgeControls || settings.LLM.MotionGenerationMode == config.LLMMotionModeOff {
 		return autopilotEdgeControls{}
 	}
+	if !edgeReturnPlannable(settings.LLM) {
+		// The Decisions service is an advanced planner (see ModelRouting)
+		// whatever the conversation model is. PlanningSettings would resolve
+		// it to the conversation model, so its level is not read from there.
+		return autopilotEdgeControls{pause: true}
+	}
 	planner, err := settings.LLM.PlanningSettings()
 	if err != nil || !edgeFeedbackEnabled(planner) {
 		return autopilotEdgeControls{}
 	}
-	return autopilotEdgeControls{now: edgeReturnPlannable(settings.LLM), pause: true}
+	return autopilotEdgeControls{now: true, pause: true}
 }
 
 func (c autopilotEdgeControls) any() bool { return c.now || c.pause }
