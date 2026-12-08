@@ -20,10 +20,15 @@ export function motionFaultReason(kind: string): string {
   }
 }
 
-export function motionFaultTime(at: string): string {
+/** The fault's local time, with its date when it was not today: a restored
+ * fault can be from an earlier day. */
+export function motionFaultTime(at: string, now = new Date()): string {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(date);
+  const today = date.toDateString() === now.toDateString();
+  return new Intl.DateTimeFormat(undefined, today
+    ? { hour: "numeric", minute: "2-digit" }
+    : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(date);
 }
 
 /** A settled fault that a run started after, within the last few minutes. */

@@ -113,3 +113,9 @@ ordering.
 `GET /api/motion/events` emits `event: motion` Server-Sent Events containing the
 same envelope as `GET /api/motion/state`. The browser UI consumes this stream for
 the visualizer and keeps HTTP polling as a fallback and diagnostics source.
+
+The stream checks the motion state every 125 ms. While a run is starting,
+running, paused or completing, every check emits. While no run is live, a
+check emits only when the envelope changed apart from its observation stamp,
+with a one-second heartbeat; a remote command change emits at once. Remote
+commands are delivered on every check either way.

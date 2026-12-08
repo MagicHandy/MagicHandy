@@ -189,6 +189,7 @@ func (m *Manager) reserveMovingHold(ctx context.Context, previous, holding motio
 	}
 	m.loop.generation++
 	generation := m.loop.generation
+	m.recordAutonomousEdgeStepLocked(turn)
 	if !turn.Autonomous() {
 		m.cancelOperationLocked()
 	}

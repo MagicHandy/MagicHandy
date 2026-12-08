@@ -46,6 +46,7 @@ func (m *Manager) BeginEdgePause(t *EdgeTurn) (func(bool), bool) {
 		m.user.pending[pauseID] = struct{}{}
 		m.user.paused = true
 		m.loop.generation++
+		m.recordAutonomousEdgeStepLocked(t)
 		if t == nil || !t.autopilot {
 			m.cancelOperationLocked()
 		}

@@ -14,7 +14,7 @@ const chatApp = vi.hoisted(() => ({
     voice: { workers: { asr: { state: "running", model_state: "ready" } } },
   },
 }));
-vi.mock("../state/app-state", () => ({ useAppState: () => chatApp, useToast: () => ({ show: vi.fn() }) }));
+vi.mock("../state/app-state", () => ({ useAppState: () => chatApp, useToast: () => ({ show: vi.fn() }), useMotionState: () => null }));
 vi.mock("../state/voice-playback", () => ({ useVoicePlayback: () => ({ queueSpeech: vi.fn() }) }));
 
 vi.mock("../api/client", () => ({

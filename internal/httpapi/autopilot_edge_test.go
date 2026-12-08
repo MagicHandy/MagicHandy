@@ -154,6 +154,77 @@ func TestAutopilotEdgeChoiceUsesRunningButtonPath(t *testing.T) {
 	}
 }
 
+// Autopilot is offered an Edge control only when the parsed answer and the
+// application would both accept it. Edge now also needs a planner that can
+// choose the hold's return; the Decisions planner cannot, so it gets Pause only.
+func TestAutopilotEdgeOfferedOnlyWhenApplicable(t *testing.T) {
+	s := newTestServer(t)
+	post := personalizationRequest(t, s, http.MethodPost, "/api/motion/start", `{"pattern":"flow-full-sweeps","speed_percent":70}`)
+	if post.Code != 200 {
+		t.Fatal(post.Body.String())
+	}
+	defer stopMotion(t, s)
+	base, _ := s.store.Snapshot()
+	base.Autopilot.AllowEdgeControls = true
+	hosted := config.ModelConnection{ID: "hosted", Name: "Hosted", Provider: config.LLMProviderOpenRouter, Model: "hosted-model"}
+	studio := config.ModelConnection{ID: "studio", Name: "Studio", Provider: config.LLMProviderCompatible, Model: "small", CapabilityLevel: config.ModelCapabilityIntermediate}
+	for _, row := range []struct {
+		name       string
+		edit       func(*config.Settings)
+		now, pause bool
+	}{
+		{"advanced local model", func(c *config.Settings) { c.LLM.LocalCapabilityLevel = config.ModelCapabilityAdvanced }, true, true},
+		{"simple local model", func(c *config.Settings) { c.LLM.LocalCapabilityLevel = config.ModelCapabilitySimple }, false, false},
+		{"hosted conversation with a simple local planner", func(c *config.Settings) {
+			c.LLM.Connections, c.LLM.ConversationConnectionID = []config.ModelConnection{hosted}, hosted.ID
+			c.LLM.MotionPlanner.Provider = config.MotionPlannerLocal
+		}, false, false},
+		{"simple conversation with a ChatGPT planner", func(c *config.Settings) {
+			c.LLM.MotionPlanner.Provider, c.LLM.MotionPlanner.Model = config.MotionPlannerChatGPT, "planner-model"
+		}, true, true},
+		{"intermediate planner connection", func(c *config.Settings) {
+			c.LLM.LocalCapabilityLevel = config.ModelCapabilityAdvanced
+			c.LLM.Connections = []config.ModelConnection{studio}
+			c.LLM.MotionPlanner.Provider, c.LLM.MotionPlanner.ConnectionID = "connection", studio.ID
+		}, false, false},
+		{"Decisions planner", func(c *config.Settings) {
+			c.LLM.LocalCapabilityLevel = config.ModelCapabilityAdvanced
+			c.LLM.MotionPlanner.Provider = config.MotionPlannerDecisions
+		}, false, true},
+		{"not opted in", func(c *config.Settings) {
+			c.LLM.LocalCapabilityLevel = config.ModelCapabilityAdvanced
+			c.Autopilot.AllowEdgeControls = false
+		}, false, false},
+		{"motion generation off", func(c *config.Settings) {
+			c.LLM.LocalCapabilityLevel = config.ModelCapabilityAdvanced
+			c.LLM.MotionGenerationMode = config.LLMMotionModeOff
+		}, false, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			cfg := base
+			cfg.LLM.Connections = nil
+			row.edit(&cfg)
+			plan := s.autopilotEdgePlan(cfg)
+			if (plan != "") != (row.now || row.pause) {
+				t.Fatalf("offered plan %q, want controls now=%t pause=%t", plan, row.now, row.pause)
+			}
+			offered := map[string]bool{}
+			for _, choice := range autopilotEdgeChoices(autopilotEdgeControlsFor(cfg)) {
+				offered[choice.Value] = true
+			}
+			for action, want := range map[string]bool{chat.EdgeNow: row.now, chat.EdgePause: row.pause} {
+				if offered[action] != want {
+					t.Errorf("%s offered=%t, want %t", action, offered[action], want)
+				}
+				_, err := mapAutopilotEdgeResponse(chat.AutopilotResponse{EdgeAction: action, EdgePlanID: "plan"}, cfg)
+				if (err == nil) != want {
+					t.Errorf("%s accepted=%t, want %t (%v)", action, err == nil, want, err)
+				}
+			}
+		})
+	}
+}
+
 func TestAutonomousEdgeDefaultsOffAndRequiresAdvanced(t *testing.T) {
 	s := newTestServer(t)
 	post := personalizationRequest(t, s, http.MethodPost, "/api/motion/start", `{"pattern":"flow-full-sweeps","speed_percent":70}`)
@@ -161,24 +232,23 @@ func TestAutonomousEdgeDefaultsOffAndRequiresAdvanced(t *testing.T) {
 		t.Fatal(post.Body.String())
 	}
 	cfg, _ := s.store.Snapshot()
-	planner := cfg.LLM
-	planner.LocalCapabilityLevel = config.ModelCapabilityAdvanced
-	if cfg.Autopilot.AllowEdgeControls || s.autopilotEdgePlan(cfg, planner) != "" {
+	cfg.LLM.LocalCapabilityLevel = config.ModelCapabilityAdvanced
+	if cfg.Autopilot.AllowEdgeControls || s.autopilotEdgePlan(cfg) != "" {
 		t.Fatal("automatic Edge enabled by default")
 	}
 	cfg.Autopilot.AllowEdgeControls = true
-	if s.autopilotEdgePlan(cfg, planner) == "" {
+	if s.autopilotEdgePlan(cfg) == "" {
 		t.Fatal("missing opted-in button")
 	}
 	for _, tier := range []string{config.ModelCapabilitySimple, config.ModelCapabilityIntermediate, config.ModelCapabilityAdvancedNoReasoning} {
-		planner.LocalCapabilityLevel = tier
-		if s.autopilotEdgePlan(cfg, planner) != "" {
+		cfg.LLM.LocalCapabilityLevel = tier
+		if s.autopilotEdgePlan(cfg) != "" {
 			t.Fatal("wrong planning capability", tier)
 		}
 	}
 	stopMotion(t, s)
-	planner.LocalCapabilityLevel = config.ModelCapabilityAdvanced
-	if s.autopilotEdgePlan(cfg, planner) != "" {
+	cfg.LLM.LocalCapabilityLevel = config.ModelCapabilityAdvanced
+	if s.autopilotEdgePlan(cfg) != "" {
 		t.Fatal("stopped engine offered autonomous buttons")
 	}
 }

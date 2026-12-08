@@ -152,20 +152,28 @@ func (s *Server) handleMotionEvents(w http.ResponseWriter, r *http.Request) {
 
 	remoteTab := remoteIdentity(r, clientIDFromRequest(r))
 	var remoteAfter uint64
-	emit := func(shared bool) bool {
-		if err := writeSSE(w, "motion", s.clientMotionObservation(r, shared)); err != nil {
-			return false
+	var sent motionStreamFrame
+	// Every tick looks; an idle, unchanged observation goes out only on the
+	// heartbeat. Remote commands are delivered on every tick either way.
+	emit := func(shared, force bool) bool {
+		observation := s.clientMotionObservation(r, shared)
+		if due, frame := sent.due(observation, time.Now(), force); due {
+			if err := writeSSE(w, "motion", observation); err != nil {
+				return false
+			}
+			sent = frame
 		}
 		return s.deliverRemoteCommands(w, r, remoteTab, &remoteAfter)
 	}
 	changed := s.observations.nextMotionChange()
-	if !emit(false) {
+	if !emit(false, true) {
 		return
 	}
 
 	ticker := time.NewTicker(motionEventInterval)
 	defer ticker.Stop()
 	for {
+		force := false
 		select {
 		case <-s.lifecycleCtx.Done():
 			return
@@ -174,9 +182,10 @@ func (s *Server) handleMotionEvents(w http.ResponseWriter, r *http.Request) {
 		case <-changed:
 			changed = s.observations.nextMotionChange()
 			ticker.Reset(motionEventInterval)
+			force = true
 		case <-ticker.C:
 		}
-		if !emit(true) {
+		if !emit(true, force) {
 			return
 		}
 	}
@@ -1020,6 +1029,7 @@ func (s *Server) Close() {
 		if s.faultArchive != nil {
 			s.faultArchive.close()
 		}
+		s.closeMotionFaults()
 		if s.accessAudit != nil {
 			s.recordAccessEvent(context.Background(), audit.Event{Kind: audit.ServerStopped, Outcome: "success", Operation: "shutdown", StopSequence: s.stopSequence.Load()})
 			s.accessAudit.Close()

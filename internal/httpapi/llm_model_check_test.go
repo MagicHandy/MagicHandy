@@ -206,6 +206,45 @@ func TestTemplateFixRouteTogglesTheOfferedFixAndFeedsTheRunner(t *testing.T) {
 	}
 }
 
+// A template fix restart must not close the runner under a reply it is still
+// producing: it cancels the active request and waits for it to unwind first.
+func TestTemplateFixRestartWaitsForTheActiveRequest(t *testing.T) {
+	s := newTestServer(t)
+	s.stopLLMAutoload()
+	worker := &closeTrackingLLMProvider{}
+	s.llm.cached = worker
+	active, _, release, err := s.llmRequests.acquire(t.Context(), llmRequestInteractive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	settings, _ := s.store.Snapshot()
+	result := make(chan error, 1)
+	go func() { result <- s.restartSelectedLLM(t.Context(), settings.LLM) }()
+	select {
+	case <-active.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("the restart did not cancel the active request")
+	}
+	select {
+	case err := <-result:
+		t.Fatalf("the restart finished while the request was still unwinding (closes=%d, err=%v)", worker.closes.Load(), err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if worker.closes.Load() != 0 {
+		t.Fatal("the restart closed the runner under an active request")
+	}
+	release()
+	select {
+	case err := <-result:
+		if err != nil || worker.closes.Load() != 1 {
+			t.Fatalf("restart = %v, closes = %d", err, worker.closes.Load())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the restart did not finish after the request ended")
+	}
+}
+
 func TestPersonaReplyLengthOverridesSettings(t *testing.T) {
 	settings := config.DefaultSettings().LLM
 	settings.ChatVoice, settings.ReplyLength, settings.MaxOutputTokens = config.LLMChatVoiceExplicit, config.LLMReplyLengthShort, 256

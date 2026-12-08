@@ -1,8 +1,9 @@
 // Original Handy: the front view drawn from the product. A near-flat cap and a
 // base section set off by seams, the waisted front panel with power, cross pad
 // and dash keys, and the status LED in its lower lobe. The attachment (sleeve
-// and band on a bracket) moves along the travel; depth comes from flat tone
-// steps on the surface ladder, never gradients.
+// and band on a bracket) moves along the travel and is drawn only at a known
+// position; depth comes from flat tone steps on the surface ladder, never
+// gradients.
 import { useId, type CSSProperties } from "react";
 import { travelY, type DrawingProps } from "./types";
 
@@ -24,10 +25,10 @@ export function OriginalHandyFront(props: DrawingProps) {
         <path className="viz-body viz-body-mini" d={BODY} />
         <path className="viz-panel" d={PANEL} />
         <circle className="viz-device-led" cx="104" cy="140" r="11" />
-        <g className="viz-carriage" style={carriage}>
+        {props.active && <g className="viz-carriage" style={carriage}>
           <rect className="viz-sleeve" x="16" y="-48" width="44" height="96" rx="14" />
           <rect className="viz-band" x="10" y="-17" width="56" height="34" rx="6" />
-        </g>
+        </g>}
       </svg>
     );
   }
@@ -61,14 +62,14 @@ export function OriginalHandyFront(props: DrawingProps) {
       </g>
       <circle className="viz-device-led-ring" cx="104" cy="140" r="5.5" />
       <circle className="viz-device-led" cx="104" cy="140" r="2.4" />
-      <g className="viz-carriage" style={carriage}>
-        {props.active && <path className="viz-marker" d="M12 0l-5.5-4v8Z" />}
+      {props.active && <g className="viz-carriage" style={carriage}>
+        <path className="viz-marker" d="M12 0l-5.5-4v8Z" />
         <rect className="viz-bracket" x="60" y="-15" width="13" height="30" rx="3" />
         <rect className="viz-sleeve" x="24" y="-46" width="34" height="92" rx="14" />
         <path className="viz-sleeve-light" d="M30.5 -36V-20M30.5 20V36" />
         <rect className="viz-band" x="20" y="-15" width="42" height="30" rx="5" />
         <path className="viz-band-edge" d="M25 -11H57" />
-      </g>
+      </g>}
     </svg>
   );
 }

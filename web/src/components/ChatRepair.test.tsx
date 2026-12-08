@@ -15,7 +15,7 @@ vi.mock("../api/client", () => ({
   streamChat: vi.fn(), streamChatRepair: vi.fn(),
 }));
 vi.mock("../state/app-state", () => ({
-  useAppState: () => ({ ...app }), useToast: () => ({ show: app.show }),
+  useAppState: () => ({ ...app }), useToast: () => ({ show: app.show }), useMotionState: () => null,
 }));
 vi.mock("../state/voice-playback", () => ({ useVoicePlayback: () => ({ queueSpeech: app.queueSpeech }) }));
 

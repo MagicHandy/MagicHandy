@@ -201,7 +201,7 @@ func (m *Manager) applyAutopilotChoice(
 
 func (m *Manager) backoffAutopilotChoice(ctx context.Context, generation uint64, event string, err error) {
 	m.mu.Lock()
-	if ctx.Err() != nil || m.loop.mode != ModeAutopilot || m.loop.generation != generation || m.user.stopped || m.chat.pending {
+	if ctx.Err() != nil || m.loop.mode != ModeAutopilot || !m.ownsAutopilotGenerationLocked(generation) || m.user.stopped || m.chat.pending {
 		m.mu.Unlock()
 		return
 	}
@@ -210,6 +210,23 @@ func (m *Manager) backoffAutopilotChoice(ctx context.Context, generation uint64,
 	m.motion.deadline, m.motion.planAt = m.motion.nextRetry, m.motion.nextRetry
 	m.mu.Unlock()
 	m.trace(ModeAutopilot, event, nil, err.Error())
+}
+
+// ownsAutopilotGenerationLocked reports whether a scheduler pass bound to
+// generation may still change the schedule. An autonomous Edge control
+// advances the generation itself before its device call; if nothing else has
+// advanced it since, a failed call still belongs to the pass that made it.
+func (m *Manager) ownsAutopilotGenerationLocked(generation uint64) bool {
+	step := m.motion.edgeStep
+	return m.loop.generation == generation || (step.from == generation && step.to == m.loop.generation)
+}
+
+// recordAutonomousEdgeStepLocked notes the generation step an autonomous Edge
+// control has just taken for itself.
+func (m *Manager) recordAutonomousEdgeStepLocked(t *EdgeTurn) {
+	if t.Autonomous() {
+		m.motion.edgeStep = generationStep{from: t.generation, to: m.loop.generation}
+	}
 }
 
 func (m *Manager) armAutopilotChoice(mode string, choice *segmentChoice, generation uint64) bool {

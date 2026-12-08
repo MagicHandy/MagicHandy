@@ -1,5 +1,24 @@
 # Goal Scorecard
 
+## 2026-12-07 — Review bug fixes after alpha.94
+
+Both columns were built here with Go 1.26.11, `CGO_ENABLED=0`,
+`-buildvcs=false -trimpath` and `-ldflags "-s -w"`, alpha.94 from a clean
+`git archive` of `d8b484be`. Gzip is level 9 for both columns.
+
+| Measurement | Windows alpha.94 | Review bug fixes |
+| --- | ---: | ---: |
+| Stripped executable | 26,151,424 | 26,160,640 (+9,216, 0.04%) |
+| Canonical UI, 25 files | 3,091,943 | 3,092,693 (+750, 0.02%) |
+| Main JavaScript, raw / gzip | 860,630 / 233,480 | 860,786 / 233,534 |
+| Main CSS, raw / gzip | 199,878 / 34,522 | 200,118 / 34,560 |
+
+The weight is the persisted fault record, the chat fault note and the shared
+Autopilot Edge gate. No string, dependency or worker is added. The fault record
+adds one background writer goroutine for the server's lifetime and one app_kv
+document of at most 1 KiB. An idle motion stream now sends about one frame a
+second instead of eight. No idle-RSS or cold-start change is claimed.
+
 ## 2026-11-30 — Cloud starvation recovery and visible faults
 
 Both columns were built here with Go 1.26.11, `CGO_ENABLED=0`,

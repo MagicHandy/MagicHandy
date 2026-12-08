@@ -106,6 +106,21 @@ describe("visualizer drawings", () => {
     expect(container.querySelector(".viz-commanded strong")).toHaveTextContent("—");
   });
 
+  it.each<VisualizerKind>(["handy-original", "handy-front"])("draws no %s carriage while the position is unknown, whether idle or running", (kind) => {
+    const unknown = running("handy_original");
+    delete unknown.engine!.current_sample;
+    const idle = { available: true, engine: { running: false, paused: false } } as MotionInfo;
+    for (const mini of [false, true]) {
+      const view = render(<MotionVisualizer motion={unknown} kind={kind} mini={mini} />);
+      expect(view.container.querySelector(".viz-carriage")).toBeNull();
+      view.rerender(<MotionVisualizer motion={idle} kind={kind} mini={mini} />);
+      expect(view.container.querySelector(".viz-carriage")).toBeNull();
+      view.rerender(<MotionVisualizer motion={running("handy_original", 30)} kind={kind} mini={mini} />);
+      expect(view.container.querySelector(".viz-carriage")).not.toBeNull();
+      view.unmount();
+    }
+  });
+
   it("withholds an Ultra position when direction changes across already queued commands", () => {
     const motion = running();
     motion.engine!.stroke_direction_transition = true;

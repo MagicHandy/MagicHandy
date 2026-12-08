@@ -140,9 +140,12 @@ that chat's history. Pause, Return and Stop remain available during inference.
 
 An autonomous Edge or Pause requires the saved opt-in, a qualifying motion
 planner, the original running plan and the same Autopilot generation at
-dispatch. Revoking permission discards prepared work. A scheduled Pause
-cannot resume itself. Autonomous choices are recorded as mode events and do
-not add evidence of a human press.
+dispatch. Edge is offered only with a planner that can plan the return; the
+Decisions planner is offered Pause alone. The offer, the decision and the
+dispatch read the same saved settings. Revoking permission discards prepared
+work. A scheduled Pause cannot resume itself. A control that fails keeps
+Autopilot's retry delay unless newer intent replaced it. Autonomous choices
+are recorded as mode events and do not add evidence of a human press.
 
 An accepted Edge command cannot erase device-buffered points. The UI explains
 that queued motion may briefly continue and retains the independent Stop

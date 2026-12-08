@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mapledaemon/MagicHandy/internal/config"
 	"github.com/mapledaemon/MagicHandy/internal/diagnostics"
 	"github.com/mapledaemon/MagicHandy/internal/motion"
 	"github.com/mapledaemon/MagicHandy/internal/transport"
@@ -118,6 +119,49 @@ func TestStopSettlesAnActiveFault(t *testing.T) {
 	if fault := faultIn(t, server.motionStateValue()); fault == nil || fault.Active {
 		t.Fatalf("Stop must settle the fault: %+v", fault)
 	}
+}
+
+// A fault still unexplained when the app closed is explained again after it
+// restarts (BUG-05); one that a Stop settled stays settled.
+func TestActiveFaultIsRestoredAfterRestart(t *testing.T) {
+	device := &pausingDevice{Fake: transport.NewFake(), state: "playing"}
+	server := newTestServerWithRuntime(t, Runtime{Traces: diagnostics.NewTraceRing(512), Transport: transport.NewFake(), MotionTransport: device})
+	engine := startFaultTestRun(t, server)
+	device.set("paused")
+	waitForFault(t, server, engine)
+	original := server.motionFaultValue()
+
+	reopened := reopenFaultTestServer(t, server)
+	restored := faultIn(t, reopened.motionStateValue())
+	if restored == nil || !restored.Active || restored.Kind != motion.FaultDevicePaused || restored.At != original.At || restored.RunMillis != original.RunMillis {
+		t.Fatalf("restored fault = %+v, want the active %+v", restored, original)
+	}
+	checkWireFault(t, reopened, motion.FaultDevicePaused)
+
+	if _, err := reopened.emergencyStop(t.Context(), "fault_test_stop"); err != nil {
+		t.Fatal(err)
+	}
+	settled := reopenFaultTestServer(t, reopened)
+	if fault := faultIn(t, settled.motionStateValue()); fault != nil {
+		t.Fatalf("a fault Stop settled must not return after a restart: %+v", fault)
+	}
+
+	// An unreadable record restores nothing rather than failing startup.
+	settled.writeMotionFaultView(t.Context(), []byte(`{"schema_version":"motion_fault_view.v1","fault":{"kind":"","active":true}}`))
+	if fault := faultIn(t, reopenFaultTestServer(t, settled).motionStateValue()); fault != nil {
+		t.Fatalf("an invalid record must be ignored: %+v", fault)
+	}
+}
+
+func reopenFaultTestServer(t *testing.T, server *Server) *Server {
+	t.Helper()
+	dir := server.store.DataDir()
+	server.Close()
+	store, err := config.OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newTestServerWithStore(t, store, Runtime{Traces: diagnostics.NewTraceRing(512), Transport: transport.NewFake(), MotionTransport: transport.NewFake()})
 }
 
 func checkWireFault(t *testing.T, server *Server, kind string) {

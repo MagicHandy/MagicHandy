@@ -51,6 +51,8 @@ export function MotionVisualizer({ motion, mini = false, graphicOnly = false, de
   const min = Math.min(firstBound, secondBound);
   const max = Math.max(firstBound, secondBound);
   const reversed = engine?.settings?.reverse_direction === true;
+  // No position means no carriage: drawings get active={hasPosition} and draw
+  // nothing at a position while it is unknown, so 50 only keeps geometry defined.
   const pos = physicalStrokePosition(engine?.current_sample?.position_percent ?? 50, min, max, reversed);
   const drawingRef = useRef<SVGSVGElement>(null);
   const hasError = Boolean(engine?.startup_recovery || engine?.last_error || motion?.error);

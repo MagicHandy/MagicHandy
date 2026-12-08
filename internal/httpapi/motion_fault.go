@@ -16,10 +16,16 @@ import (
 // be able to say why, even after the next start replaces that engine. The
 // latest fault is therefore kept beside the motion state, and the faulted
 // run's trace is archived under its own key so a later run cannot overwrite it.
+// The on-screen record is persisted too, so a fault that nothing had settled
+// when the app closed is explained again after it restarts.
 
 const (
 	lastMotionFaultKey    = "diagnostics.last_motion_fault.v1"
 	lastMotionFaultSchema = "motion_fault_archive.v1"
+	motionFaultViewKey    = "diagnostics.motion_fault_view.v1"
+	motionFaultViewSchema = "motion_fault_view.v1"
+	// The record holds a short kind, a timestamp and two scalars.
+	motionFaultViewMaximumBytes = 1024
 )
 
 // motionFaultView is the UI record of the latest run the engine ended itself.
@@ -37,6 +43,16 @@ type motionFaultState struct {
 	mu     sync.Mutex
 	latest *motionFaultView
 	nextID uint64
+	// revision orders the persisted copies of latest; the writer keeps the
+	// newest and never blocks the caller on storage.
+	revision uint64
+	persist  *traceArchiveWriter
+}
+
+// persistedMotionFault is the stored copy of the on-screen record.
+type persistedMotionFault struct {
+	SchemaVersion string          `json:"schema_version"`
+	Fault         motionFaultView `json:"fault"`
 }
 
 // motionFaultArchive pairs the fault with its run's bounded, sanitized trace.
@@ -65,17 +81,84 @@ func (s *Server) persistMotionFault(fault motion.Fault, firstSequence uint64) {
 	s.faults.mu.Lock()
 	s.faults.nextID++
 	s.faults.latest = &motionFaultView{ID: s.faults.nextID, Kind: fault.Kind, At: fault.At, RunMillis: fault.RunMillis, Active: true}
+	s.recordMotionFaultLocked()
 	s.faults.mu.Unlock()
 	s.observations.notifyMotionChange()
 }
 
 // settleMotionFault marks the latest fault superseded by a later run or Stop.
+// The motion stream calls it on every live observation, so only the change
+// from active to settled is persisted.
 func (s *Server) settleMotionFault() {
 	s.faults.mu.Lock()
 	defer s.faults.mu.Unlock()
-	if s.faults.latest != nil {
+	if s.faults.latest != nil && s.faults.latest.Active {
 		s.faults.latest.Active = false
+		s.recordMotionFaultLocked()
 	}
+}
+
+// recordMotionFaultLocked hands the current record to the background writer.
+// It only queues the document, so Stop and the motion stream may call it.
+func (s *Server) recordMotionFaultLocked() {
+	if s.faults.persist == nil || s.faults.latest == nil {
+		return
+	}
+	document, err := json.Marshal(persistedMotionFault{SchemaVersion: motionFaultViewSchema, Fault: *s.faults.latest})
+	if err != nil {
+		s.logger.Warn("motion fault record could not be encoded", "error", err)
+		return
+	}
+	s.faults.revision++
+	s.faults.persist.record(s.faults.revision, document)
+}
+
+// openMotionFaults restores a fault that was still active when the app last
+// closed, then starts persisting the record. A fault that a later run or Stop
+// had settled is not restored: no surface shows a settled fault once no run
+// is live, and restoring it would only repeat an old notification.
+func (s *Server) openMotionFaults() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if fault, ok := s.loadMotionFaultView(ctx); ok && fault.Active {
+		s.faults.mu.Lock()
+		s.faults.nextID++
+		fault.ID = s.faults.nextID
+		s.faults.latest = &fault
+		s.faults.mu.Unlock()
+	}
+	s.faults.persist = newTraceArchiveWriter(s.writeMotionFaultView)
+}
+
+func (s *Server) closeMotionFaults() {
+	if s.faults.persist != nil {
+		s.faults.persist.close()
+	}
+}
+
+func (s *Server) writeMotionFaultView(ctx context.Context, document []byte) {
+	s.writeDiagnosticDocument(ctx, motionFaultViewKey, document)
+}
+
+// loadMotionFaultView reads the persisted record. A missing or unreadable
+// record restores nothing; motion is stopped at startup either way.
+func (s *Server) loadMotionFaultView(ctx context.Context) (motionFaultView, bool) {
+	var document string
+	err := s.store.Datastore().SQL().QueryRowContext(ctx, `SELECT value FROM app_kv WHERE key = ?`, motionFaultViewKey).Scan(&document)
+	if errors.Is(err, sql.ErrNoRows) {
+		return motionFaultView{}, false
+	}
+	if err != nil {
+		s.logger.Warn("motion fault record could not be read", "error", err)
+		return motionFaultView{}, false
+	}
+	var persisted persistedMotionFault
+	if len(document) > motionFaultViewMaximumBytes || json.Unmarshal([]byte(document), &persisted) != nil ||
+		persisted.SchemaVersion != motionFaultViewSchema || persisted.Fault.Kind == "" {
+		s.logger.Warn("motion fault record is invalid and was ignored")
+		return motionFaultView{}, false
+	}
+	return persisted.Fault, true
 }
 
 func (s *Server) motionFaultValue() *motionFaultView {
