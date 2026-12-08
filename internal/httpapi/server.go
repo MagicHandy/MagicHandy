@@ -316,6 +316,7 @@ func (s *Server) openRuntimeDomains(runtime Runtime, settings config.Settings) e
 }
 
 func (s *Server) activate(runtime Runtime, settings config.Settings) {
+	s.openMotionFaults()
 	s.traceArchive = newTraceArchiveWriter(s.writeLastMotionTrace)
 	s.faultArchive = newTraceArchiveWriter(s.writeLastMotionFault)
 	s.auditStore = audit.NewStore(s.store.Datastore())

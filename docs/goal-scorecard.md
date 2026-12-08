@@ -1,5 +1,48 @@
 # Goal Scorecard
 
+## 2026-12-08 — Pre-release review fixes for v1.0.0
+
+Both columns were built here with Go 1.26.11, `CGO_ENABLED=0`,
+`-buildvcs=false -trimpath` and `-ldflags "-s -w"`, the review bug fixes from a
+clean checkout of `2bc65a07`. Gzip is level 9 for both columns.
+
+| Measurement | Review bug fixes | Pre-release review fixes |
+| --- | ---: | ---: |
+| Stripped executable | 26,160,640 | 26,162,688 (+2,048, 0.01%) |
+| Canonical UI, 25 files | 3,092,693 | 3,092,750 (+57, <0.01%) |
+| Main JavaScript, raw / gzip | 860,786 / 233,534 | 860,843 / 233,550 |
+| Main CSS, raw / gzip | 200,118 / 34,560 | 200,118 / 34,560 |
+
+An independent review before the first stable release found five issues, all
+fixed here:
+- the Decisions planner's Autopilot Pause depended on the chat model's level;
+- a recovery fault archived after an Emergency Stop could arrive active;
+- Now playing hid an unsettled fault while motion was unavailable;
+- a restored fault's notification took the time the app reopened;
+- some docs kept alpha wording or an old Go minimum.
+
+No string, dependency or goroutine is added. No idle-RSS or cold-start change is
+claimed.
+
+## 2026-12-07 — Review bug fixes after alpha.94
+
+Both columns were built here with Go 1.26.11, `CGO_ENABLED=0`,
+`-buildvcs=false -trimpath` and `-ldflags "-s -w"`, alpha.94 from a clean
+`git archive` of `d8b484be`. Gzip is level 9 for both columns.
+
+| Measurement | Windows alpha.94 | Review bug fixes |
+| --- | ---: | ---: |
+| Stripped executable | 26,151,424 | 26,160,640 (+9,216, 0.04%) |
+| Canonical UI, 25 files | 3,091,943 | 3,092,693 (+750, 0.02%) |
+| Main JavaScript, raw / gzip | 860,630 / 233,480 | 860,786 / 233,534 |
+| Main CSS, raw / gzip | 199,878 / 34,522 | 200,118 / 34,560 |
+
+The weight is the persisted fault record, the chat fault note and the shared
+Autopilot Edge gate. No string, dependency or worker is added. The fault record
+adds one background writer goroutine for the server's lifetime and one app_kv
+document of at most 1 KiB. An idle motion stream now sends about one frame a
+second instead of eight. No idle-RSS or cold-start change is claimed.
+
 ## 2026-11-30 — Cloud starvation recovery and visible faults
 
 Both columns were built here with Go 1.26.11, `CGO_ENABLED=0`,

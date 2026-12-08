@@ -212,7 +212,11 @@ func (s *Server) cloudComposedCandidate(ctx context.Context, input modes.Decisio
 	}
 	state := s.chatMotionContext(settings.EffectiveMotion(), settings.LLM)
 	capabilities := chatCapabilities(settings.LLM, nil)
-	edgePlan := s.autopilotEdgePlan(settings, planning)
+	// The button offer names both controls, so it needs Edge now allowed.
+	edgePlan := ""
+	if autopilotEdgeControlsFor(settings).now {
+		edgePlan = s.autopilotEdgePlan(settings)
+	}
 	var buttons *chat.AutopilotEdgeProvider
 	if edgePlan != "" {
 		buttons = chat.NewAutopilotEdgeProvider(provider, capabilities.ActionSchemaObjectRoot)
@@ -250,13 +254,10 @@ func (s *Server) cloudPatternCandidate(ctx context.Context, input modes.Decision
 	}
 	candidates := []modes.Decision{}
 	choices := []llm.DecisionChoice{{Value: "keep_current", Description: "Keep the current motion or abstain without starting."}}
-	planning, planningErr := settings.LLM.PlanningSettings()
-	edgePlan := ""
-	if planningErr == nil {
-		edgePlan = s.autopilotEdgePlan(settings, planning)
-	}
+	edgeControls := autopilotEdgeControlsFor(settings)
+	edgePlan := s.autopilotEdgePlan(settings)
 	if edgePlan != "" {
-		choices = append(choices, llm.DecisionChoice{Value: chat.EdgeNow, Description: "Use Edge now for a gentler moving hold if the current context warrants relief."}, llm.DecisionChoice{Value: chat.EdgePause, Description: "Use Pause for complete stillness until the person resumes."})
+		choices = append(choices, autopilotEdgeChoices(edgeControls)...)
 	}
 	for _, pattern := range patterns {
 		if len(candidates) >= 16 {
@@ -294,7 +295,7 @@ func (s *Server) cloudPatternCandidate(ctx context.Context, input modes.Decision
 	if selected == "keep_current" {
 		return modes.Decision{Hold: true, Abstain: true, Next: modes.TimingNormal}, nil
 	}
-	if edgePlan != "" && (selected == chat.EdgeNow || selected == chat.EdgePause) {
+	if edgePlan != "" && edgeControls.allows(selected) {
 		return modes.Decision{Hold: true, Abstain: true, EdgeAction: selected, EdgePlanID: edgePlan}, nil
 	}
 	for index, candidate := range candidates {

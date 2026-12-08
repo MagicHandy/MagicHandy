@@ -235,7 +235,7 @@ func (s *Server) autopilotModelTurn(
 	}
 	defer releaseLLM()
 	history := autopilotHistory(kind, settings, promptContext, asOf, modelContext.TempoOnly)
-	response, err := s.completeAutopilotProposal(providerCtx, service, kind, settings, chat.Request{
+	response, err := s.completeAutopilotProposal(providerCtx, service, kind, chat.Request{
 		Message:                message,
 		History:                history,
 		HistoryMessagesDropped: promptContext.HistoryOmitted,
@@ -464,10 +464,8 @@ func (s *Server) mapAutopilotResponse(
 
 func (s *Server) mapAutopilotResponseForModel(response chat.AutopilotResponse, input modes.DecisionInput, model config.LLMSettings) (modes.Decision, error) {
 	if response.EdgeAction != "" {
-		if !edgeFeedbackEnabled(model) || response.EdgePlanID == "" || (response.EdgeAction != chat.EdgeNow && response.EdgeAction != chat.EdgePause) {
-			return modes.Decision{}, modes.ErrEdgeChanged
-		}
-		return modes.Decision{Hold: true, Abstain: true, EdgeAction: response.EdgeAction, EdgePlanID: response.EdgePlanID}, nil
+		saved, _ := s.store.Snapshot()
+		return mapAutopilotEdgeResponse(response, saved)
 	}
 	say := strings.TrimSpace(response.Reply)
 	next := modes.TimingPreference(response.Next)

@@ -7,11 +7,29 @@ review, for the alpha.9 installer correction, alpha.10's runtime readiness
 corrections, alpha.11's update-discovery and clean-machine voice correction, and
 alpha.13's restored setup distribution after alpha.12 was withdrawn, and the
 reviewed alpha.14 through alpha.64 and alpha.66 through alpha.94
-package-preserving releases. The latest amendment is dated 2026-11-30.
+package-preserving releases, and 1.0.0, the first release without a
+prerelease suffix. The latest amendment is dated 2026-12-07.
 This supersedes ADR 0013 where that ADR defines public unsigned setup
 publication.
 
 ## Context
+
+### 1.0.0 amendment
+
+The owner requested normal version numbers from this release onward, and a
+Windows release of the fixes confirmed in the December 7 review: a motion
+fault shown in chat and again after a restart, the Autopilot Edge gate and
+retry delay, the idle motion stream, the drawings' unknown position, and the
+template-fix restart. Validation covers a regression test for each fix, the
+Go and frontend suites, a rebuilt bundle, and a simulated review app with a
+local model. No hardware check was added.
+
+This amendment admits `1.0.0` to `ReviewedUnsignedPublic`. Only the version
+changes; the package is unchanged. Publication requires the recorded
+Microsoft case, the exact-artifact Defender scan, vulnerability checks on the
+five Windows payload executables, the installer lifecycle, and verification of
+the manifest and both package checksums. Windows file metadata reads
+`1.0.0.65535`. A later version needs its own amendment.
 
 ### Alpha.94 amendment
 
@@ -1180,8 +1198,8 @@ VirusTotal report:
    Acceptance reads the PE header and fails if either the setup loader or a
    payload executable is not x64. These constraints remain mandatory for both
    CI and public setup builds.
-3. **Alpha.8 through alpha.11, alpha.13 through alpha.64, and alpha.66 through
-   alpha.79 reviewed unsigned setup are explicit exceptions.** The tag workflow may publish only those
+3. **Alpha.8 through alpha.11, alpha.13 through alpha.64, alpha.66 through
+   alpha.94, and 1.0.0 reviewed unsigned setup are explicit exceptions.** The tag workflow may publish only those
    listed unsigned setup versions with the
    `ReviewedUnsignedPublic` verification policy and the completed Microsoft
    case ID above. Alpha.9 corrects installer-script argument handling without
@@ -1254,8 +1272,8 @@ VirusTotal report:
    SmartScreen bypass. A newly detected public artifact is withdrawn and
    investigated before another version is published.
 8. **Published tags remain immutable.** A withdrawn version keeps its tag and a
-   source-tree notice explaining the withdrawal. A corrected release uses the
-   next SemVer prerelease ordinal.
+   source-tree notice explaining the withdrawal. A corrected release uses a
+   new version: the next prerelease ordinal or, from 1.0.0, the next patch.
 
 Microsoft Artifact Signing and SignPath Foundation are viable protected signing
 services. Selecting and provisioning one is an infrastructure decision that
@@ -1276,7 +1294,7 @@ Positive:
 
 Negative:
 
-- public alpha executables still have no publisher identity and may show
+- public executables still have no publisher identity and may show
   reputation warnings until signing is provisioned;
 - Microsoft's determination covers the submitted alpha.6 hash, not alpha.8,
   alpha.9, alpha.10, alpha.11, alpha.13, or any later package; the later exceptions therefore add
@@ -1295,11 +1313,11 @@ Negative:
   portable ZIP and one-entry checksum file and rejects any setup executable.
 - `Test-WindowsRelease.ps1 -ArtifactPolicy ReviewedUnsignedPublic` requires an
   alpha.8 through alpha.11, alpha.13 through alpha.64, or alpha.66 through
-  alpha.94 version, the recorded Microsoft case ID, the
+  alpha.94 version, or 1.0.0, the recorded Microsoft case ID, the
   setup/portable/checksum set, x64 PE headers, unsigned status, exact hashes,
   and supports the complete installer lifecycle.
-- Alpha.9 through alpha.11, alpha.13 through alpha.64, and alpha.66 through
-  alpha.94 reviewed setup workflows run Microsoft Defender against the exact
+- Alpha.9 through alpha.11, alpha.13 through alpha.64, alpha.66 through
+  alpha.94, and 1.0.0 reviewed setup workflows run Microsoft Defender against the exact
   public artifact directory
   before verification or release creation.
 - `Test-WindowsRelease.ps1 -ArtifactPolicy SignedPublic` requires valid,

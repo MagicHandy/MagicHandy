@@ -143,7 +143,7 @@ func (s *Server) resumeStillEdge(ctx context.Context, engine *motion.Engine, bef
 
 func (s *Server) decideEdge(ctx context.Context, input modes.EdgeInput) (modes.EdgeDecision, error) {
 	settings, _ := s.store.Snapshot()
-	if settings.LLM.MotionPlanner.Provider == config.MotionPlannerDecisions {
+	if !edgeReturnPlannable(settings.LLM) {
 		return modes.EdgeDecision{}, errors.New("the selected Decisions planner does not support holding plans")
 	}
 	settings, admission, err := s.autopilotRoleSettings(ctx, chat.AutopilotKindMotion, settings)
@@ -192,8 +192,14 @@ func edgeFeedbackEnabled(settings config.LLMSettings) bool {
 	return settings.ModelCapabilityLevel() == config.ModelCapabilityAdvanced
 }
 
+// edgeReturnPlannable reports whether the motion planner can choose an Edge
+// hold's return. The Decisions planner only picks among prepared choices.
+func edgeReturnPlannable(settings config.LLMSettings) bool {
+	return settings.MotionPlanner.Provider != config.MotionPlannerDecisions
+}
+
 func edgePlannerUsesFeedback(settings config.LLMSettings) bool {
-	if settings.MotionPlanner.Provider == config.MotionPlannerDecisions || settings.MotionPlanner.ContextPolicy == config.ContextTechnical {
+	if !edgeReturnPlannable(settings) || settings.MotionPlanner.ContextPolicy == config.ContextTechnical {
 		return false
 	}
 	planner, err := settings.PlanningSettings()

@@ -373,7 +373,7 @@ func (s *Server) handleLLMModelTemplateFix(w http.ResponseWriter, r *http.Reques
 	}
 	settings, _ := s.store.Snapshot()
 	if managedLLMSelected(settings.LLM) && settings.LLM.Model == record.ID {
-		if err := s.restartSelectedLLM(settings.LLM); err != nil {
+		if err := s.restartSelectedLLM(r.Context(), settings.LLM); err != nil {
 			s.logger.Warn("LLM runner did not restart after a template fix change", "error", err)
 		}
 	}
@@ -382,11 +382,15 @@ func (s *Server) handleLLMModelTemplateFix(w http.ResponseWriter, r *http.Reques
 
 // restartSelectedLLM closes the cached provider the way a runtime settings
 // change does, so the next request starts the runner with the new template.
-func (s *Server) restartSelectedLLM(settings config.LLMSettings) error {
+// beginChange cancels an active request; the runner closes only after that
+// request has unwound, never under a reply it is still producing.
+func (s *Server) restartSelectedLLM(ctx context.Context, settings config.LLMSettings) error {
 	finishChange := s.llmRequests.beginChange()
 	defer finishChange()
 	s.stopLLMAutoload()
-	err := s.closeLLM()
-	s.startLLMAutoload(settings)
-	return err
+	defer s.startLLMAutoload(settings)
+	if err := s.llmRequests.waitIdle(ctx); err != nil {
+		return err
+	}
+	return s.closeLLM()
 }

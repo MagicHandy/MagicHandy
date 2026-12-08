@@ -188,6 +188,140 @@ func TestRejectedAutopilotEdgeDefersNextPlanningBoundary(t *testing.T) {
 	}
 }
 
+// An autonomous Edge control advances the mode generation before its device
+// call. When that call then fails, the scheduler must still wait out its
+// retry delay instead of asking the model again on the next tick.
+func TestFailedAutopilotEdgeControlKeepsBackoff(t *testing.T) {
+	for _, action := range []string{"pause", "enter"} {
+		t.Run(action, func(t *testing.T) {
+			m, engine, clock := edgeManager(t)
+			m.loop.mode = ModeAutopilot
+			m.options.AutopilotSettings = func() config.AutopilotSettings {
+				return config.AutopilotSettings{AllowEdgeControls: true}
+			}
+			m.options.ApplyAutopilotEdge = func(ctx context.Context, _, plan string, generation uint64) error {
+				turn, err := m.AutopilotEdgeTurn(generation, plan, "")
+				if err != nil {
+					return err
+				}
+				if action == "enter" {
+					engine.mu.Lock()
+					engine.targetErr = motion.ErrEdgeUnavailable
+					engine.mu.Unlock()
+					_, err = m.EnterEdgeFromChat(ctx, turn, 0, false)
+					return err
+				}
+				finish, admitted := m.BeginEdgePause(turn)
+				finish(false)
+				if !admitted {
+					return ErrEdgeChanged
+				}
+				return errors.New("the device did not confirm the pause")
+			}
+			before := m.loop.generation
+			m.applyAutopilotChoice(t.Context(), engine, segmentChoice{edgeAction: action, edgePlanID: engine.Snapshot().PlanID}, before, "test")
+			if m.loop.generation == before {
+				t.Fatal("the Edge control did not advance the generation, so this test no longer covers the failure")
+			}
+			want := clock.Now().Add(restartBackoff)
+			if !m.motion.nextRetry.Equal(want) || !m.motion.planAt.Equal(want) || !m.motion.deadline.Equal(want) {
+				t.Fatalf("retry=%v plan=%v deadline=%v, want all %v", m.motion.nextRetry, m.motion.planAt, m.motion.deadline, want)
+			}
+			if m.events.lastEvent != "autopilot_edge_unavailable" {
+				t.Fatalf("last trace = %q, want autopilot_edge_unavailable", m.events.lastEvent)
+			}
+			if m.user.paused || m.user.stopped {
+				t.Fatalf("a failed control left paused=%t stopped=%t", m.user.paused, m.user.stopped)
+			}
+		})
+	}
+}
+
+// A newer intent still wins after an autonomous Edge control fails: the
+// failure must not stamp a retry delay onto a generation it does not own.
+func TestFailedAutopilotEdgeControlYieldsToNewerIntent(t *testing.T) {
+	m, engine, clock := edgeManager(t)
+	m.loop.mode = ModeAutopilot
+	m.options.AutopilotSettings = func() config.AutopilotSettings {
+		return config.AutopilotSettings{AllowEdgeControls: true}
+	}
+	m.options.ApplyAutopilotEdge = func(_ context.Context, _, plan string, generation uint64) error {
+		turn, err := m.AutopilotEdgeTurn(generation, plan, "")
+		if err != nil {
+			return err
+		}
+		finish, _ := m.BeginEdgePause(turn)
+		finish(false)
+		m.NotifyAutopilotSettingsChanged()
+		return errors.New("the device did not confirm the pause")
+	}
+	m.motion.planAt = clock.Now().Add(time.Second)
+	m.applyAutopilotChoice(t.Context(), engine, segmentChoice{edgeAction: "pause", edgePlanID: engine.Snapshot().PlanID}, m.loop.generation, "test")
+	if !m.motion.nextRetry.IsZero() || m.events.lastEvent == "autopilot_edge_unavailable" {
+		t.Fatalf("a superseded failure set retry=%v trace=%q", m.motion.nextRetry, m.events.lastEvent)
+	}
+}
+
+// Lock order for an autonomous Edge pause: the mode loop takes the control
+// gate with TryLock and holds it through the device call; user Stop and Pause
+// cancel the loop's operation first, so neither may wait on that call.
+func TestUserControlOvertakesAutonomousEdgePauseInFlight(t *testing.T) {
+	for _, control := range []string{"stop", "pause"} {
+		t.Run(control, func(t *testing.T) {
+			engine := &fakeEngine{}
+			clock := &fakeClock{now: time.Unix(0, 0)}
+			decider := &fakeDecider{decisions: []Decision{
+				{Segment: Segment{PatternID: motion.PatternStroke, SpeedPercent: 30, DurationMillis: 8000}},
+				{Hold: true, EdgeAction: "pause", EdgePlanID: "plan"},
+			}}
+			manager := newAutopilotManager(t, engine, clock, decider, nil)
+			manager.options.AutopilotSettings = func() config.AutopilotSettings {
+				return config.AutopilotSettings{AllowEdgeControls: true}
+			}
+			entered := make(chan struct{})
+			manager.options.ApplyAutopilotEdge = func(ctx context.Context, _, plan string, generation uint64) error {
+				turn, err := manager.AutopilotEdgeTurn(generation, plan, "")
+				if err != nil {
+					return err
+				}
+				finish, _ := manager.BeginEdgePause(turn)
+				close(entered)
+				<-ctx.Done() // a device call that returns only on cancellation
+				finish(false)
+				return ctx.Err()
+			}
+			if _, err := manager.Start(t.Context(), ModeAutopilot); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			waitForAutonomousStart(t, manager, engine)
+			waitFor(t, 2*time.Second, func() bool {
+				select {
+				case <-entered:
+					return true
+				default:
+					clock.Advance(time.Second)
+					return false
+				}
+			})
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if control == "stop" {
+					manager.NotifyUserStop()
+					return
+				}
+				finish, admitted := manager.BeginUserPause()
+				finish(admitted)
+			}()
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatalf("user %s waited on the autonomous Edge pause's device call", control)
+			}
+		})
+	}
+}
+
 func TestEdgeAutopilotChoosesDurationAndReturn(t *testing.T) {
 	for _, style := range []string{"previous", "gentle"} {
 		t.Run(style, func(t *testing.T) {

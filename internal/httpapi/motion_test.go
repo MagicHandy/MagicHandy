@@ -934,6 +934,68 @@ func TestMotionEventsStreamsMotionState(t *testing.T) {
 	}
 }
 
+// An idle motion stream resends an unchanged observation about once a second
+// instead of eight times a second, yet still sends a change at once.
+func TestIdleMotionStreamSkipsUnchangedFrames(t *testing.T) {
+	server := newTestServer(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, httpServer.URL+"/api/motion/events?client_id=idle-events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	frames := make(chan string, 64)
+	go func() {
+		defer close(frames)
+		reader := bufio.NewReader(response.Body)
+		for {
+			event, data := nextSSEEvent(t, reader)
+			if event == "" {
+				return
+			}
+			if event == "motion" {
+				frames <- data
+			}
+		}
+	}()
+	select {
+	case <-frames:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no initial motion frame")
+	}
+	count, window := 0, time.After(1500*time.Millisecond)
+	for collecting := true; collecting; {
+		select {
+		case <-frames:
+			count++
+		case <-window:
+			collecting = false
+		}
+	}
+	if count > 2 {
+		t.Fatalf("an idle stream sent %d unchanged frames in 1.5 s, want at most 2", count)
+	}
+	want := fmt.Sprintf(`"stop_sequence":%d`, server.stopSequence.Add(1))
+	deadline := time.After(600 * time.Millisecond)
+	for {
+		select {
+		case data := <-frames:
+			if strings.Contains(data, want) {
+				return
+			}
+		case <-deadline:
+			t.Fatal("an idle stream did not send a changed observation promptly")
+		}
+	}
+}
+
 func TestQuiesceReleasesMotionEventStream(t *testing.T) {
 	server := newTestServer(t)
 	httpServer := httptest.NewServer(server.Handler())

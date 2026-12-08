@@ -29,12 +29,12 @@ export function HandyTwoFront(props: DrawingProps) {
       {!props.mini && <g className="viz-digits">
         {digits.map((d) => <circle key={`${d.x},${d.y}`} className={d.lit ? "viz-digit-on" : "viz-digit-off"} cx={d.x} cy={d.y} r="1.05" />)}
       </g>}
-      <g className="viz-carriage" style={carriage}>
-        {!props.mini && props.active && <path className="viz-marker" d="M11 0l-5-3.5v7Z" />}
+      {props.active && <g className="viz-carriage" style={carriage}>
+        {!props.mini && <path className="viz-marker" d="M11 0l-5-3.5v7Z" />}
         <rect className="viz-sleeve" x="22" y="-44" width="34" height="88" rx="12" />
         <rect className="viz-band" x="18" y="-13" width="42" height="26" rx="6" />
         <rect className="viz-bracket" x="60" y="-5" width="10" height="10" rx="2" />
-      </g>
+      </g>}
     </svg>
   );
 }

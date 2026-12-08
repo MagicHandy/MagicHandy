@@ -26,7 +26,7 @@ properties merely to imitate a conventional desktop application.
 1. **Unsigned setup publication is an explicit reviewed exception.**
    Development and pull-request artifacts are labeled unsigned and remain
    private to CI. ADR 0014 defines the completed Microsoft review and dedicated
-   `ReviewedUnsignedPublic` gate for public alpha setup. Production signing
+   `ReviewedUnsignedPublic` gate for public setup. Production signing
    still requires publisher identity, protected certificate access,
    timestamping, rotation/revocation, and release-workflow verification; a
    placeholder or personal certificate is not production signing.

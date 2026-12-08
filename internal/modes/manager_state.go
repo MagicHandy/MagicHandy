@@ -72,7 +72,14 @@ type motionScheduleState struct {
 	swayRNG          *rand.Rand
 	// swayPoints is the remaining intra-segment speed schedule, in time order.
 	swayPoints []swayPoint
+	// edgeStep is the one generation step an autonomous Edge control took
+	// for itself before its device call, so a failure can keep its backoff.
+	edgeStep generationStep
 }
+
+// generationStep records a single generation advance from one value to the
+// next. A later advance by anything else leaves it stale.
+type generationStep struct{ from, to uint64 }
 
 type speechScheduleState struct {
 	lastSay    string

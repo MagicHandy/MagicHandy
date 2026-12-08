@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { engineStateLabel } from "./diagnostics-report";
 import type { AppState } from "../api/types";
@@ -95,6 +95,24 @@ describe("Now playing", () => {
     expect(screen.getByRole("status", { name: "Motion stopped on its own: The connection was too slow to keep the device supplied with motion." })).toBeInTheDocument();
     expect(screen.queryByRole("meter")).not.toBeInTheDocument();
     expect(document.querySelector(".now-dot")).toHaveAttribute("data-state", "fault");
+  });
+
+  it("explains an unsettled fault while motion is unavailable, and keeps the state honest", () => {
+    // After a restart, a Bluetooth device is not connected yet.
+    app.motion = { available: false, error: "Connect the device first.",
+      fault: { id: 1, kind: "dispatch_failed", at: "2026-11-29T17:13:40Z", run_ms: 1000, active: true } };
+    render(<><NowPlayingCard /><NowPlayingPill /></>);
+    expect(screen.getByText(/^Motion stopped at /)).toBeInTheDocument();
+    expect(screen.getByText("A motion update could not be delivered to the device.")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing playing")).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Unavailable" })).toBeInTheDocument();
+    expect(document.querySelector(".now-dot")).toHaveAttribute("data-state", "unavailable");
+
+    // Once settled, nothing is left to explain.
+    cleanup();
+    app.motion = { available: false, fault: { id: 1, kind: "dispatch_failed", at: "2026-11-29T17:13:40Z", run_ms: 1000, active: false } };
+    render(<NowPlayingCard />);
+    expect(screen.getByText("Nothing playing")).toBeInTheDocument();
   });
 
   it("notes a recent restart after a fault, and forgets an old or settled-by-Stop one", () => {

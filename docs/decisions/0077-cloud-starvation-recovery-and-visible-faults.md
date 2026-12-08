@@ -67,10 +67,23 @@ The mechanism, from the code and Codex's alpha.91 regression:
      kind: starved, device paused, device stopped, device unavailable,
      delivery failed, frame rejected, stroke range failed or output failed.
    - The server keeps the latest fault beside the motion state, across the
-     engine being replaced, until a later run or a Stop supersedes it.
+     engine being replaced, until a later run or a Stop supersedes it. A
+     recovery reached from a request archives its fault after releasing the
+     engine, so an Emergency Stop also remembers the fault the stopped engine
+     held. That fault arrives settled if it is archived after the Stop.
    - Now playing and the status pill show "Stopped on its own" with the reason
-     and time. A run that starts after a fault notes the restart for three
-     minutes. The notification center records each fault once.
+     and time. While motion is unavailable, for example after a restart before
+     a Bluetooth device reconnects, Now playing still explains an unsettled
+     fault and the state reads Unavailable. A run that starts after a fault
+     notes the restart for three minutes. The notification center records each
+     fault once, at the time the fault happened.
+   - Chat shows the same reason and time above the composer while the fault
+     is active.
+   - The on-screen record is persisted under
+     `diagnostics.motion_fault_view.v1`, so a fault that nothing had settled
+     when the app closed is shown again after it restarts. The time gains its
+     date when the fault is from an earlier day. A settled fault is not
+     restored, since no surface shows it once no run is live.
    - The faulted run's trace is archived under
      `diagnostics.last_motion_fault.v1` and served at
      `GET /api/traces/last-fault` (host only), so the next run cannot
@@ -108,10 +121,13 @@ The mechanism, from the code and Codex's alpha.91 regression:
   Emergency Stop still cancels a held append.
 - `internal/transport`: the Cloud capability, the 2.5 s margin and the
   `current_time` read.
-- `internal/httpapi`: the fault in the motion state, the archive route, and
-  settling on a later run and on Stop.
-- Frontend: the Now playing fault state, the restart note and one
-  notification per fault.
+- `internal/httpapi`: the fault in the motion state, the archive route,
+  settling on a later run and on Stop, a recovery fault archived after a Stop
+  arriving settled, an active fault restored after a restart, a Stop-settled
+  one not restored, and an invalid record ignored.
+- Frontend: the Now playing fault state, also while motion is unavailable, the
+  restart note, one notification per fault at the fault's own time, the chat
+  note until the fault settles, and the date on a fault from an earlier day.
 - **Hardware (open).** One Cloud session on the Handy with induced Wi-Fi delay
   should confirm three things:
   - the Handy reports `play_state` 4 (starving), not 3 (paused), while paused

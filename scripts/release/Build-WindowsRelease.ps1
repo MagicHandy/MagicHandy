@@ -5,7 +5,7 @@ Builds the versioned Windows payload, portable ZIP, and optional unsigned x64 In
 
 .DESCRIPTION
 The script never publishes a release. Unsigned setup executables require an
-explicit verification policy before publication. The reviewed public-alpha
+explicit verification policy before publication. The reviewed public unsigned
 exception is recorded in ADR 0014; trusted Authenticode remains the long-term
 release path.
 Artifacts are built from one staged payload containing the pure-Go app,

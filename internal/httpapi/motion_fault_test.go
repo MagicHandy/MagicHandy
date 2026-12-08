@@ -1,13 +1,16 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/mapledaemon/MagicHandy/internal/config"
 	"github.com/mapledaemon/MagicHandy/internal/diagnostics"
 	"github.com/mapledaemon/MagicHandy/internal/motion"
 	"github.com/mapledaemon/MagicHandy/internal/transport"
@@ -118,6 +121,127 @@ func TestStopSettlesAnActiveFault(t *testing.T) {
 	if fault := faultIn(t, server.motionStateValue()); fault == nil || fault.Active {
 		t.Fatalf("Stop must settle the fault: %+v", fault)
 	}
+}
+
+// A fault still unexplained when the app closed is explained again after it
+// restarts (BUG-05); one that a Stop settled stays settled.
+func TestActiveFaultIsRestoredAfterRestart(t *testing.T) {
+	device := &pausingDevice{Fake: transport.NewFake(), state: "playing"}
+	server := newTestServerWithRuntime(t, Runtime{Traces: diagnostics.NewTraceRing(512), Transport: transport.NewFake(), MotionTransport: device})
+	engine := startFaultTestRun(t, server)
+	device.set("paused")
+	waitForFault(t, server, engine)
+	original := server.motionFaultValue()
+
+	reopened := reopenFaultTestServer(t, server)
+	restored := faultIn(t, reopened.motionStateValue())
+	if restored == nil || !restored.Active || restored.Kind != motion.FaultDevicePaused || restored.At != original.At || restored.RunMillis != original.RunMillis {
+		t.Fatalf("restored fault = %+v, want the active %+v", restored, original)
+	}
+	checkWireFault(t, reopened, motion.FaultDevicePaused)
+
+	if _, err := reopened.emergencyStop(t.Context(), "fault_test_stop"); err != nil {
+		t.Fatal(err)
+	}
+	settled := reopenFaultTestServer(t, reopened)
+	if fault := faultIn(t, settled.motionStateValue()); fault != nil {
+		t.Fatalf("a fault Stop settled must not return after a restart: %+v", fault)
+	}
+
+	// An unreadable record restores nothing rather than failing startup.
+	settled.writeMotionFaultView(t.Context(), []byte(`{"schema_version":"motion_fault_view.v1","fault":{"kind":"","active":true}}`))
+	if fault := faultIn(t, reopenFaultTestServer(t, settled).motionStateValue()); fault != nil {
+		t.Fatalf("an invalid record must be ignored: %+v", fault)
+	}
+}
+
+// strokeRejectingDevice fails stroke-window updates once told to, so a request
+// such as a settings refresh ends the run through recovery.
+type strokeRejectingDevice struct {
+	*transport.Fake
+	mu     sync.Mutex
+	reject bool
+}
+
+func (d *strokeRejectingDevice) SetStrokeWindow(ctx context.Context, command transport.StrokeWindowCommand) (transport.CommandResult, error) {
+	d.mu.Lock()
+	reject := d.reject
+	d.mu.Unlock()
+	if reject {
+		return transport.CommandResult{Kind: transport.CommandKindStrokeWindow, Error: "stroke window rejected"}, errors.New("stroke window rejected")
+	}
+	return d.Fake.SetStrokeWindow(ctx, command)
+}
+
+// A recovery reached from a request archives its fault after releasing the
+// engine, so an Emergency Stop can drain the engine and settle the latest
+// fault first. The late fault must then arrive settled, not active, and must
+// not come back after a restart.
+func TestStopSettlesARecoveryFaultArchivedAfterIt(t *testing.T) {
+	device := &strokeRejectingDevice{Fake: transport.NewFake()}
+	server := newTestServerWithRuntime(t, Runtime{Traces: diagnostics.NewTraceRing(512), Transport: transport.NewFake(), MotionTransport: device})
+	archiving := make(chan struct{})
+	release := make(chan struct{})
+	engine, err := motion.NewEngine(motion.EngineOptions{
+		Transport: device,
+		Traces:    server.traces,
+		ArchiveFault: func(fault motion.Fault, firstSequence uint64) {
+			close(archiving)
+			<-release
+			server.persistMotionFault(fault, firstSequence)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.motion.life.Install(engine, "handy/fake")
+	settings, _ := server.store.Snapshot()
+	if _, err := engine.Start(t.Context(), motion.MotionTarget{
+		Label: "Manual", Source: motion.TargetSourceManualUI, PatternID: motion.PatternID("flow-full-sweeps"), SpeedPercent: 50,
+	}, settings.EffectiveMotion()); err != nil {
+		t.Fatal(err)
+	}
+	device.mu.Lock()
+	device.reject = true
+	device.mu.Unlock()
+
+	refreshed := make(chan struct{})
+	go func() {
+		defer close(refreshed)
+		next := settings.EffectiveMotion()
+		next.StrokeMinPercent, next.StrokeMaxPercent = 20, 80
+		_, _ = engine.RefreshSettings(context.Background(), next, "settings_saved")
+	}()
+	select {
+	case <-archiving:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("the refresh did not end the run through recovery")
+	}
+	if _, err := server.emergencyStop(t.Context(), "fault_test_stop"); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	close(release)
+	<-refreshed
+
+	if fault := server.motionFaultValue(); fault == nil || fault.Kind != motion.FaultStrokeWindow || fault.Active {
+		t.Fatalf("a fault archived after Stop must arrive settled: %+v", fault)
+	}
+	if fault := faultIn(t, reopenFaultTestServer(t, server).motionStateValue()); fault != nil {
+		t.Fatalf("a fault settled by Stop must not return after a restart: %+v", fault)
+	}
+}
+
+func reopenFaultTestServer(t *testing.T, server *Server) *Server {
+	t.Helper()
+	dir := server.store.DataDir()
+	server.Close()
+	store, err := config.OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newTestServerWithStore(t, store, Runtime{Traces: diagnostics.NewTraceRing(512), Transport: transport.NewFake(), MotionTransport: transport.NewFake()})
 }
 
 func checkWireFault(t *testing.T, server *Server, kind string) {

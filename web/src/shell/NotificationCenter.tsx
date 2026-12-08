@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import type { MediaJobState, MediaScanState } from "../api/types";
 import { formatNumber, t } from "../i18n";
 import { useAppState, useMotionState, useNotifications, type NotificationDraft } from "../state/app-state";
+import { formatLocalTime } from "../util/format";
 import { motionFaultReason } from "../util/motion-fault";
 import { BellIcon, CheckIcon, CloseIcon, TrashIcon } from "./icons";
 
@@ -237,7 +238,7 @@ export function NotificationCenter({ open, onOpenChange, restoreFocusOnClose = t
                   <span className="notification-item-copy">
                     <strong>{item.title}</strong>
                     {item.detail && <small>{item.detail}</small>}
-                    <time dateTime={item.createdAt}>{formatNotificationTime(item.createdAt)}</time>
+                    <time dateTime={item.createdAt}>{formatLocalTime(item.createdAt)}</time>
                   </span>
                   {!item.read && <span className="notification-unread-dot" aria-label={t("Unread")} />}
                 </>
@@ -341,12 +342,6 @@ function jobNotification(job?: MediaJobState): NotificationDraft | null {
   };
 }
 
-function formatNotificationTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(date);
-}
-
 /**
  * Records each run the engine ended on its own (ADR 0077). It lives in its own
  * component so the 8 Hz motion stream re-renders only this, not the center.
@@ -357,13 +352,15 @@ function MotionFaultNotifier({ push }: { push: (draft: NotificationDraft) => voi
   const kind = fault?.kind;
   useEffect(() => {
     if (!at || !kind) return;
-    // The center stamps each entry with its own time.
+    // The entry keeps the fault's own time: a fault restored after a restart
+    // can be hours or days old.
     push({
       title: t("Motion stopped on its own"),
       detail: motionFaultReason(kind),
       category: "system",
       tone: "warning",
       sourceKey: `motion-fault:${at}`,
+      createdAt: at,
     });
   }, [at, kind, push]);
   return null;

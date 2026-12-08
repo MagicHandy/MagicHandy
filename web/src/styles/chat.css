@@ -529,5 +529,10 @@ button.chat-avatar:focus-visible {
   width: min(440px, calc(100vw - 32px));
 }
 
+/* A motion fault (ADR 0077) above the composer: when and why, never device text. */
+.motion-fault-note { display: grid; gap: 2px; padding: 6px 10px; border-top: 1px solid var(--line); font-size: var(--fs-label); line-height: 1.45; }
+.motion-fault-note strong { color: var(--warn); font-weight: 600; }
+.motion-fault-note span { overflow-wrap: anywhere; }
+
 /* A planning fault is distinct from an intentional hold; no raw provider errors. */
 .autopilot-planning-warning { margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--line); color: var(--warn); font-size: var(--fs-label); line-height: 1.45; }

@@ -1,15 +1,16 @@
 # Versioning And Releases
 
 MagicHandy uses [Semantic Versioning 2.0.0](https://semver.org/) for source
-tags, release names, application version output, and package filenames. The
-project is pre-1.0 and starts with `v0.1.0-alpha.1`.
+tags, release names, application version output, and package filenames.
+Releases `v0.1.0-alpha.1` through `v0.1.0-alpha.94` were alpha prereleases.
+From `v1.0.0`, releases use normal version numbers without a prerelease
+suffix.
 
 ## Canonical Version
 
-- Git tags use `vMAJOR.MINOR.PATCH[-PRERELEASE]`, for example
-  `v0.1.0-alpha.1`.
+- Git tags use `vMAJOR.MINOR.PATCH[-PRERELEASE]`, for example `v1.0.0`.
 - The app and release manifest omit the tag's leading `v`, so
-  `magichandy.exe -version` reports `magichandy 0.1.0-alpha.1 (<commit>)`.
+  `magichandy.exe -version` reports `magichandy 1.0.0 (<commit>)`.
 - A release tag is immutable. Never move or replace a published tag; publish a
   new prerelease or patch instead.
 - Release binaries come only from the exact tagged commit after it is merged
@@ -37,6 +38,15 @@ versions remain reserved for compatible fixes. Beginning with `v1.0.0`, normal
 SemVer compatibility applies: breaking changes increment major, compatible
 features increment minor, and compatible fixes increment patch.
 
+## From Alpha To 1.0
+
+A stable release outranks every prerelease, so alpha.11 and later builds offer
+`v1.0.0` through the in-app update check. Stable builds then consider only
+stable releases. A tag without a prerelease suffix is published as a normal
+GitHub Release, not a prerelease; the update check skips a release whose
+prerelease flag disagrees with its tag. Windows file metadata for a stable
+release ends in `65535`, so `1.0.0` is `1.0.0.65535`.
+
 ## Windows Version Mapping
 
 Windows file metadata requires four numeric components while SemVer carries
@@ -57,7 +67,7 @@ the release manifest, `SOURCE.txt`, and `magichandy.exe -version`.
 
 ## Release Artifacts
 
-The reviewed unsigned Windows alpha.94 release contains exactly these
+The reviewed unsigned Windows 1.0.0 release contains exactly these
 downloadable artifacts:
 
 - `MagicHandy-<version>-windows-amd64-setup.exe`
@@ -73,7 +83,7 @@ remains for provenance.
 Pull-request workflows continue to retain setup only as a short-lived
 `unsigned-ci` artifact and exercise its full lifecycle. The tag workflow uses
 `ReviewedUnsignedPublic`, limited to alpha.8 through alpha.11, alpha.13
-through alpha.64, and alpha.66 through alpha.94, scans the exact public directory
+through alpha.64, alpha.66 through alpha.94, and 1.0.0, scans the exact public directory
 with Defender, verifies the setup/ZIP manifests and two-entry outer checksum, exercises the exact setup
 lifecycle, and publishes three explicit assets.
 

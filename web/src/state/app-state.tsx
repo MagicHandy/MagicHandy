@@ -368,6 +368,8 @@ export interface NotificationDraft {
   tone?: NotificationTone;
   href?: string;
   sourceKey?: string;
+  /** When the event happened, if earlier than now (a restored fault, say). */
+  createdAt?: string;
 }
 
 interface ToastValue {
@@ -426,7 +428,7 @@ export function ToastProvider({ children, audience = "local" }: { children: Reac
         detail: draft.detail,
         category: draft.category ?? "app",
         tone: draft.tone ?? "info",
-        createdAt: new Date().toISOString(),
+        createdAt: notificationTime(draft.createdAt),
         read: false,
         href: draft.href,
         sourceKey: draft.sourceKey,
@@ -504,6 +506,14 @@ function readNotificationSession(audience: string): NotificationSession {
   } catch {
     return { items: [], sourceKeys: [] };
   }
+}
+
+// A draft keeps the time its event happened. An unreadable or future time is
+// stamped now, so a skewed clock cannot date an entry ahead of the present.
+function notificationTime(value: string | undefined): string {
+  const now = Date.now();
+  const at = value ? Date.parse(value) : Number.NaN;
+  return new Date(Number.isFinite(at) && at <= now ? at : now).toISOString();
 }
 
 function readStoredNotification(value: unknown): AppNotification | null {

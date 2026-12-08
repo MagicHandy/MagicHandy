@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, streamChat } from "../api/client";
 import { ChatPanel } from "./ChatPanel";
-import type { ControllerSnapshot, BackendObservation } from "../api/types";
+import type { ControllerSnapshot, BackendObservation, MotionInfo } from "../api/types";
 
 const app = vi.hoisted(() => ({
   sessionId: "chat-test",
@@ -20,6 +20,7 @@ const app = vi.hoisted(() => ({
   show: vi.fn(),
   queueSpeech: vi.fn(),
   refresh: vi.fn(),
+  motion: null as MotionInfo | null,
 }));
 const SESSION_ID = app.sessionId;
 
@@ -41,6 +42,7 @@ vi.mock("../state/app-state", () => ({
     refresh: app.refresh,
   }),
   useToast: () => ({ show: app.show }),
+  useMotionState: () => app.motion,
 }));
 
 vi.mock("../state/voice-playback", () => ({
@@ -64,6 +66,7 @@ describe("ChatPanel history", () => {
     app.readOnly = false;
     app.remoteHeld = false;
     app.backendOnline = true;
+    app.motion = null;
     app.show.mockReset();
     app.queueSpeech.mockReset();
     app.refresh.mockReset();
@@ -72,6 +75,23 @@ describe("ChatPanel history", () => {
     advanceChatCursor.mockReset();
     streamChatMock.mockReset();
     advanceChatCursor.mockResolvedValue({ cursor: 0, session_id: SESSION_ID });
+  });
+
+  // BUG-05: the conversation says why motion stopped, not only Now playing.
+  it("says above the composer why motion stopped until the fault is settled", async () => {
+    getChatMessages.mockResolvedValue({ session_id: SESSION_ID, cursor: 0, latest_seq: 0, messages: [] });
+    const at = new Date(2026, 10, 29, 17, 13).toISOString();
+    app.motion = { available: true, fault: { id: 1, kind: "starved", at, run_ms: 360_000, active: true } };
+    const view = render(<ChatPanel sessionId={SESSION_ID} />);
+    expect(await screen.findByText("No messages yet")).toBeInTheDocument();
+    const note = screen.getByText(/^Motion stopped at /).closest("aside")!;
+    expect(note).toHaveAttribute("role", "status");
+    expect(note).toHaveTextContent(/^Motion stopped at .+The connection was too slow to keep the device supplied with motion\.$/);
+    expect(note.compareDocumentPosition(screen.getByRole("textbox", { name: "Message" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    app.motion = { available: true, fault: { id: 1, kind: "starved", at, run_ms: 360_000, active: false } };
+    view.rerender(<ChatPanel sessionId={SESSION_ID} />);
+    expect(screen.queryByText(/^Motion stopped at /)).not.toBeInTheDocument();
   });
 
   it("offers a direct download beside an explicitly labeled long-message preview", async () => {

@@ -9,11 +9,11 @@ The setup EXE is a thin Inno Setup shell with a native x64 loader and non-solid
 `zip/9` payload compression. This avoids the 32-bit loader and opaque solid
 ultra-LZMA stream used by the withdrawn alpha.6 package. Microsoft completed its
 review of that exact alpha.6 file as `Not malware` and removed the detection.
-ADR 0014 therefore permits alpha.8 through alpha.11 and alpha.13 through
-alpha.64 and alpha.66 through alpha.94 setup publication through a dedicated
-policy bound to those versions and case. Alpha.9 through alpha.11, alpha.13
-through alpha.64, and alpha.66 through alpha.94 also add a Defender scan of the
-exact public artifact directory. Alpha.12's portable-only
+ADR 0014 therefore permits alpha.8 through alpha.11, alpha.13 through
+alpha.64, alpha.66 through alpha.94, and 1.0.0 setup publication through a
+dedicated policy bound to those versions and case. Alpha.9 through alpha.11,
+alpha.13 through alpha.64, alpha.66 through alpha.94, and 1.0.0 also add a
+Defender scan of the exact public artifact directory. Alpha.12's portable-only
 GitHub Release was withdrawn; its source tag remains immutable. A later unsigned
 setup fails closed until another explicit review decision. The exception does
 not establish publisher identity; trusted Authenticode remains the production
@@ -139,12 +139,12 @@ directory. The exact setup then receives lifecycle verification:
 ```powershell
 $commit = (git rev-parse HEAD).Trim()
 .\scripts\release\Build-WindowsRelease.ps1 `
-  -Version 0.1.0-alpha.13 `
+  -Version 1.0.0 `
   -Commit $commit `
   -OutputRoot artifacts\release `
   -SkipFrontendBuild
 .\scripts\release\Test-WindowsRelease.ps1 `
-  -Version 0.1.0-alpha.13 `
+  -Version 1.0.0 `
   -Commit $commit `
   -ArtifactsRoot artifacts\release `
   -ArtifactPolicy ReviewedUnsignedPublic `
@@ -152,9 +152,9 @@ $commit = (git rev-parse HEAD).Trim()
   -ExerciseInstaller
 ```
 
-`ReviewedUnsignedPublic` accepts only alpha.8 through alpha.11 and alpha.13
-through alpha.64 and alpha.66 through alpha.94 with the recorded Microsoft case
-ID and checks the x64 unsigned setup, five x64 payload executables, manifests,
+`ReviewedUnsignedPublic` accepts only alpha.8 through alpha.11, alpha.13
+through alpha.64, alpha.66 through alpha.94, and 1.0.0 with the recorded
+Microsoft case ID and checks the x64 unsigned setup, five x64 payload executables, manifests,
 and both outer hashes.
 `SignedPublic` is the fail-closed long-term policy. It requires valid,
 timestamped Authenticode on the setup executable and all five payload
@@ -206,7 +206,7 @@ are marked as GitHub prereleases.
 
 ## Release Boundaries
 
-- Reviewed public alpha setup remains visibly unsigned. Do not bypass Defender
+- Reviewed public setup remains visibly unsigned. Do not bypass Defender
   or SmartScreen if a new artifact is classified as unsafe; withdraw and submit
   that exact hash for analysis. A real certificate, protected signing identity,
   timestamp service, and revocation process remain required to retire the
