@@ -198,7 +198,7 @@ where the logic lives.
 | Parakeet and managed TTS provisioning jobs | Implemented; Parakeet repair is directly available from Voice settings with Go-owned revision-pinned/resumable downloads, preflight checks, persistent failure evidence, and verified stop/restore lifecycle; full hardware/listening acceptance remains open |
 | Curated LLM downloads + hardware-fit recommendations | Open |
 | StrokeGPT-ReVibed importer API | Not implemented; therefore absent from setup |
-| Signing / auto-update / WebView2 / LAN policy | ADR 0014 permits a reviewed unsigned-alpha setup exception; trusted Authenticode and silent update remain open |
+| Signing / auto-update / WebView2 / LAN policy | ADR 0014 permits a reviewed unsigned setup exception; trusted Authenticode and silent update remain open |
 
 `install.ps1` stays for source-first developers and unattended installs. Its
 plain path builds the core and defers interactive choices to `#/setup`.

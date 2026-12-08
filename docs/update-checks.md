@@ -25,6 +25,10 @@ GitHub's stable-only latest-release endpoint and cannot discover alpha.11, so
 those users need one manual update. Alpha.11 and later builds can discover
 subsequent compatible prereleases under the policy above.
 
+From `v1.0.0`, releases carry no prerelease suffix. Alpha.11 and later builds
+discover `v1.0.0` as a newer stable release, and stable builds then consider
+only stable releases.
+
 GitHub's paginated `GET /repos/MagicHandy/MagicHandy/releases?per_page=100`
 endpoint is the source of truth. The core follows up to ten pages and fails
 closed instead of silently truncating a larger result. It ignores drafts, malformed semantic tags, and releases

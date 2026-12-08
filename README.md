@@ -8,8 +8,8 @@
 </div>
 
 > [!IMPORTANT]
-> **Early alpha · Windows x64 · unsigned.** Expect rough
-> edges. Read the [notes for the version you download](https://github.com/MagicHandy/MagicHandy/releases)
+> **Version 1 · Windows x64 · unsigned.** Windows may show a publisher
+> warning. Read the [notes for the version you download](https://github.com/MagicHandy/MagicHandy/releases)
 > for tested behavior and known limitations.
 
 App data stays on your machine. Cloud models, device services, and remote
@@ -29,7 +29,7 @@ access are optional choices you enable explicitly.
 ## Install on Windows
 
 Open the [Windows releases](https://github.com/MagicHandy/MagicHandy/releases)
-and choose a package from the newest alpha.
+and choose a package from the newest release.
 
 | Package | Best for | Updating |
 |---|---|---|

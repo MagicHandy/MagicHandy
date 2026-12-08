@@ -194,6 +194,32 @@ func TestReleaseSelectionRespectsChannelProgression(t *testing.T) {
 	}
 }
 
+// The project moved from 0.1.0-alpha.N prereleases to 1.0.0: an alpha build
+// must be offered the stable release, and the stable build must then stay on
+// stable releases and not count the older alphas as updates.
+func TestAlphaBuildsMoveToTheFirstStableRelease(t *testing.T) {
+	t.Parallel()
+	releases := []githubRelease{
+		{TagName: "v1.0.0"},
+		{TagName: "v0.1.0-alpha.94", Prerelease: true},
+		{TagName: "v0.1.0-alpha.93", Prerelease: true},
+	}
+	for _, current := range []string{"0.1.0-alpha.11", "0.1.0-alpha.94"} {
+		selected, ok := selectRelease(current, releases)
+		if !ok || selected.TagName != "v1.0.0" {
+			t.Errorf("selectRelease(%q) = %q, %t; want v1.0.0", current, selected.TagName, ok)
+		}
+	}
+	selected, ok := selectRelease("1.0.0", releases)
+	if !ok || selected.TagName != "v1.0.0" {
+		t.Fatalf("selectRelease(1.0.0) = %q, %t; want v1.0.0 itself", selected.TagName, ok)
+	}
+	status, err := compareRelease("1.0.0", selected.TagName, "", "", time.Unix(0, 0))
+	if err != nil || status.State == StateAvailable {
+		t.Fatalf("1.0.0 against its own release = %+v, %v; want no update", status, err)
+	}
+}
+
 func TestCheckerFollowsReleasePagesForStableChannel(t *testing.T) {
 	t.Parallel()
 	var requests atomic.Int32
