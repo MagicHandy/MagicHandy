@@ -44,6 +44,8 @@ type Engine interface {
 
 // Options wires the manager to the app runtime.
 type Options struct {
+	// PlanningFailed receives admitted motion failures, never speech or stale work.
+	PlanningFailed func(reason string, attempts int, latency time.Duration)
 	// Ensure returns a startable engine for the selected dispatch owner.
 	Ensure func(ctx context.Context) (Engine, error)
 	// Current returns the live engine or nil when none exists yet.
@@ -118,7 +120,8 @@ type Status struct {
 	DecisionSource string `json:"decision_source,omitempty"`
 	// PlanningFailures counts consecutive failed motion decisions in this run.
 	// Deliberate holds and successful plans reset it; speech does not affect it.
-	PlanningFailures int `json:"planning_failures,omitempty"`
+	PlanningFailures    int    `json:"planning_failures,omitempty"`
+	PlanningFailureKind string `json:"planning_failure_kind,omitempty"`
 	// LastSay is the most recent Autopilot line. The planner uses it to avoid
 	// repetition; the API retains it as diagnostic state while Chat owns display.
 	LastSay string `json:"last_say,omitempty"`

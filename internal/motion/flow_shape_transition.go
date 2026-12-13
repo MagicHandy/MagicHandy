@@ -30,10 +30,9 @@ func layeredTurnTransitionAt(previous MotionPlan, active *planTransition, next *
 		return bridge
 	}
 	// An explicit holding override may enter or leave another compiled stroke
-	// grammar. Use the same bounded join; ordinary Creative edits retain their
-	// established transition policy.
+	// grammar. Ordinary edits must stay within the same motion mode.
 	edge := previous.Target.Source == "edge" || next.Target.Source == "edge"
-	eligible := layeredStrokePlan(previous) && layeredStrokePlan(*next)
+	eligible := compatibleStrokePlans(previous, *next)
 	if edge {
 		eligible = previous.Loop && next.Loop && len(previous.curve.authoredKnots) > 2 && len(next.curve.authoredKnots) > 2
 	}
@@ -68,7 +67,7 @@ func layeredTurnTransitionAt(previous MotionPlan, active *planTransition, next *
 	if edge {
 		return delayedHoldingJoin(previous, next, start, index)
 	}
-	return nil
+	return transferBetweenStrokes(previous, next, start, index, budget)
 }
 
 // A fast generated turn can exceed the gentle join's acceleration budget.
@@ -108,10 +107,10 @@ func joinContinuousTurnWithin(previous MotionPlan, next *MotionPlan, start, stro
 	oldDirection := oldKnots[oldEnd].PositionPercent - oldKnots[oldEnd-1].PositionPercent
 	// Search the selected slot first, then nearby slots. Direction, position,
 	// speed and exact derivative bounds determine feasibility, not request text.
-	for _, offset := range []int{0, 1, -1, 2, -2, 3, -3, 4, -4} {
+	for _, offset := range nearbyStrokeOffsets {
 		slot := (index + offset%count + count) % count
 		left, right := next.focus.apply(knots[slot].PositionPercent), next.focus.apply(knots[slot+1].PositionPercent)
-		if math.Abs(right-left) < 1 || (right-left)*(right-from) <= 0 || (right-left)*v < -1e-9 || (right-left)*oldDirection <= 0 {
+		if math.Abs(right-previous.focus.apply(oldKnots[oldEnd-1].PositionPercent)) < MinimumPatternReversalProminence || math.Abs(right-left) < 1 || (right-left)*(right-from) <= 0 || (right-left)*v < -1e-9 || (right-left)*oldDirection <= 0 {
 			continue
 		}
 		fullTime := float64(knots[slot+1].TimeMillis-knots[slot].TimeMillis) * float64(next.PeriodMillis) / float64(next.curve.duration)
@@ -120,7 +119,10 @@ func joinContinuousTurnWithin(previous MotionPlan, next *MotionPlan, start, stro
 		budget.velocity = min(budget.velocity, max(math.Abs(v)*1000, layeredLegPeakVelocity(previous, oldEnd), layeredLegPeakVelocity(*next, slot+1)))
 		phase := float64(knots[slot+1].TimeMillis) / float64(next.curve.duration)
 		endAcceleration := next.curve.accelerationFloat(float64(knots[slot+1].TimeMillis)) * next.focus.gain() * math.Pow(float64(next.curve.duration)/float64(next.PeriodMillis), 2)
-		if bridge := fitLayeredSpliceShape(previous, next, start, strokeStart, from, right, v, a, endAcceleration, preferred, phase, budget, true); bridge != nil {
+		if bridge := fitLayeredSplice(previous, next, start, strokeStart, from, right, v, a, endAcceleration, preferred, phase, budget); bridge != nil {
+			return bridge
+		}
+		if bridge := fitLayeredInteriorSplice(previous, next, start, strokeStart, slot+1, budget); bridge != nil {
 			return bridge
 		}
 	}
@@ -140,4 +142,17 @@ func singleCrestJoin(segment quinticSegment, distance float64) bool {
 		}
 	}
 	return true
+}
+
+var nearbyStrokeOffsets = [...]int{0, 1, -1, 2, -2, 3, -3, 4, -4}
+
+func compatibleStrokePlans(a, b MotionPlan) bool {
+	if layeredStrokePlan(a) && layeredStrokePlan(b) {
+		return true
+	}
+	return gestureStrokePlan(a) && gestureStrokePlan(b)
+}
+
+func gestureStrokePlan(a MotionPlan) bool {
+	return a.Loop && a.Target.Flow != nil && a.Target.Flow.Gesture != nil && len(a.curve.authoredKnots) > 2
 }

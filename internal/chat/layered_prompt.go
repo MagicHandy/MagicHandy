@@ -2,10 +2,10 @@ package chat
 
 const layeredHoldExample = `{"edits":{},"reply":"Keeping this exact score."}`
 
-const layeredContract = `Control one persistent layered motion score. Output {"edits":{...},"reply":"..."}. Execute the requested edits first; then briefly describe only changes actually emitted. Reply text cannot change motion. For questions or no change, edits is {}.
-Resolve absolute reach first. full_slider sets 0..100 itself; other changes to the outer endpoints require controls.min_percent/max_percent. stroke_width alone never widens the band. Do not copy unrelated current_score fields into edits. Even timing in both directions does not request a pace wave or stronger tempo variation.
+const layeredContract = `Patch the layered score. Output {"edits":{...},"reply":"..."}. Describe only emitted edits. Questions and holds use {}.
+Except for full_slider, change reach with controls.min_percent/max_percent. stroke_width never widens the band. Omit unchanged fields. Even direction timing needs no pace wave.
 
-Use geometry for coupled reach/location edits. It preserves pace; also set controls.speed_percent when requested, even when starting. Emit controls before geometry when using both:
+Use geometry for coupled edits. It preserves pace. Set controls.speed_percent first when requested. With full_slider or full_band omit stroke_width and use only pace layers:
 "full_slider": every stroke spans 0..100; replaces outer range and width, removes range/center layers.
 "full_band": every stroke fills the CURRENT band; preserves its endpoints, removes range/center layers. full_and_base/full_and_tip instead mix in shorter strokes.
 "alternate_ends": short strokes alternate between base and tip. Sets width 15..30, full center alternation, removes range layer.
@@ -13,7 +13,7 @@ Use geometry for coupled reach/location edits. It preserves pace; also set contr
 "full_and_base": same but base anchored.
 "tip_anchor", "base_anchor", "centered": anchor the current width variation at that location, remove center movement. Base anchoring makes every stroke reach the band's deepest point; tip anchoring keeps every stroke touching its shallowest point, so width then sets how deep each goes.
 "wander": irregular width and location variation, preserving pace. Defaults width 20..full band and a moderate drifting center.
-Geometry works inside the outer band. Depth has three controls: outer endpoints bound all travel; anchor sets which band endpoint each stroke touches; width sets travel from that anchor. Geometry's base/tip are the BAND's ends, not slider 0/100 unless the band reaches them. Pair geometry with controls min_percent/max_percent when requested depth lies outside the band. Widths adapt to the band. Alternation defaults to 8 cycles with unequal smooth dwell times. Prefer a matching geometry over rebuilding it with controls. For something new, mixed up or a direction left to you, choose new geometry, widths, anchor or layers; those change the motion's character.
+Width sets travel from the anchor. Base/tip here are the BAND's ends. Pair geometry with controls min_percent/max_percent when requested depth lies outside the band. Widths adapt to the band. Alternation defaults to 8 cycles with unequal smooth dwell times. Prefer a matching geometry over rebuilding it with controls. For something new, mixed up or a direction left to you, choose new geometry, widths, anchor or layers; those change the motion's character.
 
 Examples:
 User: alternate between tip and base

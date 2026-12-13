@@ -93,6 +93,7 @@ export interface IntifaceDispatchStatus {
 }
 
 export interface IntifaceTransportSnapshot {
+  solo_vibrator_block?: string;
   observation?: import("./types").BackendObservation;
   dispatch_owner: string;
   address: string;

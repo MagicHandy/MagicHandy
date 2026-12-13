@@ -100,6 +100,29 @@ It has not been tested on hardware yet.
    playback**. **Max** (default 40%) is the strongest it goes; with **Model
    sets level** on, the chat model chooses the level beneath it.
 
+**When only the vibrator is selected**, a successful one-second Test does
+not clear **Paused by Stop**. Controller loss and takeover can both cause
+this state. In Devices, choose **Resume now** when ready, then deliberately
+start Autopilot or Freestyle. A rejected start leaves no queued start.
+A fresh manual chat motion request retains its separate resume permission.
+If the model set its level to zero, request a new level in chat. Changing a
+level while idle does not start a timeline.
+
+Lowering the sole output's Max below a usable step ends the running mode.
+Raising it later will not start that mode again. A muted companion does
+not by itself block a linked participant. See the
+[simulated playback review](vibrator-autopilot-review-2026-12-11.md).
+
+**Independent rhythms** are available with an Advanced model in Layered
+or Simple motion when **Model sets level** is on. For example, ask for
+“two short pulses in one second, then a second of silence, repeating at
+55% of Max” or “a wave that rises for six seconds and falls for two”.
+Ask for a positive floor to keep vibration continuous. A requested
+restart begins at the low point. A normal change tries to join the
+current level smoothly. A group can have up to six beats, with at least
+half a second per beat. A coarse motor may round neighboring peaks to
+the same level. See the [phrase controls](decisions/0078-vibration-phrases.md).
+
 Behavior and safety:
 
 - **One connection.** The Handy (with the Intiface method) and the vibrator

@@ -21,8 +21,9 @@ re-enabling an account does not restore its old sessions.
 
 The [release review](lan-wan-release-readiness-2026-09-19.md) records the delayed
 HTTPS request reproduction, fixes, supported deployment tests and boundaries.
-The compiler minimum is Go 1.26.11 throughout CI, release and the source installer.
-Source installs on the Go 1.27 line require 1.27.4 or newer for GO-2026-6859.
+The compiler minimum is Go 1.26.12 throughout CI, release and the source installer.
+Source installs on the Go 1.27 line require 1.27.5 or newer for GO-2026-7049,
+GO-2026-7051 and GO-2026-7052.
 Source and exact packaged executable vulnerability scans are release gates.
 
 ## Current implementation work

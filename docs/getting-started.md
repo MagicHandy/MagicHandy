@@ -252,8 +252,9 @@ in [windows-release-packaging.md](windows-release-packaging.md) and
 
 ## Build and run by hand
 
-Requires [Go](https://go.dev/dl/) 1.26.11 or newer. Go 1.27 installations require
-1.27.4 or newer; earlier 1.27 patches still contain GO-2026-6859.
+Requires [Go](https://go.dev/dl/) 1.26.12 or newer. Go 1.27 installations require
+1.27.5 or newer; earlier patches still contain GO-2026-7049, GO-2026-7051 and
+GO-2026-7052.
 
 ```powershell
 go run ./cmd/magichandy

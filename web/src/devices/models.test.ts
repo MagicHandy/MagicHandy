@@ -283,7 +283,7 @@ describe("The vibrator's descriptor", () => {
     const model = vibratorDevice.model(ctx);
     expect(model.status).toBe("silent");
     expect(model.levels).toMatchObject({ label: "Paused by Stop", action: { label: "Resume now", disabled: false } });
-    expect(model.levels!.note).toMatch(/next motion request can resume it/);
+    expect(model.levels!.note).toMatch(/Test leaves playback paused.*Resume now.*request motion in chat/);
     model.levels!.action!.run();
     await vi.waitFor(() => expect(api.vibratorResume).toHaveBeenCalledWith(7));
     expect(vibratorDevice.model({ ...ctx, canConfigureHost: false }).levels!.action!.disabled).toBe(true);

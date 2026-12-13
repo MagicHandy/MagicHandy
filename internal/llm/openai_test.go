@@ -15,6 +15,8 @@ func TestResponsesRequiresTerminalSuccessAndRedactsFailures(t *testing.T) {
 	cases := []struct{ name, terminal, kind string }{
 		{"completed", `{"type":"response.completed","response":{"status":"completed"}}`, ""},
 		{"quota_after_text", `{"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"private request"}}}`, "quota"},
+		{"quota_top_level", `{"type":"error","code":"subscription_sharing_usage_limit_exceeded","error":{"code":"other"}}`, "quota"},
+		{"quota_error_event", `{"type":"error","error":{"type":"invalid_request_error","code":"subscription_sharing_usage_limit_exceeded","message":"private request","param":null},"sequence_number":2}`, "quota"},
 		{"refusal", `{"type":"response.refusal.done"}`, "refusal"},
 		{"terminal_refusal", `{"type":"response.completed","response":{"status":"completed","output":[{"content":[{"type":"refusal"}]}]}}`, "refusal"},
 		{"incomplete", `{"type":"response.incomplete"}`, "incomplete"},

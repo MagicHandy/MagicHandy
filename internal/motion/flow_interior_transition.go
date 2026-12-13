@@ -27,7 +27,7 @@ func fitLayeredInteriorSplice(previous MotionPlan, next *MotionPlan, start, stro
 		mean := math.Abs(next.focus.apply(right.PositionPercent)-next.focus.apply(left.PositionPercent)) * factor / float64(right.TimeMillis-left.TimeMillis)
 		preferred := max(int64(1), int64(math.Ceil(math.Abs(to-from)/mean)))
 		phase := clock / float64(next.curve.duration)
-		if bridge := fitLayeredSpliceState(previous, next, start, strokeStart, from, to, v, a, endV, endA, preferred, phase, budget, true); bridge != nil {
+		if bridge := fitLayeredSpliceState(previous, next, start, strokeStart, from, to, v, a, endV, endA, preferred, phase, budget); bridge != nil {
 			return bridge
 		}
 	}

@@ -131,3 +131,23 @@ func TestCreativeV2AuthorityAndContractIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestReboundsNeedActiveLocalReachInTheCompletedEdit(t *testing.T) {
+	s := FreshCreativeV2Score(25)
+	s.Gesture.FocusMixPercent = 0
+	limits := config.DefaultSettings().Motion
+	bad := `{"edits":[{"speed_percent":30},{"rebounds":{"count":2,"retained_width_percent":65}}],"reply":"Added two rebounds."}`
+	if _, after, _, err := ParseCreativeV2Reply(bad, s, limits); err == nil || !strings.Contains(err.Error(), "mix_percent") || !reflect.DeepEqual(after, s) {
+		t.Fatal("contradictory edit must leave the original plan intact and explain how to correct the mix")
+	}
+	valid := `{"edits":[{"rebounds":{"count":2,"retained_width_percent":65}},{"focus":{"position_percent":100,"width_percent":40,"roam_percent":0,"mix_percent":55}}],"reply":"Mixed."}`
+	_, mixed, _, err := ParseCreativeV2Reply(valid, s, limits)
+	if err != nil || mixed.Gesture.ReboundCount != 2 {
+		t.Fatal("focus can follow rebounds in one transaction", err)
+	}
+	full := `{"edits":[{"focus":{"position_percent":100,"width_percent":40,"roam_percent":0,"mix_percent":0}}],"reply":"Full only."}`
+	_, reset, _, err := ParseCreativeV2Reply(full, mixed, limits)
+	if err != nil || reset.Gesture.FocusMixPercent != 0 || reset.Gesture.ReboundCount != 2 {
+		t.Fatal("focus change lost the dormant rebound controls", err)
+	}
+}

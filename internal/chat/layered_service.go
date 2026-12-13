@@ -34,6 +34,25 @@ func layeredContextScore(state *MotionContext) (motion.FlowSpec, config.MotionSe
 	return FreshLayeredScore(max(limits.SpeedMinPercent, min(speed, limits.SpeedMaxPercent))), limits
 }
 
+const positionChatGuide = "A stopped device starts only for a direct motion request; a paused device cannot be resumed by model edits. Ordinary conversation and questions require reply only."
+
+func presentedContinuousScore(score motion.FlowSpec, mode MotionMode, capabilities Capabilities) any {
+	var scoreContext any = layeredScoreContext(score, capabilities.AdvancedMotion)
+	if mode == MotionModeCreativeV2 {
+		scoreContext = creativeV2ScoreContext(score)
+	} else if capabilities.usesGroupedLayeredEdits() {
+		scoreContext = intermediateLayeredScoreContext(score)
+	}
+	if mode == MotionModeLayered && !capabilities.AdvancedMotion && !capabilities.DirectionalPace && score.DirectionalPace != nil {
+		// A tier switch preserves playing motion. Describe inherited timing
+		// honestly without advertising an edit unsupported by the selected tier.
+		fields := scoreContext.(map[string]any)
+		delete(fields, "directional_pace")
+		fields["authored_directional_pace_read_only"] = score.DirectionalPace
+	}
+	return scoreContext
+}
+
 func layeredContextInstructions(state MotionContext, capabilities Capabilities) string {
 	omitted := 0
 	if capabilities.boundRequestTimeline {
@@ -42,24 +61,17 @@ func layeredContextInstructions(state MotionContext, capabilities Capabilities) 
 		omitted = before - len(state.UserRequests)
 	}
 	score, limits := layeredContextScore(&state)
-	var scoreContext any = layeredScoreContext(score, capabilities.AdvancedMotion)
-	if state.MotionMode == MotionModeCreativeV2 {
-		scoreContext = creativeV2ScoreContext(score)
-	} else if capabilities.usesGroupedLayeredEdits() {
-		scoreContext = intermediateLayeredScoreContext(score)
-	}
-	if state.MotionMode == MotionModeLayered && !capabilities.AdvancedMotion && !capabilities.DirectionalPace && score.DirectionalPace != nil {
-		// A tier switch preserves playing motion. Describe inherited timing
-		// honestly without advertising an edit unsupported by the selected tier.
-		fields := scoreContext.(map[string]any)
-		delete(fields, "directional_pace")
-		fields["authored_directional_pace_read_only"] = score.DirectionalPace
-	}
+	scoreContext := presentedContinuousScore(score, state.MotionMode, capabilities)
 	context := map[string]any{
 		"current_score": scoreContext, "running": state.Running, "paused": state.Paused,
 		"saved_limits":                      map[string]int{"speed_min_percent": limits.SpeedMinPercent, "speed_max_percent": limits.SpeedMaxPercent},
 		"engine_envelope":                   state.Envelope,
 		"recent_user_requests_oldest_first": timedUserRequests(state),
+	}
+	if capabilities.autopilotPrefix != "" && state.MotionMode == MotionModeLayered {
+		// A coordinate is not a distance. Avoid making a small model
+		// subtract the endpoints to decide whether a width fits.
+		context["outer_band_width_percent"] = score.MaxPercent - score.MinPercent
 	}
 	if omitted > 0 {
 		context["older_request_copies_omitted"] = omitted
@@ -79,12 +91,16 @@ func layeredContextInstructions(state MotionContext, capabilities Capabilities) 
 		recall = earlierScoresGuide + "\n"
 	}
 	encoded, _ := json.Marshal(context)
-	closing := "A stopped device starts only for a direct motion request; a paused device cannot be resumed by model edits. Ordinary conversation and questions require reply only."
+	snapshot := "Authoritative continuous motion state, refreshed for this turn:\n" + string(encoded)
+	if capabilities.reuseMotionPrefix || capabilities.autopilotPrefix != "" {
+		return snapshot
+	}
+	closing := positionChatGuide
 	if sceneMotion(capabilities) {
 		// A scene's reactions are motion feedback for hosted models (hostedSceneGuide).
 		closing = "A stopped device starts only when the person asks for motion or invites you to begin, never for a reaction to earlier motion; a paused device cannot be resumed by model edits. Questions and talk that is not about the motion require reply only."
 	}
-	text := "Authoritative continuous motion state, refreshed for this turn:\n" + string(encoded) + "\n" + labPlanningContextGuide + recall + closing
+	text := snapshot + "\n" + labPlanningContextGuide + recall + closing
 	if capabilities.AdvancedMotion && state.MotionMode == MotionModeLayered {
 		text += "\n" + hostedStrokeLengthGuide
 	}
@@ -189,7 +205,7 @@ func (s Service) completeLayered(ctx context.Context, request Request, emit func
 		Model:                  s.Model, Temperature: temperature, TopP: chatTopP, RepeatPenalty: chatRepeatPenalty, RepeatLastN: chatRepeatLastN,
 		MaxTokens: maxTokens, ReasoningMode: s.ReasoningMode,
 		ReasoningBudgetTokens: s.ReasoningBudgetTokens, JSONSchema: schema}
-	input = s.withLocalMotionGuide(input, state, capabilities, prompt.ID)
+	input = s.guideContinuousRequest(input, request, prompt, state, capabilities)
 	raw, lookup, err := s.streamInitial(ctx, input, request, emit)
 	if lookup != nil {
 		return *lookup, err
@@ -203,19 +219,47 @@ func (s Service) completeLayered(ctx context.Context, request Request, emit func
 		return s.finalizeLayeredResponse(response, state), err
 	}
 	response, err := parse(raw)
+	if canceled := ctx.Err(); canceled != nil {
+		return result, canceled
+	}
 	if err != nil {
-		if capabilities.PreserveConversationText && !s.TrustedMotionInput && !s.SingleAttempt {
-			return s.rejectHostedResponse(ctx, input, raw, err, parse, emit)
-		}
-		if s.canRepairLocalContinuous(raw) {
-			return s.repairLocalContinuous(ctx, input, raw, err, parse, emit)
-		}
-		result.Malformed, result.InitialMalformed, result.MalformedError = true, true, err.Error()
-		_ = emitEvent(emit, StreamEvent{Type: "malformed", Phase: "initial", Error: err.Error()})
-		return result, fmt.Errorf("%s response rejected: %w", capabilities.MotionMode, err)
+		return s.rejectContinuous(ctx, input, raw, err, parse, emit)
 	}
 	result.Response = response
 	return result, nil
+}
+
+func (s Service) rejectContinuous(ctx context.Context, input llm.ChatRequest, raw string, err error, parse func(string) (AssistantResponse, error), emit func(StreamEvent) error) (Result, error) {
+	caps := s.capabilities()
+	if caps.PreserveConversationText && !s.TrustedMotionInput && !s.SingleAttempt {
+		return s.rejectHostedResponse(ctx, input, raw, err, parse, emit)
+	}
+	if s.canRepairLocalContinuous(raw, err) {
+		return s.repairLocalContinuous(ctx, input, raw, err, parse, emit)
+	}
+	result := Result{Raw: raw, Malformed: true, InitialMalformed: true, MalformedError: err.Error()}
+	_ = emitEvent(emit, StreamEvent{Type: "malformed", Phase: "initial", Error: err.Error()})
+	return result, fmt.Errorf("%s response rejected: %w", caps.MotionMode, err)
+}
+
+func (s Service) guideContinuousRequest(input llm.ChatRequest, request Request, prompt PromptSet, state MotionContext, caps Capabilities) llm.ChatRequest {
+	// Formatting does not require moving any live output facts.
+	if !caps.reuseMotionPrefix {
+		input.CompactJSON = caps.compactMotionJSON()
+	}
+	if caps.reuseMotionPrefix {
+		// Optional examples may not evict dialogue. If they don't fit, use
+		// the original composition and its budget-aware turn guide.
+		_, budget, err := llm.BudgetChatRequest(input, s.PromptBudget.ContextSize)
+		if err == nil && budget.HistoryMessagesDropped == input.HistoryMessagesDropped {
+			input.CompactJSON = caps.compactMotionJSON()
+			return input
+		}
+		caps.ManagedGemma12B, caps.reuseMotionPrefix = false, false
+		system := composeInteractivePrompt(prompt, s.Memories, nil, caps, &state, s.ConversationContext, input.JSONSchema, s.PromptBudget).Prompt
+		input.Messages = s.continuousMessages(system, caps, request)
+	}
+	return s.withLocalMotionGuide(input, state, caps, prompt.ID)
 }
 
 func (s Service) continuousMessages(system string, caps Capabilities, request Request) []llm.Message {
@@ -344,23 +388,25 @@ func (s AutopilotService) completeLayeredAutopilot(ctx context.Context, kind Aut
 		ReasoningMode: s.ReasoningMode, ReasoningBudgetTokens: s.ReasoningBudgetTokens, Memories: s.Memories,
 		MotionContext: withoutLiveVibrationLevel(s.MotionContext), ConversationContext: s.ConversationContext, Capabilities: &capabilities, TrustedMotionInput: true,
 		AutonomousTemperature: s.Temperature, PromptBudget: s.PromptBudget}
-	service.localAutopilotPlan = kind == AutopilotKindMotion && localPlan
+	service.SingleAttempt = s.SingleAttempt
+	service.autonomousMotion = kind == AutopilotKindMotion
+	service.localAutopilotPlan = service.autonomousMotion && localPlan
 	if service.localAutopilotPlan {
 		service.MaxTokens = localPlanningTokens(service.MaxTokens)
 		service.PromptBudget.MaxOutputTokens = max(service.PromptBudget.MaxOutputTokens, service.MaxTokens)
 	}
 	if kind == AutopilotKindMotion {
-		continuation := LayeredContinuationMessage()
-		if capabilities.MotionMode == MotionModeLayered && capabilities.IntermediateMotion && !capabilities.AdvancedMotion {
-			continuation = strings.ReplaceAll(continuation, `"edits":{}`, `"edits":[]`)
+		continuation := motionContinuation(capabilities, s.MotionContext)
+		if capabilities.compactMotionJSON() && capabilities.IntermediateMotion && s.ReasoningMode == "off" && s.ReasoningBudgetTokens == 0 {
+			// Keep reusable rules before the live facts. Never reuse the
+			// already-serialized score, output availability or human timeline.
+			capabilities.autopilotPrefix = labPlanningContextGuide + autopilotMotionAuthority + "\n\n" + continuation
+		} else {
+			request.Message = request.Message + "\n\n" + continuation
 		}
-		if s.Capabilities.MotionMode == MotionModeCreativeV2 {
-			continuation = CreativeV2ContinuationMessage()
-		}
-		request.Message = request.Message + "\n\n" + continuation
 	} else {
-		request.Message = strings.TrimSuffix(request.Message, autopilotSpeechTimingInstruction) +
-			"Use this continuous mode's edits/reply contract. Omit timing fields; its scheduler retains normal bounded timing."
+		request.Message = strings.TrimSpace(strings.TrimSuffix(request.Message, autopilotSpeechTimingInstruction)) +
+			"\n\nUse this continuous mode's edits/reply contract. Omit timing fields; its scheduler retains normal bounded timing."
 	}
 	result, err := service.completeLayered(ctx, request, nil)
 	if err != nil {
@@ -376,7 +422,7 @@ func (s AutopilotService) completeLayeredAutopilot(ctx context.Context, kind Aut
 	if command != nil && command.Layered != nil {
 		command.Action = MotionActionUpdate
 	}
-	return AutopilotResponse{Reply: result.Response.Reply, Motion: command, Next: AutopilotTimingNormal, Variability: "settled",
+	return AutopilotResponse{Repaired: result.Repaired, Reply: result.Response.Reply, Motion: command, Next: AutopilotTimingNormal, Variability: "settled",
 		NextCheckSeconds: result.Response.nextCheckSeconds}, nil
 }
 

@@ -3,18 +3,54 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/mapledaemon/MagicHandy/internal/llm"
+	"github.com/mapledaemon/MagicHandy/internal/motion"
 )
 
 // Local continuous chat follows the existing local policy of one automatic
 // correction. Hosted chat has a separate configurable continuation. A refusal,
 // provider error, or unstructured prose never enters this path.
-func (s Service) canRepairLocalContinuous(raw string) bool {
-	return !s.SingleAttempt && !s.TrustedMotionInput && !s.capabilities().PreserveConversationText &&
-		strings.HasPrefix(strings.TrimSpace(raw), "{") && len(raw) <= 64<<10
+func (s Service) canRepairLocalContinuous(raw string, cause error) bool {
+	caps := s.capabilities()
+	if s.SingleAttempt || caps.PreserveConversationText || len(raw) > 64<<10 || !strings.HasPrefix(strings.TrimSpace(raw), "{") {
+		return false
+	}
+	if !s.TrustedMotionInput {
+		return true
+	}
+	// Initial admission and its retries belong to the scheduler. Only
+	// correct an existing session with a known parameter conflict.
+	if !s.autonomousMotion || !caps.LocalInference || caps.AdvancedMotion || s.MotionContext == nil || !s.MotionContext.Running || s.MotionContext.Paused || s.MotionContext.StandingHold || unavailableVibrationOnly(*s.MotionContext) {
+		return false
+	}
+	return repairableAutopilotEdit(raw, cause)
+}
+
+func repairableAutopilotEdit(raw string, cause error) bool {
+	root, err := uniqueLayeredObject(json.RawMessage(raw))
+	if err != nil || root["action"] != nil || root["edge_action"] != nil || root["edits"] == nil {
+		return false
+	}
+	return AutopilotEditCorrection(cause) != ""
+}
+
+// AutopilotEditCorrection maps recognized validation errors to fixed guidance
+// for scheduler-owned retries. Raw provider text must stay out of diagnostics.
+func AutopilotEditCorrection(cause error) string {
+	var conflict *LayeredGeometryConflict
+	switch {
+	case errors.As(cause, &conflict):
+		return "The geometry already sets the required controls. Omit conflicting fields from the JSON. Do not use remove_layers to omit fields. Keep independent pace edits if wanted, or omit geometry for custom work."
+	case errors.Is(cause, errStrokeWidthOrder), errors.Is(cause, motion.ErrFlowRangeFloor), errors.Is(cause, motion.ErrFlowRangeCeiling):
+		return "Omit stroke_width entirely for named full or alternating geometry. full_and_base and full_and_tip already mix short and full strokes. Only for custom distances set 10 <= min_percent <= max_percent <= outer band width."
+	case errors.Is(cause, errReboundsWithoutFocus):
+		return "Include a complete focus edit alongside positive rebounds. For full plus short strokes use a mixed focus (1..99) with a shorter local width such as 30 and enough room for the shrinking returns. For full strokes alone omit rebounds."
+	}
+	return ""
 }
 
 // Small local models copied invalid choices and dropped compound changes when
@@ -26,18 +62,29 @@ func (s Service) repairLocalContinuous(ctx context.Context, input llm.ChatReques
 ) (Result, error) {
 	result := Result{Input: &input, Raw: raw, InitialMalformed: true, Malformed: true,
 		MalformedError: validationErr.Error(), InitialError: validationErr.Error()}
-	repair := localContinuousRepairInput(input, validationErr.Error())
-	if simpleContinuous(s.capabilities()) {
-		repair = simpleRepairInput(repair)
+	var bounded llm.ChatRequest
+	var err error
+	if s.TrustedMotionInput || input.CompactJSON {
+		feedback := validationErr
+		if s.TrustedMotionInput {
+			feedback = fmt.Errorf("%w. %s", validationErr, AutopilotEditCorrection(validationErr))
+		}
+		bounded, err = boundedMotionCorrection(input, feedback, s.PromptBudget.ContextSize)
+	} else {
+		repair := localContinuousRepairInput(input, validationErr.Error())
+		if simpleContinuous(s.capabilities()) {
+			repair = simpleRepairInput(repair)
+		}
+		var budget llm.PromptBudget
+		bounded, budget, err = llm.BudgetChatRequest(repair, s.PromptBudget.ContextSize)
+		bounded.HistoryMessagesDropped = budget.HistoryMessagesDropped
 	}
-	bounded, budget, err := llm.BudgetChatRequest(repair, s.PromptBudget.ContextSize)
 	if err != nil {
 		// A larger local profile may fit its first call but leave no room for a
 		// correction at 16K. Do not silently trim its essential instructions or
 		// spend another call: keep the original rejection inspectable instead.
 		return result, fmt.Errorf("%s response rejected: %w; automatic correction unavailable: %v", s.capabilities().MotionMode, validationErr, err)
 	}
-	bounded.HistoryMessagesDropped = budget.HistoryMessagesDropped
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
@@ -57,6 +104,9 @@ func (s Service) repairLocalContinuous(ctx context.Context, input llm.ChatReques
 		return result, err
 	}
 	response, err := validate(replacement)
+	if canceled := ctx.Err(); canceled != nil {
+		return result, canceled
+	}
 	if err != nil {
 		result.MalformedError = err.Error()
 		return result, fmt.Errorf("corrected local response rejected: %w", err)

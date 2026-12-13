@@ -27,6 +27,10 @@ export interface VibrationEnvelope {
   min_percent: number;
   max_percent: number;
   period_seconds: number;
+  beats?: number;
+  rise_percent?: number;
+  rest_percent?: number;
+  accent?: "even" | "first" | "build" | "fade";
 }
 
 export interface MotionSettings {
@@ -586,6 +590,7 @@ export interface ModesStatus {
   segment_due_at?: string;
   decision_source?: string;
   planning_failures?: number;
+  planning_failure_kind?: string;
   last_say?: string;
   motion_change_in_ms?: number;
   motion_change_due_at?: string;
@@ -1485,7 +1490,7 @@ export type ChatStreamEvent =
   | { event: "delta" | "repair_delta"; data: { phase?: string; text?: string } }
   | { event: "message"; data: { reply?: string; motion?: Record<string, unknown>; new_mood?: AssistantMood | null; current_mood?: AssistantMood | ""; initial_malformed?: boolean; diagnostics?: ChatMessageDiagnostics; seq?: number } }
   | { event: "speech"; data: { request_id?: string } }
-  | { event: "motion"; data: { applied?: boolean; action?: string; error?: string } }
+  | { event: "motion"; data: { settings_only?: boolean; applied?: boolean; action?: string; error?: string } }
   | { event: "malformed"; data: { repaired?: boolean; recoverable?: boolean; phase?: string; error?: string } }
   | { event: "error"; data: { message?: string; repair?: ChatResponseRepair } }
   | { event: "done"; data: { ok?: boolean; malformed?: boolean } }

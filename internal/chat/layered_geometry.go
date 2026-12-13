@@ -152,11 +152,11 @@ func applyLayeredGeometryEdit(next *motion.FlowSpec, edit LayeredEdit) error {
 	if ((edit.Controls["anchor_percent"] != nil || edit.ChangeBy["anchor_percent"] != nil) && anchor != next.AnchorPercent) || (edit.Controls["variation_mode"] != nil && variation != next.VariationMode) {
 		return errors.New("controls conflict with the selected geometry")
 	}
-	if layeredControlSpecified(edit, "min_percent") && minimum != next.MinPercent {
-		return errors.New("outer range conflicts with the selected geometry")
-	}
-	if layeredControlSpecified(edit, "max_percent") && maximum != next.MaxPercent {
-		return errors.New("outer range conflicts with the selected geometry")
+	if (layeredControlSpecified(edit, "min_percent") && minimum != next.MinPercent) ||
+		(layeredControlSpecified(edit, "max_percent") && maximum != next.MaxPercent) {
+		attempted := *next
+		attempted.MinPercent, attempted.MaxPercent = minimum, maximum
+		return layeredGeometryConflict(attempted, edit.Geometry)
 	}
 
 	return nil

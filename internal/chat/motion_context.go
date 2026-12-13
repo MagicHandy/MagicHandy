@@ -111,7 +111,7 @@ func motionContextInstructions(context MotionContext, capabilities Capabilities,
 	if capabilities.MotionMode == MotionModeLayered || capabilities.MotionMode == MotionModeCreativeV2 {
 		context.MotionMode = capabilities.MotionMode
 		text := layeredContextInstructions(context, capabilities)
-		return text + hostedCommandedReach(context, capabilities)
+		return text + compiledMotionFacts(context, capabilities)
 	}
 	data := normalizedPromptMotionContext(context)
 	data.MotionMode = capabilities.MotionMode

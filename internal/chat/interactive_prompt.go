@@ -55,11 +55,15 @@ func buildInteractivePrompt(set PromptSet, memories []string, patterns []Pattern
 			section.Characters = utf8.RuneCountInString(section.Text)
 			section.Bytes = len(section.Text)
 		}
-		if section.ID == "output_guard" {
-			sections = appendPromptSection(sections, "live_action", "Live chat action", liveActionGuide(capabilities, current))
-			if !capabilities.AdvancedMotion && capabilities.MotionMode == MotionModeLayered && state != nil && !current.Running && !current.Paused {
-				sections = appendPromptSection(sections, "local_start_intent", "Stopped motion intent", localStoppedIntentGuide)
-			}
+		if capabilities.reuseMotionPrefix && section.ID == "motion_context" {
+			// Keep the examples and lifecycle rules in the reusable prefix.
+			// The live score and final guard stay next to the conversation.
+			sections = appendPromptSection(sections, "planning_reference", "Planning reference", labPlanningContextGuide+positionChatGuide)
+			sections = appendLiveAction(sections, capabilities, current, true)
+			sections = appendPromptSection(sections, "edit_guide", "Edit guidance", cachedEditGuide(capabilities, current))
+		}
+		if section.ID == "output_guard" && !capabilities.reuseMotionPrefix {
+			sections = appendLiveAction(sections, capabilities, current, state != nil)
 		}
 		sections = append(sections, section)
 	}
@@ -75,6 +79,14 @@ func buildInteractivePrompt(set PromptSet, memories []string, patterns []Pattern
 	composition.Characters = utf8.RuneCountInString(composition.Prompt)
 	composition.Bytes = len(composition.Prompt)
 	return composition
+}
+
+func appendLiveAction(sections []PromptSection, capabilities Capabilities, current MotionContext, hasState bool) []PromptSection {
+	sections = appendPromptSection(sections, "live_action", "Live chat action", liveActionGuide(capabilities, current))
+	if !capabilities.AdvancedMotion && capabilities.MotionMode == MotionModeLayered && hasState && !current.Running && !current.Paused {
+		sections = appendPromptSection(sections, "local_start_intent", "Stopped motion intent", localStoppedIntentGuide)
+	}
+	return sections
 }
 
 func interactiveContractText(contract string, caps Capabilities, state MotionContext) string {
@@ -232,16 +244,24 @@ func continuousEditSchema(limits config.MotionSettings, capabilities Capabilitie
 	}
 	schema = withRecallSchema(schema, capabilities.MotionMode, len(recallableScores(state)))
 	if capabilities.MotionMode == MotionModeLayered && capabilities.usesGroupedLayeredEdits() {
-		schema = intermediateLayeredSchema(schema)
+		schema = groupedLayeredSchema(schema, capabilities.groupedSimpleLayered, capabilities.LocalInference)
 	}
 	return schema
 }
 
 func (c Capabilities) usesGroupedLayeredEdits() bool {
-	return !c.AdvancedMotion && (c.IntermediateMotion || c.groupedSimpleLayered)
+	return !c.AdvancedMotion && !c.compactAutopilotLayered && (c.IntermediateMotion || c.groupedSimpleLayered)
+}
+
+func (c Capabilities) canReuseMotionPrefix(promptID string, state *MotionContext) bool {
+	return c.ManagedGemma12B && c.LocalInference && c.Motion && c.IntermediateMotion &&
+		(c.MotionMode == MotionModeLayered || c.MotionMode == MotionModeCreativeV2) && promptLocaleForID(promptID) == promptLocaleEnglish &&
+		state != nil && ordinaryPositionChat(*state) && len(state.EarlierScores) == 0 &&
+		(state.Outputs == nil || (state.Outputs.Vibrator == nil && state.Outputs.PaceOnly == 0 && !state.Outputs.Coyote))
 }
 
 func (c Capabilities) forInteractiveDialect(promptID string, state *MotionContext) Capabilities {
+	c.reuseMotionPrefix = c.canReuseMotionPrefix(promptID, state)
 	c.groupedSimpleLayered = c.Motion && c.MotionMode == MotionModeLayered && c.LocalInference && c.SimpleMotion &&
 		promptLocaleForID(promptID) == promptLocaleEnglish && (state == nil || ordinaryPositionChat(*state))
 	c.compactHostedPace = c.Motion && c.MotionMode == MotionModeLayered && c.AdvancedMotion && c.PreserveConversationText && !c.LocalInference &&

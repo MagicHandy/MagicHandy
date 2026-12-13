@@ -14,6 +14,7 @@ import (
 // dispatch-owner rules stay inside the server.
 func (s *Server) newModeManager() (*modes.Manager, error) {
 	return modes.NewManager(modes.Options{
+		PlanningFailed: s.recordPlanningFailure,
 		Ensure: func(context.Context) (modes.Engine, error) {
 			engine, admission, err := s.motionEngineForStart()
 			if err != nil {
@@ -170,6 +171,15 @@ func (s *Server) handleModeStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings, _ := s.store.Snapshot()
+	if body.Mode == modes.ModeAutopilot || body.Mode == modes.ModeFreestyle {
+		if reason := s.soloVibratorBlock(settings.Device); reason != "" {
+			if body.Mode == modes.ModeAutopilot {
+				s.recordPlanningFailure(reason, 0, 0)
+			}
+			writeError(w, http.StatusConflict, vibratorBlockError(reason))
+			return
+		}
+	}
 	if body.Mode == modes.ModeAutopilot && settings.LLM.MotionGenerationMode == config.LLMMotionModeOff {
 		writeError(w, http.StatusBadRequest, errors.New("autopilot motion is off; choose a motion mode in the sidebar"))
 		return

@@ -144,6 +144,7 @@ func TestHostedPhraseRecallBeforeOperationsAndAuthority(t *testing.T) {
 func TestLayeredInvalidRelativeControlsReportResolvedValue(t *testing.T) {
 	before := DefaultLayeredScore(35)
 	before.AnchorPercent = 0
+	before.PaceVariationPercent = 12
 	for _, field := range []struct {
 		name  string
 		value int

@@ -285,7 +285,33 @@ Bridge points are allowed when they reduce discontinuity. They must obey:
 - exact point at replacement stream time when needed to prevent snap
 - trace annotation marking bridge points
 
-Spatial or content changes crossfade the old effective path into the new plan
+### Generated strokes
+
+Within Layered or within Creative v2, the engine first tries to finish the
+current stroke with one monotone quintic. It matches position, velocity and
+acceleration at both ends. A pace-only change keeps the ordinal destination.
+A same-slot counted edit also retains its stroke order. A new shape can join
+a nearby stroke, including at an interior point when connecting directly to
+a reversal would require a second acceleration. For a large relocation the
+search can connect two speed crests. The previous path continues during any
+deferral. Stop cancels the run immediately.
+
+Each candidate must satisfy the velocity, acceleration and jerk limits, stay
+monotone and avoid a second push after braking. The fitter compares feasible
+durations near the requested time, penalizing high peak jerk and large timing
+changes. A smooth internal boundary is a probe. A real turn, even at a splice
+boundary, remains an exact sampler knot. When a supported immediate transport
+needs more than the ordinary reversal interval, the engine stretches the
+generated loop clock proportionally and updates its effective pace estimate.
+A first turn too close to the submitted tail can instead join later. The
+sampler continues to reject unrepresentable commands.
+
+The [stroker review](stroker-flow-review-2026-12-12.md) records observed
+timing tradeoffs, pace calibration, wire checks and remaining limitations.
+
+### General transition fallback
+
+Other spatial or content changes crossfade the old effective path into the new plan
 for 750 ms with a smootherstep weight. The weight has zero first derivative at
 both boundaries, so the handoff does not introduce a position or velocity snap.
 Because two moving curves can crossfade into a small extra turn, the final

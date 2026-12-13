@@ -52,21 +52,30 @@ type EstimContext struct {
 // (ADR 0061). Independent is the Advanced envelope; LevelControl is the
 // Simple/Intermediate level.
 type VibrationContext struct {
+	// Coarsest usable resolution under Max. Never expose hardware identifiers.
+	StepsUnderMax         int  `json:"steps_under_max,omitempty"`
+	CommandedOfMax        *int `json:"last_command_percent_of_max,omitempty"`
 	ResumeOnMotionRequest bool `json:"manual_request_can_resume_after_stop,omitempty"`
 	Independent           bool `json:"independent_control"`
 	LevelControl          bool `json:"level_control,omitempty"`
 	LevelPercent          int  `json:"level_percent_of_max"`
 	// LevelFollowsHandy says no model chose a level yet, so vibration
 	// follows The Handy's intensity.
-	LevelFollowsHandy    bool                  `json:"level_follows_handy,omitempty"`
-	PreviousLevelPercent int                   `json:"previous_level_percent,omitempty"`
-	Current              *motion.VibrationSpec `json:"current_envelope,omitempty"`
-	Previous             *motion.VibrationSpec `json:"previous_envelope,omitempty"`
-	Follow               string                `json:"follows"`
-	DepthEnd             string                `json:"strongest_at,omitempty"`
-	Ready                bool                  `json:"connected_and_selected"`
-	Stopped              bool                  `json:"paused_by_user_stop,omitempty"`
-	Motors               int                   `json:"motors_driven_together"`
+	LevelFollowsHandy    bool                     `json:"level_follows_handy,omitempty"`
+	PreviousLevelPercent int                      `json:"previous_level_percent,omitempty"`
+	Recent               []motion.VibrationRecord `json:"recent_vibration,omitempty"`
+	Current              *motion.VibrationSpec    `json:"current_envelope,omitempty"`
+	Previous             *motion.VibrationSpec    `json:"previous_envelope,omitempty"`
+	Follow               string                   `json:"follows"`
+	DepthEnd             string                   `json:"strongest_at,omitempty"`
+	Ready                bool                     `json:"connected_and_selected"`
+	Stopped              bool                     `json:"paused_by_user_stop,omitempty"`
+	Motors               int                      `json:"motors_driven_together"`
+}
+
+// SoloVibrator includes no other participant that could play the timeline.
+func (outputs *OutputContext) SoloVibrator() bool {
+	return outputs != nil && outputs.Strokers == 0 && !outputs.Coyote && outputs.Vibrator != nil
 }
 
 // Available reports whether the vibrator can sound for this request: it is
@@ -80,8 +89,7 @@ func (v VibrationContext) Available() bool {
 // participants when vibration is unavailable.
 func unavailableVibrationOnly(state MotionContext) bool {
 	outputs := state.Outputs
-	return outputs != nil && outputs.Strokers == 0 && !outputs.Coyote &&
-		outputs.Vibrator != nil && !outputs.Vibrator.Available()
+	return outputs.SoloVibrator() && !outputs.Vibrator.Available()
 }
 
 const outputContextGuide = `The outputs share one movement timeline; there is no independent device or motor command. A vibrator follows that timeline, within the strength set by the user. Never claim to change its strength, the user's Max, profile, individual motors, or playback participation.
@@ -111,11 +119,11 @@ const vibrationAvailabilityGuide = `If the vibrator is not connected and selecte
 // The Simple/Intermediate level vocabulary. Changes glide in the app, so a
 // model chooses a value and never ramps it itself. Small models follow the
 // example far better than a rule about leaving the linear edits empty.
-const vibrationLevelGuide = `VIBRATION LEVEL: vibration_level and movement are separate controls. Top-level vibration_level is the vibrator's strength as a percentage of the user's Max; level_percent_of_max is the current value, and null keeps it. Starting movement requires a vibration_level for the start: choose it for the request, lower for a soft or gentle start; level_follows_handy means no level was chosen yet. A request only about vibration (stronger, gentler, off, back on) changes vibration_level alone: action none and edits %s, with no speed, layer or geometry change; do not speed up the strokes to strengthen vibration. Example: {"action":"none","edits":%s,"reply":"Stronger now.","vibration_level":75}. Change movement only when movement is asked for. For a combined pace and vibration request, use one pace edit: an absolute controls.speed_percent OR a relative change_by.speed_percent, never both. Put all absolute control changes in one controls group. vibration_level is separate from these edits. Choose a higher number for stronger, a lower one for gentler, 100 for the user's Max, 0 to stop only the vibrator, and a level suited to the request to turn it back on (previous_level_percent when shown); the app changes it smoothly. A separate vibration rhythm and individual motors are unavailable; say so honestly.`
+const vibrationLevelGuide = `VIBRATION LEVEL: vibration_level and movement are separate controls. Top-level vibration_level is the vibrator's strength as a percentage of the user's Max; level_percent_of_max is the current value, and null keeps it. Starting movement requires a vibration_level for the start: choose it for the request, lower for a soft or gentle start; level_follows_handy means no level was chosen yet. From idle a request to play vibration needs action start with a positive vibration_level. During playback a request only about vibration (stronger, gentler, off, back on) changes vibration_level alone: action none and edits %s, with no speed, layer or geometry change; do not speed up the strokes to strengthen vibration. Example: {"action":"none","edits":%s,"reply":"Stronger now.","vibration_level":75}. Change movement only when movement is asked for. For a combined pace and vibration request, use one pace edit: an absolute controls.speed_percent OR a relative change_by.speed_percent, never both. Put all absolute control changes in one controls group. vibration_level is separate from these edits. Choose a higher number for stronger, a lower one for gentler, 100 for the user's Max, 0 to stop only the vibrator, and a level suited to the request to turn it back on (previous_level_percent when shown); the app changes it smoothly. A separate vibration rhythm and individual motors are unavailable; say so honestly.`
 
 // simpleVibrationGuide keeps Simple's 16K allocation: no backend JSON, only
 // the facts the level needs.
-const simpleVibrationGuide = `VIBRATOR: Vibration follows the movement. Top-level vibration_level is its strength from 0 to 100 percent of the user's maximum; %s. When you start movement, choose vibration_level for the start, lower for a gentle start. Use null to keep it; only a request about vibration changes it. Use a higher number when asked for stronger vibration, a lower one for gentler, 0 to turn off only the vibrator, and a real level such as 50 to turn it back on. A vibration-only request keeps the strokes: {"action":"none","edits":%s,"reply":"Stronger now.","vibration_level":75}`
+const simpleVibrationGuide = `VIBRATOR: Vibration follows the movement. Top-level vibration_level is its strength from 0 to 100 percent of the user's maximum; %s. When you start movement, choose vibration_level for the start, lower for a gentle start. Use null to keep it; only a request about vibration changes it. Use a higher number when asked for stronger vibration, a lower one for gentler, 0 to turn off only the vibrator, and a real level such as 50 to turn it back on. To play from idle use start with a positive level. During playback a vibration-only request keeps the strokes: {"action":"none","edits":%s,"reply":"Stronger now.","vibration_level":75}`
 
 func outputContextInstructions(outputs *OutputContext) string {
 	return outputContextInstructionsWith(outputs, "{}")
@@ -162,6 +170,9 @@ func playbackOutputInstructions(caps Capabilities, state *MotionContext) string 
 		var guides []string
 		if paceOnlyOnly(state.Outputs) {
 			guides = append(guides, simplePaceOnlyGuide)
+		}
+		if caps.compactAutopilotLayered && state.Outputs.SoloVibrator() {
+			return outputContextInstructions(state.Outputs)
 		}
 		if vibrationLevelAvailable(caps, state) {
 			guides = append(guides, simpleVibrationInstructions(state.Outputs, continuousEmptyEdits(caps)))

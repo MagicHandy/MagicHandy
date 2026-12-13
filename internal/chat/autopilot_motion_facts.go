@@ -4,12 +4,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/mapledaemon/MagicHandy/internal/motion"
 )
 
 // Speech needs the same semantic motion facts even when its authority is chat
 // only. A Flow ID is not a catalog pattern, and Dynamic has no catalog ID.
 func writeAutopilotMotionFacts(builder *strings.Builder, context AutopilotContext, planning bool) {
-	builder.WriteString("Motion domain: one linear stroking slider, 0% at the base, the deepest point, and 100% at the tip, the shallowest. These are commanded estimates, not physical feedback.\n")
+	if v := context.SoloVibrator; v != nil {
+		writeVibrationPlanningFacts(builder, v, planning)
+		if planning && context.ScoreInSystem {
+			writeDepthAccents(builder, context.MotionMode, v)
+		}
+	} else {
+		builder.WriteString("Motion domain: one linear stroking slider, 0% at the base, the deepest point, and 100% at the tip, the shallowest. These are commanded estimates, not physical feedback.\n")
+	}
 	if context.CurrentSpeed <= 0 {
 		builder.WriteString("No motion target is active yet.\n")
 		return
@@ -23,13 +32,19 @@ func writeAutopilotMotionFacts(builder *strings.Builder, context AutopilotContex
 		// A mode switch changes the next decision's grammar before it replaces
 		// the active segment. Describe that segment by its actual score type.
 		activeMode := MotionModeLayered
-		var score any = layeredScoreContext(*context.CurrentFlow, context.Hosted)
 		if context.CurrentFlow.Gesture != nil {
 			activeMode = MotionModeCreativeV2
-			score = creativeV2ScoreContext(*context.CurrentFlow)
 		}
-		encoded, _ := json.Marshal(score)
-		fmt.Fprintf(builder, "Current continuous score (%s): %s\n", activeMode, encoded)
+		if !planning || !context.ScoreInSystem || activeMode != context.MotionMode {
+			var score any
+			if activeMode == MotionModeCreativeV2 {
+				score = creativeV2ScoreContext(*context.CurrentFlow)
+			} else {
+				score = layeredScoreContext(*context.CurrentFlow, context.Hosted)
+			}
+			encoded, _ := json.Marshal(score)
+			fmt.Fprintf(builder, "Current continuous score (%s): %s\n", activeMode, encoded)
+		}
 		if activeMode != context.MotionMode {
 			fmt.Fprintf(builder, "The active score still belongs to %s; the selected control mode is %s. Use the selected mode's current_score from the authoritative state for edits. These facts describe the preceding motion until a new update is accepted.\n", activeMode, context.MotionMode)
 		}
@@ -44,7 +59,12 @@ func writeAutopilotMotionFacts(builder *strings.Builder, context AutopilotContex
 	default:
 		fmt.Fprintf(builder, "Current catalog motion: %d%% speed, area %s.\n", context.CurrentSpeed, context.CurrentArea)
 	}
-	if planning {
+	if planning && context.SoloVibrator == nil {
+		if context.CurrentFlow != nil {
+			if cue := compiledPaceCue(context.CommandedPace); cue != "" {
+				builder.WriteString(cue + "\n")
+			}
+		}
 		writeCompiledCreativeFeel(builder, context)
 	}
 }
@@ -73,6 +93,100 @@ func writeRecentSpeeds(builder *strings.Builder, context AutopilotContext) {
 	}
 	if low > 0 {
 		fmt.Fprintf(builder, "Pace has stayed in the lower third of the saved range for %s.\n", formatSessionSpan(low))
+	}
+}
+
+func writeDepthAccents(builder *strings.Builder, mode MotionMode, v *VibrationContext) {
+	// Only the depth follower turns changes in hidden reach into
+	// accents. Steady, speed and independent outputs use other controls.
+	// Creative v2 responded with tight, fast local strokes that collapsed
+	// to a single motor level after smoothing and quantization.
+	if mode == MotionModeLayered && v.Available() && !v.Independent && v.Follow == "depth" {
+		builder.WriteString("If free to vary, think in groups of motor peaks. Repeating full sweeps with small pace edits can sound identical. For contrasting accents, let some sweeps approach the strong end and others fall short. Give peaks time to register. Develop the spacing and the strength of the group over successive stretches.\n")
+	}
+}
+
+func writeVibrationPlanningFacts(b *strings.Builder, v *VibrationContext, planning bool) {
+	b.WriteString("Vibrator only. The score is a hidden timeline. Describe strength and rhythm, never physical travel. ")
+	if !v.Available() {
+		b.WriteString("Output unavailable. Leave motion unchanged.\n")
+		return
+	}
+	if !planning {
+		b.WriteString("Only commanded estimates are available.\n")
+		return
+	}
+	b.WriteString("Plan the resulting motor levels over time. Small edits can round to the same motor step. The last command is one sample, not physical feedback. ")
+	if v.Independent {
+		b.WriteString("Plan vibration directly using the vibration field, keeping linear edits empty for independent changes. Preserve an explicit off request or requested hold. For free variation develop a motif. Mix short beats (0.5 to 1.2 seconds each) with longer smooth swells. A low positive floor keeps rhythm connected, especially for pulses. Often run beats together with no added rest. Reserve a zero floor and real gaps for deliberate contrast. Use recent_vibration to notice repeated timing, long holds or a pattern that rounded flat. Vary grouping, accent, rise and spacing with purpose while respecting requested rhythm and strength. Avoid merely alternating wave and pulse. Keep gentle requests gentle. ")
+		writeVibrationVarietyFacts(b, v)
+	}
+	switch v.Follow {
+	case "depth":
+		strong := "100 (tip)"
+		if v.DepthEnd != "tip" {
+			strong = "0 (base)"
+		}
+		fmt.Fprintf(b, "Depth follow is strongest at %s. Halfway gives about 35%% drive before limits and smoothing. Vary distance from that end for contrast and pace for rhythm.", strong)
+	case "steady":
+		b.WriteString("Steady follow has no rhythmic modulation. Changing reach will not create pulses.")
+	default:
+		b.WriteString("Speed follow uses absolute travel per time. Contrast faster and slower stretches for swells. Moving the same stroke to another region alone has little effect.")
+	}
+	b.WriteString("\n")
+}
+
+// Describe repetition in applied envelopes, never in the unplayed lookahead.
+// These are suggestions for autonomous variation, not overrides of user intent.
+func writeVibrationVarietyFacts(b *strings.Builder, v *VibrationContext) {
+	recent := v.Recent
+	if len(recent) == 0 {
+		return
+	}
+	current := recent[len(recent)-1]
+	if current.Spec.Mode != "pulse" && current.Spec.Mode != "wave" {
+		return
+	}
+	if current.PreviewLevels == 1 {
+		b.WriteString("This cycle projects to one motor level. If variation is wanted, find more contrast within the requested limits or use distinct spacing. ")
+	}
+	writeRecentAccents(b, recent)
+	if len(recent) < 3 {
+		return
+	}
+	a, c, d := recent[len(recent)-3].Spec, recent[len(recent)-2].Spec, current.Spec
+	if a.PeriodSeconds <= 0 || c.PeriodSeconds <= 0 {
+		return
+	}
+	if a.MinPercent == c.MinPercent && c.MinPercent == d.MinPercent && a.RestPercent == c.RestPercent && c.RestPercent == d.RestPercent {
+		fmt.Fprintf(b, "The last three groups all had the same floor (%d%% of Max) and rest (%d%%). If free to vary, develop the phrase with a different floor or an occasional longer gap, without raising its peak. ", d.MinPercent, d.RestPercent)
+	}
+	if a.Mode == d.Mode && c.Mode != d.Mode {
+		b.WriteString("If free to vary, try developing the current shape across this boundary. Change its grouping or spacing instead of flipping back to the previous shape. ")
+	}
+}
+
+func writeRecentAccents(b *strings.Builder, recent []motion.VibrationRecord) {
+	// A long unaccented swell between two builds does not make the two
+	// accented groups different. Compare the last two multi-beat groups.
+	last := ""
+	for i := len(recent) - 1; i >= 0; i-- {
+		spec := recent[i].Spec
+		if spec.Beats < 2 {
+			continue
+		}
+		accent := spec.Accent
+		if accent == "" {
+			accent = "even"
+		}
+		if last == "" {
+			last = accent
+			continue
+		}
+		if last == accent {
+			fmt.Fprintf(b, "Both recent beat groups used %s. If improvising, explore a different accent on the next group (even, first, fade or build), or develop a different rhythmic idea. Keep any requested emphasis. ", last)
+		}
+		return
 	}
 }
 

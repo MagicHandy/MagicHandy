@@ -10,7 +10,7 @@ def main():
     module = "github.com/mapledaemon/MagicHandy"
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        (root / "go.mod").write_text(f"module {module}\n\ngo 1.26.11\n", encoding="utf-8")
+        (root / "go.mod").write_text(f"module {module}\n\ngo 1.26.12\n", encoding="utf-8")
         owner = root / "internal" / "transport"
         owner.mkdir(parents=True)
         (owner / "transport.go").write_text("package transport\n", encoding="utf-8")

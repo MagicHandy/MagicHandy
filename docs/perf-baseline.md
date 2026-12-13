@@ -1,5 +1,110 @@
 # Performance Baseline
 
+## 2026-12-13 — Compact Autopilot planning
+
+The [planner review](autopilot-compact-review.md) used the preceding
+managed Gemma build as the comparison. Six interleaved launches on
+Windows amd64 used fresh data directories, simulated motion, no loaded
+model and stripped, path-trimmed executables built with CGO disabled.
+Other tests ran concurrently.
+
+| Median of three launches | Managed Gemma | Compact Autopilot |
+| --- | ---: | ---: |
+| Ready (ms) | 521.5 | 513.6 |
+| Initial working set (bytes) | 44,318,720 | 27,496,448 |
+| Working set after 4.5 s more (bytes) | 44,318,720 | 27,496,448 |
+| Private bytes | 59,260,928 | 59,023,360 |
+
+Neither build met the 500 ms target. Working sets varied substantially
+between runs of the same executable. The private bytes were similar,
+so the working set difference should not be taken as a memory saving.
+
+## 2026-12-12 — Managed Gemma inference
+
+Interleaved three launches each of the preceding stroker build and the
+[managed Gemma build](managed-gemma-performance.md). Windows amd64, CGO
+disabled, stripped, path-trimmed and simulated, with new data directories
+and no model loaded into the measured process. Other tests were running.
+
+| Median | Stroker follow-up | Managed Gemma |
+| --- | ---: | ---: |
+| Ready (ms) | 525.2 | 520.3 |
+| Initial working set (bytes) | 29,532,160 | 28,663,808 |
+| Working set after 4.5 s more (bytes) | 29,532,160 | 28,663,808 |
+| Private bytes | 60,010,496 | 59,678,720 |
+
+Neither met the 500 ms target. The small timing difference is within
+launch noise. Both working sets were below 40 MB in this run. Model-load
+VRAM and first-request latency are separate from these idle measurements.
+
+## 2026-12-12 — Stroker timing and planner follow-up
+
+Windows amd64, CGO disabled, stripped and path-trimmed, using the same
+simulated launch procedure as the preceding vibration comparison.
+Six interleaved launches used new local data directories, no hardware,
+and no model requests. Other tests were running during the measurement.
+
+| Median of three launches | Independent vibration | Stroker follow-up |
+| --- | ---: | ---: |
+| Ready (ms) | 522.6 | 516.7 |
+| Initial working set (bytes) | 35,094,528 | 45,060,096 |
+| Working set after 4.5 s more (bytes) | 35,094,528 | 44,421,120 |
+| Private bytes | 60,395,520 | 59,547,648 |
+
+The new executable missed the 500 ms and 40 MB targets. Private bytes
+were slightly lower. Observed initial working sets ranged from 35.04
+to 45.75 MB for the comparison build and 44.42 to 45.14 MB for the
+updated build. These short observations do not isolate a cause.
+
+## 2026-12-11 — Independent vibration phrases
+
+Retested against the preceding readiness build using the launch procedure
+below. Each probe used a fresh simulator directory and an unused port.
+Tests were running concurrently. The first table uses three interleaved
+launches per build and no model generations. The working set was
+unchanged at a second reading 4.5 seconds later.
+
+| Metric | Readiness | With phrases |
+| --- | --- | --- |
+| First healthy response, ms | 585.4 / 539.5 / 530.5 | 545.1 / 537.2 / 543.7 |
+| Working set, bytes | 33,615,872 / 32,792,576 / 32,645,120 | 31,232,000 / 45,764,608 / 44,867,584 |
+
+Median private bytes were 59,867,136 and 59,985,920 respectively.
+Earlier trials also showed higher working set on the candidate. These
+tests do not identify the cause. Neither build invoked the phrase
+search in these idle launches.
+
+A repeat using separate copies of the binaries in the same directory
+measured 77.25, 29.04 and 29.02 MB for the control and 76.73, 28.65
+and 29.19 MB for the candidate. Both first launches were outliers.
+The candidate met the 40 MB goal in this comparison and missed it in
+the original one. Median startup remained over 500 ms in both. The
+stripped binary remains below 30 MB.
+
+Run `go test ./internal/motion -run '^$' -bench BenchmarkVibrationRetarget -benchmem`
+to measure the phase search. One run on a Ryzen 9 9950X3D measured
+62,728 ns/op with no heap allocation for the 30-second candidate.
+
+## 2026-12-11 — Vibrator-only readiness and planning
+
+Windows amd64, Go 1.26.11, v1.0.0 (`5e188fc6`) and the working changes on
+`codex/vibrator-autopilot-readiness`. Both builds used `CGO_ENABLED=0`,
+`-buildvcs=false -trimpath -ldflags "-s -w"`. Each invocation used
+`-console plain -simulate-motion -port-policy fixed -addr 127.0.0.1:<port>`
+and a fresh isolated `-data-dir`. No browser or model was opened for those
+six launches. Child processes were excluded. Each working set is the mean
+of three samples 400 ms apart after four state requests 500 ms apart.
+
+| Metric | v1.0.0 | Candidate |
+| --- | --- | --- |
+| Launch to first healthy response, ms | 598.2 / 510.9 / 511.1 | 513.9 / 510.3 / 513.1 |
+| Idle working set, bytes | 77,266,944 / 28,233,728 / 27,885,568 | 30,076,928 / 29,458,432 / 30,060,544 |
+
+The six tests ran interleaved on a host also running verification jobs.
+The first baseline launch was an outlier. Median cold start was 511.1 ms
+versus 513.1 ms. Both exceeded the 500 ms target. These data do not
+establish an active-session or long-duration memory result.
+
 ## 2026-09-08 — AI runtime improvements
 
 Baseline `c1f7b7cb`, branch `codex/ai-runtime-improvements`; Windows/amd64,

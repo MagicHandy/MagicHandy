@@ -18,11 +18,12 @@ const llamaCPPProviderName = "llama_cpp"
 
 // LlamaCPPProvider talks to llama-server through its OpenAI-compatible API.
 type LlamaCPPProvider struct {
-	baseURL     string
-	model       string
-	client      *http.Client
-	timeout     time.Duration
-	contextSize int
+	baseURL      string
+	model        string
+	client       *http.Client
+	timeout      time.Duration
+	contextSize  int
+	compactGemma bool
 }
 
 // NewLlamaCPPProvider creates a llama.cpp HTTP provider.
@@ -83,6 +84,12 @@ func (p *LlamaCPPProvider) StreamChat(ctx context.Context, request ChatRequest, 
 		// servers used as an external server read only the standard form: LM
 		// Studio documents it for GGUF and MLX models, and Ollama's endpoint takes
 		// json_object as plain JSON mode and drops the schema.
+		if p.compactGemma && request.CompactJSON && request.ReasoningMode == "off" && request.ReasoningBudgetTokens == 0 {
+			// In this GGUF, 107 is a standalone line feed. Raw newlines
+			// cannot occur inside a JSON string. Escapes and normal spaces
+			// remain available, and the schema still controls every edit.
+			body.LogitBias = map[string]int{"107": -100}
+		}
 		body.ResponseFormat = &openAIResponseFormat{Type: "json_schema", JSONSchema: &openAIJSONSchema{Name: "magichandy_response", Schema: request.JSONSchema}}
 	}
 	payload, err := json.Marshal(body)
@@ -226,6 +233,7 @@ func (p *LlamaCPPProvider) listModels(ctx context.Context) ([]string, error) {
 }
 
 type openAIChatRequest struct {
+	LogitBias            map[string]int            `json:"logit_bias,omitempty"`
 	Model                string                    `json:"model"`
 	Messages             []Message                 `json:"messages"`
 	Stream               bool                      `json:"stream"`

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { vibrationBlockMessage } from "../devices/vibrationStatus";
 import { api } from "../api/client";
 import { tempoLeads } from "../api/devices";
 import type { AutopilotSettings, SessionArc } from "../api/types";
@@ -13,6 +14,7 @@ const decisionSourceCopy: Partial<Record<string, MessageKey>> = {
   second_opinion: "Second opinion: corrected the motion choice.",
   fallback: "Planner fallback",
   hold: "Continuing current pattern",
+  vibration: "Vibration",
   requested_hold: "Keeping the motion as you asked",
   speech: "Spoken check-in changed motion",
   edge_hold: "Gentle holding pattern",
@@ -161,6 +163,7 @@ export function AutopilotControl() {
   const { show } = useToast();
   const modes = state?.modes;
   const active = modes?.mode === "autopilot" || modes?.active_mode === "autopilot";
+  const block = vibrationBlockMessage(state?.intiface_transport?.solo_vibrator_block);
   const engine = motion?.engine;
   const holding = Boolean(modes?.edge_hold?.active);
   const autopilotMotionActive = ownsActiveMotion(engine, "autopilot") || (holding && engine?.target?.source === "edge");
@@ -185,7 +188,7 @@ export function AutopilotControl() {
   );
 
   async function toggle() {
-    if (pendingRef.current || locked) return;
+    if (pendingRef.current || locked || (!active && block)) return;
     pendingRef.current = true;
     setPending(active ? "stop" : "start");
     try {
@@ -194,7 +197,7 @@ export function AutopilotControl() {
         show(t("Autopilot stopped."));
       } else {
         await api.startMode("autopilot");
-        show(t("Autopilot started."));
+        show(t("Autopilot is planning."));
       }
     } catch (error) {
       show(errorMessage(error), "error");
@@ -275,8 +278,9 @@ export function AutopilotControl() {
   return (
     <div className="autopilot-control" data-active={active || undefined} aria-busy={Boolean(pending) || undefined}>
       <h2 className="control-card-title">{t("Autopilot")}</h2>
-      {active && (modes?.planning_failures ?? 0) >= 2 && <p className="autopilot-planning-warning" role="note">
-        {t("Autopilot couldn't plan the next change. It will retry.")} <a href="#/settings/diagnostics">{t("Diagnostics")}</a>
+      {block && <p className="autopilot-planning-warning" role="note">{block}</p>}
+      {!block && active && (modes?.planning_failures ?? 0) >= 2 && <p className="autopilot-planning-warning" role="note">
+        {modes?.planning_failure_kind === "geometry" ? t("The planned stroke widths conflict. Autopilot will retry with feedback.") : t("Autopilot couldn't plan the next change. It will retry.")} <a href="#/settings/diagnostics">{t("Diagnostics")}</a>
       </p>}
       <div className="control-row autopilot-head">
       <span className="autopilot-control-dot" aria-hidden="true" />
@@ -300,7 +304,7 @@ export function AutopilotControl() {
         <button
           type="button"
           className={`btn ${active ? "btn-secondary" : "btn-start"} autopilot-control-action`}
-          disabled={locked || Boolean(pending)}
+          disabled={locked || Boolean(pending) || (!active && Boolean(block))}
           onClick={() => void toggle()}
         >
           {pending === "start" ? t("Starting…") : pending === "stop" ? t("Stopping…") : active ? t("Stop Autopilot") : t("Start Autopilot")}

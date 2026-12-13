@@ -19,6 +19,7 @@ type SpeedStep struct {
 // AutopilotContext is bounded semantic context for an autonomous model turn.
 // It contains no transport or engine details.
 type AutopilotContext struct {
+	SoloVibrator *VibrationContext
 	// Hosted selects guidance for API models. It is resolved from the provider,
 	// never from the person's words; local prompt bytes stay unchanged.
 	Hosted       bool
@@ -34,27 +35,31 @@ type AutopilotContext struct {
 	LastHumanSecondsAgo *int
 	// RecentSpeeds lists recent stretch speeds and how long ago each began,
 	// oldest first.
-	RecentSpeeds         []SpeedStep
-	Style                string
-	SegmentIndex         int
-	RecentPatternIDs     []string
-	SpeedMinPercent      int
-	SpeedMaxPercent      int
-	LastSay              string
-	CurrentPatternID     string
-	CurrentSpeed         int
-	CurrentArea          string
-	AreaFocusEnabled     bool
-	MotionMode           MotionMode
-	CurrentCenter        int
-	CurrentSpan          int
-	CurrentSpanMin       int
-	CurrentSpanProfile   string
-	CurrentAnchors       []string
-	CurrentVariation     int
-	CurrentSegment       int
-	CurrentSectionCount  int
+	RecentSpeeds        []SpeedStep
+	Style               string
+	SegmentIndex        int
+	RecentPatternIDs    []string
+	SpeedMinPercent     int
+	SpeedMaxPercent     int
+	LastSay             string
+	CurrentPatternID    string
+	CurrentSpeed        int
+	CurrentArea         string
+	AreaFocusEnabled    bool
+	MotionMode          MotionMode
+	CurrentCenter       int
+	CurrentSpan         int
+	CurrentSpanMin      int
+	CurrentSpanProfile  string
+	CurrentAnchors      []string
+	CurrentVariation    int
+	CurrentSegment      int
+	CurrentSectionCount int
+	// ScoreInSystem means the same scheduler score is already represented
+	// by the authoritative current_score in this decision's system message.
+	ScoreInSystem        bool
 	CurrentFlow          *motion.FlowSpec
+	CommandedPace        motion.PaceSummary
 	CommandedMeanTravel  int
 	CommandedPeakSpeed   int
 	CommandedPositionMin int

@@ -241,7 +241,7 @@ func TestQuestionEchoCannotLiftVibratorStop(t *testing.T) {
 			sequence := s.stopSequence.Load()
 			ctx := s.withManualVibrationResume(t.Context(), settings, sequence)
 			result, err := s.dispatchChatMotionAt(ctx, command, &sequence)
-			if err != nil || !result.Applied {
+			if err != nil || !result.Applied || !result.SettingsOnly {
 				t.Fatalf("a harmless settings echo became a user-visible failure: %+v %v", result, err)
 			}
 			if !s.intifaceSnapshot().Vibrator.Suspended {

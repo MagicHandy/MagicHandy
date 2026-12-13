@@ -58,10 +58,13 @@ var layeredControlNames = []string{"min_percent", "max_percent", "speed_percent"
 func DefaultLayeredScore(speed int) motion.FlowSpec {
 	spec := motion.DefaultFlowSpec()
 	spec.SpeedPercent, spec.AnchorPercent, spec.RangeFloorPercent = speed, 50, 20
-	spec.VariationMode, spec.MemoryCycles, spec.PaceVariationPercent = "drift", 10, 12
+	// Both pace fields ease down from the selected speed. Keep their
+	// combined default shallow so an ordinary full-band request stays
+	// close to that speed without losing the two distinct time scales.
+	spec.VariationMode, spec.MemoryCycles, spec.PaceVariationPercent = "drift", 10, 4
 	spec.Layers = []motion.FlowLayer{
 		{Axis: "center", AmountPercent: 35, PeriodCycles: 14, PhasePercent: 17, Shape: "drift"},
-		{Axis: "pace", AmountPercent: 20, PeriodCycles: 22, PhasePercent: 53, Shape: "drift"},
+		{Axis: "pace", AmountPercent: 8, PeriodCycles: 22, PhasePercent: 53, Shape: "drift"},
 	}
 	return spec
 }
@@ -189,7 +192,7 @@ func ApplyLayeredEdit(edit LayeredEdit, current motion.FlowSpec, limits config.M
 	}
 	if edit.StrokeWidth != nil {
 		if edit.StrokeWidth.MinPercent < 10 || edit.StrokeWidth.MaxPercent < edit.StrokeWidth.MinPercent {
-			return current, errors.New("stroke_width requires both min_percent and max_percent, with 10 <= min <= max")
+			return current, errStrokeWidthOrder
 		}
 		next.RangeFloorPercent, next.RangeCeilingPercent = edit.StrokeWidth.MinPercent, edit.StrokeWidth.MaxPercent
 	}

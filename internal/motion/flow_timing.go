@@ -19,10 +19,10 @@ type layeredCurveFitter func([]gestureLeg, []int64, legBudget) ([]Curve, error)
 // timing. The shared joint fitter only lengthens legs when exact velocity,
 // acceleration or jerk bounds require it. If rounded neutral strokes are
 // constrained, try the existing cruise profiles and retain a strictly faster
-// valid fit. Unconstrained timing and explicitly softened turns keep their
-// original shape; no language-dependent speed or range rules are involved.
+// valid fit. Explicitly softened turns keep their original shape.
+// No language-dependent speed or range rules are involved.
 func fitLayeredCurve(legs []gestureLeg, durations []int64, budget legBudget, name string, rhythmFit layeredCurveFitter) (Curve, error) {
-	fit := layeredCurveFitter(fitLegCurves)
+	fit := layeredCurveFitter(fitRoundedLegs)
 	if rhythmFit != nil {
 		fit = rhythmFit
 	}

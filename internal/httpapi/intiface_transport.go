@@ -30,11 +30,12 @@ type intifaceRuntime struct {
 }
 
 type intifaceSnapshot struct {
-	Observation   observationStamp               `json:"observation"`
-	DispatchOwner string                         `json:"dispatch_owner"`
-	Address       string                         `json:"address"`
-	Status        transport.IntifaceStatus       `json:"status"`
-	Diagnostics   transport.TransportDiagnostics `json:"diagnostics"`
+	SoloVibratorBlock string                         `json:"solo_vibrator_block,omitempty"`
+	Observation       observationStamp               `json:"observation"`
+	DispatchOwner     string                         `json:"dispatch_owner"`
+	Address           string                         `json:"address"`
+	Status            transport.IntifaceStatus       `json:"status"`
+	Diagnostics       transport.TransportDiagnostics `json:"diagnostics"`
 	// Leases names the devices holding the shared connection.
 	Leases []string `json:"leases"`
 	// PingWatchdog reports whether Intiface stops its devices when this app
@@ -362,6 +363,12 @@ func (s *Server) intifaceSnapshot() intifaceSnapshot {
 			if s.intiface.leases[device] {
 				snapshot.Leases = append(snapshot.Leases, device)
 			}
+		}
+	}
+	if soloVibrator(settings.Device) {
+		snapshot.SoloVibratorBlock = "not_connected"
+		if snapshot.Status.Connected && s.intiface.leases[config.DeviceVibrator] {
+			snapshot.SoloVibratorBlock = vibratorBlock(snapshot.Vibrator)
 		}
 	}
 	if snapshot.Status.Devices == nil {

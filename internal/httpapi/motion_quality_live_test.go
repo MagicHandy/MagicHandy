@@ -412,9 +412,13 @@ func qualityScenario(t *testing.T, scenario string, hosted, mirror bool, starts 
 func qualityServer(t *testing.T, model, mode, correction string, window int, hosted bool, fixed *qualityDefaultProfile) (*Server, *qualityProvider, *transport.Fake) {
 	t.Helper()
 	var native llm.Provider
+	level := qualityOllamaCapability(t, hosted || fixed != nil)
 	if fixed != nil {
 		native = fixed.provider
 	} else {
+		if level != "" && window == 0 {
+			window = config.MinimumLocalContext(level)
+		}
 		native, _ = creativeReviewProviderAtContext(t, model, window)
 	}
 	p := &qualityProvider{Provider: native, window: window, correction: correction}
@@ -434,6 +438,10 @@ func qualityServer(t *testing.T, model, mode, correction string, window int, hos
 		if hosted {
 			c := config.ModelConnection{ID: "quality", Name: "Quality", Provider: config.LLMProviderChatGPT, Model: model, ReasoningEffort: "low", ContextWindow: window}.Normalize()
 			cfg.LLM.Connections, cfg.LLM.ConversationConnectionID = []config.ModelConnection{c}, c.ID
+		} else if level != "" {
+			cfg.LLM.LocalCapabilityLevel = level
+			cfg.LLM.LlamaCPPContextSize = window
+			cfg.LLM.MaxOutputTokens = config.MinimumLocalOutput(level)
 		} else if window > 0 {
 			cfg.LLM.LocalCapabilityLevel = config.ModelCapabilityAdvanced
 			cfg.LLM.LlamaCPPContextSize = window
@@ -442,4 +450,19 @@ func qualityServer(t *testing.T, model, mode, correction string, window int, hos
 		return cfg
 	})
 	return s, p, fake
+}
+
+// MAGICHANDY_QUALITY_CAPABILITY selects the capability level for a direct
+// Ollama model, with that level's minimum context and output floor, so an
+// Intermediate model can be evaluated without a managed runtime.
+func qualityOllamaCapability(t *testing.T, ignored bool) string {
+	t.Helper()
+	level := os.Getenv("MAGICHANDY_QUALITY_CAPABILITY")
+	if level == "" || ignored {
+		return ""
+	}
+	if !slices.Contains(config.ModelCapabilityLevels(), level) {
+		t.Fatalf("set MAGICHANDY_QUALITY_CAPABILITY to one of %v", config.ModelCapabilityLevels())
+	}
+	return level
 }

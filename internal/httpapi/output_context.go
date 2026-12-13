@@ -4,6 +4,7 @@ import (
 	"github.com/mapledaemon/MagicHandy/internal/chat"
 	"github.com/mapledaemon/MagicHandy/internal/config"
 	"github.com/mapledaemon/MagicHandy/internal/motion"
+	"github.com/mapledaemon/MagicHandy/internal/transport"
 )
 
 func (s *Server) chatOutputContext(model config.LLMSettings) *chat.OutputContext {
@@ -28,16 +29,7 @@ func (s *Server) chatOutputContext(model config.LLMSettings) *chat.OutputContext
 	features, modelSets := model.ModelFeatures(), settings.Vibration.ModelSetsLevel()
 	output.Vibrator.Independent = features.IndependentVibration && modelSets
 	output.Vibrator.LevelControl = features.VibrationLevel && modelSets
-	if engine := s.currentMotionEngine(); engine != nil {
-		state := engine.Snapshot()
-		if state.Running || state.Paused {
-			output.Vibrator.Current = state.Target.Vibration
-		} else if output.Vibrator.Independent {
-			// Saved data for an explicit continuation, never a playing envelope
-			// or authority for autonomous work to cross Stop.
-			output.Vibrator.Previous = state.Target.Vibration
-		}
-	}
+	s.addVibrationRunFacts(output.Vibrator)
 	if vibrator, err := s.currentVibrator(); err == nil {
 		state := vibrator.Status()
 		// A Max below one motor step is as silent as a missing device.
@@ -47,8 +39,42 @@ func (s *Server) chatOutputContext(model config.LLMSettings) *chat.OutputContext
 		output.Vibrator.LevelFollowsHandy = state.LevelSource != "model"
 		output.Vibrator.PreviousLevelPercent = state.PreviousLevelPercent
 		output.Vibrator.Motors = len(state.Motors)
+		if (output.SoloVibrator() || output.Vibrator.Independent) && output.Vibrator.Ready {
+			addVibrationCommandFacts(output.Vibrator, state)
+		}
 	}
 	return output
+}
+
+func (s *Server) addVibrationRunFacts(v *chat.VibrationContext) {
+	if engine := s.currentMotionEngine(); engine != nil {
+		state := engine.Snapshot()
+		if state.Running || state.Paused {
+			v.Current = state.Target.Vibration
+			if v.Independent && v.Current != nil {
+				v.Recent = engine.RecentVibration()
+			}
+		} else if v.Independent {
+			// Saved data for an explicit continuation, never a playing envelope
+			// or authority for autonomous work to cross Stop.
+			v.Previous = state.Target.Vibration
+		}
+	}
+}
+
+// Preserve the resolution and last command as observations only. Test
+// output and idle levels must never be mistaken for an active plan.
+func addVibrationCommandFacts(v *chat.VibrationContext, state transport.IntifaceVibratorStatus) {
+	for _, motor := range state.Motors {
+		steps := motor.StepCount * state.CeilingPercent / 100
+		if steps > 0 && (v.StepsUnderMax == 0 || steps < v.StepsUnderMax) {
+			v.StepsUnderMax = steps
+		}
+	}
+	if !state.Testing && state.PlaybackState == "playing" && state.CeilingPercent > 0 {
+		commanded := min(100, (state.LevelPercent*100+state.CeilingPercent/2)/state.CeilingPercent)
+		v.CommandedOfMax = &commanded
+	}
 }
 
 // countStrokers counts the playing strokers, and how many of them follow only

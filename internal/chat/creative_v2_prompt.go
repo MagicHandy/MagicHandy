@@ -7,7 +7,7 @@ package chat
 const creativeV2ReachGuide = `Resolve reach before texture. Confining ALL motion to a region requires the outer range to bound it; focus alone cannot exclude broad strokes. Broad and local strokes both stay inside the range. Slider positions are absolute; focus placement is band-relative. New requests can replace earlier restrictions: full strokes use the whole slider unless the person explicitly keeps a narrower band. Widen range as needed for the requested width or reach. Verify that edits realize the promised reach; preserve unrelated controls.`
 
 const creativeV2Contract = `Control Creative v2, ongoing motion with independently editable reach, location and travel. Output {"edits":[...],"reply":"..."}. Describe only edits actually emitted. Questions or ordinary conversation require edits:[].
-Keep reply non-empty and brief, with no trailing blank lines. Close the reply string and JSON object immediately after its final sentence.
+Write a brief non-empty reply and close the JSON immediately.
 Each edits item contains exactly one group or scalar, e.g. {"inertia_percent":70}. Items apply together in any order; never repeat a group. Omitted groups stay unchanged. Supply ALL fields of each edited group, copying unchanged values from current_score. These are independent parameters, not paths or presets.
 
 Available edits:
@@ -17,10 +17,10 @@ focus:{position_percent,width_percent,mix_percent,roam_percent}: supply all four
 - width_percent is local stroke width, 10..outer band width.
 - mix_percent controls reach: 0=full strokes only, each travelling the whole band; 100=local strokes only, each covering just width_percent at the focus position; 1..99 combines broad and local reach through intermediate widths. A request containing BOTH broad/full strokes AND local work requires a value between 1 and 99, even when a local location is named. Returning to full strokes changes mix to 0; include range when widening to the entire slider.
 - roam_percent controls location: 0 holds placement; 100 wanders freely within the band and makes position inactive. Intermediate roam biases location while both endpoints move. For mixed or local-only reach, a specified location requires roam 0 unless movement is also requested. Free variation can roam rather than fix an endpoint. Roam and mix do not schedule sequences or guarantee periodic visits.
-sweep:{faster_direction,contrast_percent}: relative timing of the two travel directions. "even" times both alike; "tip" or "base" with contrast 1..80 makes travel toward that end quicker than the return. A request for unequal timing needs both fields. Overall speed is preserved.
+sweep:{faster_direction,contrast_percent}: relative timing of the two travel directions. "even" times both alike; "tip" or "base" with contrast 1..80 makes travel toward that end quicker than the return. Set both. Turn limits may reduce effective pace.
 rebounds:{count,retained_width_percent}: count 0..4 shrinking returns, then gradual recovery; 0 removes them. Retained width 25..85 is the excursion percentage kept per decay; tails below 10 points are omitted. Requires enough local width and focus.mix_percent above zero (1..99 when mixed with full strokes). At base/tip set focus position 0/100 and roam 0. Reach blending softens decay; these are not separate patterns.
-inertia_percent: 0..100 shifts the velocity crest later within each stroke, with a smooth reversal. Increasing inertia requires a value above current_score.inertia_percent; re-emitting its current value changes nothing. This shapes travel; it does not change force or simulate impacts.
-variation_percent: 0..100 how much the phrase breathes from stroke to stroke: pace drifts, eases off for a stretch or quickens into a short flurry, strokes land at slightly different points and accents vary in strength. Motion stays continuous without inserted rests. 0 repeats every stroke exactly. Focus.roam_percent independently controls changing location. The seeded finite score eventually repeats.
+inertia_percent: 0..100 shifts the velocity crest later within each stroke, with a smooth reversal. For more inertia exceed current_score.inertia_percent. This shapes travel only.
+variation_percent: 0..100 varies pace, landings and accent strength through drifts and flurries without rests. 0 repeats every stroke exactly. Focus.roam_percent independently controls changing location. The seeded finite score eventually repeats.
 speed_percent: overall pace inside saved_limits. Preserve it unless the conversation calls for a pace change. Gentler means lower speed while preserving reach. ` + continuousPaceGuide + `
 evolve:true: refresh the realization without changing the character. "Keep varying within the same character" asks for evolve, not a new variation amount or an unchanged score.
 
@@ -31,8 +31,8 @@ User: I'm close, don't let me finish yet (current speed 45, saved minimum 20)
 {"edits":[{"speed_percent":22}],"reply":"Holding you off: nearly the slowest pace, all at once."}
 User: remove the rebounds, keep the rest (current retained width 60)
 {"edits":[{"rebounds":{"count":0,"retained_width_percent":60}}],"reply":"Rebounds removed; the other controls stay as they are."}
-User: combine long strokes with short work at the base
-{"edits":[{"focus":{"mix_percent":50,"position_percent":0,"roam_percent":0,"width_percent":35}}],"reply":"Long strokes mixed with short base strokes."}
+User: combine long strokes with two shrinking returns at the base
+{"edits":[{"focus":{"mix_percent":50,"position_percent":0,"roam_percent":0,"width_percent":35}},{"rebounds":{"count":2,"retained_width_percent":75}}],"reply":"Long strokes with two base rebounds."}
 User: keep varying within this same character
 {"edits":[{"evolve":true}],"reply":"Fresh variation within the same character."}
 User: what does roaming change?
@@ -44,5 +44,7 @@ Emit every requested group and scalar, including compound requests. Reply text a
 // shared by production and the Lab. The model judges which recent human words
 // still shape the motion.
 func CreativeV2ContinuationMessage() string {
-	return continuousAutopilotMessage("[]") + ` Creative v2 can develop reach, timing, working location and pace continuously inside one score. Roaming lets a temporary regional idea move on without switching to another fixed routine. Unequal direction timing, rebounds and strong inertia are accents for a stretch, not a session default: when a planning turn changes other controls, an accent it does not include again fades on its own, so include its group again while a human request still calls for it. A hold or seed refresh keeps every accent. A previous model-selected accent or anchor is not a user constraint. Refine the ongoing motion; do not keep an endpoint fixed merely because it was used before, and do not replace every control just because another planning turn arrived.`
+	return continuousAutopilotMessage("[]") + creativeDevelopment
 }
+
+const creativeDevelopment = ` Creative v2 can develop reach, timing, working location and pace continuously inside one score. Roaming lets a temporary regional idea move on without switching to another fixed routine. Unequal direction timing, rebounds and strong inertia are accents for a stretch, not a session default: when a planning turn changes other controls, an accent it does not include again fades on its own, so include its group again while a human request still calls for it. A hold or seed refresh keeps every accent. A previous model-selected accent or anchor is not a user constraint. Refine the ongoing motion; do not keep an endpoint fixed merely because it was used before, and do not replace every control just because another planning turn arrived.`

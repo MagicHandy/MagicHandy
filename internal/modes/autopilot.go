@@ -104,9 +104,10 @@ type DecisionInput struct {
 	// stretch used and how long ago it began, oldest first. Without it every
 	// planning turn after "that's too much" looked like the moment it was said.
 	RecentSpeeds []SpeedStep
-	// MotionFeedback is populated only for one semantic quality retry after a
-	// model-elected update compiled as continuity.
+	// MotionFeedback contains a bounded correction for a rejected edit or
+	// one semantic quality retry when an update compiled as continuity.
 	MotionFeedback string
+	CosmeticRetry  bool
 	// RecentCheckSeconds lists the planner's recent auto-timing horizons, oldest
 	// first. They are observations, so a model can notice it keeps one length.
 	RecentCheckSeconds []int
@@ -129,6 +130,9 @@ type PositionBand struct {
 // Decision is one motion or speech curation outcome. Hold is scheduler-only:
 // it must never produce an engine retarget.
 type Decision struct {
+	// Rejection is safe, model-independent feedback for the next motion
+	// decision. Provider error text must never become part of a prompt.
+	Rejection    PlanningRejection
 	EdgeAction   string
 	EdgePlanID   string
 	SpeechSource SpeechSource
@@ -174,6 +178,7 @@ type DecideFunc func(ctx context.Context, input DecisionInput) (Decision, error)
 
 // segmentChoice is what one autonomous motion boundary applies.
 type segmentChoice struct {
+	rejection       PlanningRejection
 	edgeAction      string
 	edgePlanID      string
 	failed          bool
@@ -251,6 +256,7 @@ func (m *Manager) runDecision(ctx context.Context, decide DecideFunc, fallback b
 	defer func() {
 		choice.speechSource = decision.SpeechSource
 		choice.failed = err != nil
+		choice.rejection = decision.Rejection
 	}()
 	cancel()
 	latency := m.options.Now().Sub(started)
@@ -439,6 +445,9 @@ func (m *Manager) decisionInput(motionPlanning bool) DecisionInput {
 		SessionTracking:     true,
 		Lookahead:           lookahead,
 	}
+	if motionPlanning {
+		input.MotionFeedback = m.events.rejection.Correction
+	}
 	{
 		input.SessionSeconds = sessionSeconds
 		input.SpeedTrend = m.speedTrendLocked()
@@ -605,6 +614,10 @@ func (m *Manager) rememberChoice(mode string, choice segmentChoice) {
 	}
 	if mode == ModeAutopilot {
 		m.events.decisionSource = choice.source
+		// A positional hold may still replace the vibrator envelope.
+		if choice.source == "hold" && choice.vibration != nil {
+			m.events.decisionSource = "vibration"
+		}
 		if choice.requested {
 			m.events.decisionSource = "requested_hold"
 		}

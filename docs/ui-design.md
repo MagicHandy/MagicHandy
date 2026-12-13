@@ -1,5 +1,14 @@
 # UI Design
 
+## Vibrator-only availability
+
+The device snapshot supplies `solo_vibrator_block`. Autopilot and Freestyle
+explain the block beside Start. Stop stays available. A mode acceptance
+starts planning. A settings-only chat event leaves playback stopped.
+Now Playing shows motor commands for both independent and movement-following
+solo vibration, including a silent timeline. A positional hold that changes
+the vibration envelope reports vibration as its source.
+
 ## Holding control
 
 The desktop rail and the phone controller keep **Edge now**, **Pause**,

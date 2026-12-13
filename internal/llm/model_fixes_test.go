@@ -228,7 +228,7 @@ func TestManagedLlamaCPPPassesTemplateFixAndReportsOffload(t *testing.T) {
 		t.Fatalf("NewManagedLlamaCPPProvider: %v", err)
 	}
 	t.Cleanup(func() { provider.Unload(context.Background()) })
-	if err := provider.ensureStarted(); err != nil {
+	if err := provider.ensureStarted(t.Context()); err != nil {
 		t.Fatalf("ensureStarted: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)

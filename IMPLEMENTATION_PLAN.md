@@ -1,5 +1,10 @@
 # MagicHandy Go Implementation Plan
 
+The [Autopilot optimization and test plan](docs/autopilot-optimization-plan.md)
+tracks the next experiments on effective pace, motor output, planner
+reliability and latency across devices. It includes the current control
+measurements and the criteria for adopting or rejecting a change.
+
 ElevenLabs speech works again with current accounts and restricted keys. The
 default voice and model are now Jessica and Eleven v4 Turbo. Settings checks
 the key, shows the plan and credits, and only offers the delivery controls the

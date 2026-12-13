@@ -7,13 +7,10 @@ func (m *Manager) Status() Status {
 	m.reconcileEdge()
 	m.mu.Lock()
 	mode := m.loop.mode
-	lastEvent := m.events.lastEvent
-	lastEventAt := m.events.lastEventAt
+	events := m.events
 	segmentIdx := m.motion.segmentIdx
 	deadline := m.motion.deadline
 	waitingForChat := m.chat.target == nil
-	decisionSource := m.events.decisionSource
-	planningFailures := m.events.planningFailures
 	lastSay := m.speech.lastSay
 	pendingMotion := m.motion.pending != nil
 	speechDeadline := m.speech.deadline
@@ -37,7 +34,7 @@ func (m *Manager) Status() Status {
 		EdgeHold:  edge,
 		Active:    mode != "",
 		Mode:      mode,
-		LastEvent: lastEvent,
+		LastEvent: events.lastEvent,
 	}
 	if mode != "" {
 		status.Style = m.options.Settings().Style
@@ -47,8 +44,8 @@ func (m *Manager) Status() Status {
 		status.Freestyle = m.freestyleStatus(freestyle)
 		status.Style = status.Freestyle.Feel
 	}
-	if !lastEventAt.IsZero() {
-		status.LastEventAt = lastEventAt.UTC().Format(time.RFC3339Nano)
+	if !events.lastEventAt.IsZero() {
+		status.LastEventAt = events.lastEventAt.UTC().Format(time.RFC3339Nano)
 	}
 	if mode == ModeFreestyle || mode == ModeAutopilot {
 		status.SegmentIndex = segmentIdx
@@ -60,8 +57,9 @@ func (m *Manager) Status() Status {
 		}
 	}
 	if mode == ModeAutopilot {
-		status.DecisionSource = decisionSource
-		status.PlanningFailures = planningFailures
+		status.DecisionSource = events.decisionSource
+		status.PlanningFailures = events.planningFailures
+		status.PlanningFailureKind = events.rejection.Reason
 		status.LastSay = lastSay
 		status.MotionPlanned = pendingMotion
 		status.SpeechWaitingPlayback = speechWaiting

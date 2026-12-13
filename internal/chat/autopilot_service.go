@@ -44,6 +44,9 @@ const (
 
 // AutopilotResponse is a validated motion-plan or speech-check-in response.
 type AutopilotResponse struct {
+	// Repaired lets the scheduler count an automatic correction against
+	// its one extra attempt, even if the correction is only cosmetic.
+	Repaired   bool
 	EdgeAction string
 	EdgePlanID string
 	// Provider and Model are filled by the caller from the resolved role, never
@@ -70,6 +73,8 @@ type AutopilotResponse struct {
 // provider, personalization, history and semantic motion validation used by
 // interactive chat. Hosted output is held on failure; local output may repair.
 type AutopilotService struct {
+	// SingleAttempt is set when the scheduler already requested a retry.
+	SingleAttempt         bool
 	Provider              llm.Provider
 	Prompt                PromptSet
 	Model                 string
@@ -97,8 +102,7 @@ func (s AutopilotService) Complete(ctx context.Context, kind AutopilotKind, requ
 	// The grouped local dialect improved interactive edits, but degraded
 	// autonomous Layered composition. Keep its proven compact grammar there;
 	// the explicitly selected context/output allocation remains available.
-	s.Capabilities.IntermediateMotion = s.Capabilities.IntermediateMotion &&
-		(s.Capabilities.MotionMode != MotionModeLayered || tempoLeadsContext(s.MotionContext))
+	s.Capabilities.compactAutopilotLayered = s.Capabilities.MotionMode == MotionModeLayered && !tempoLeadsContext(s.MotionContext)
 	if s.Provider == nil {
 		return AutopilotResponse{}, errors.New("LLM provider is required")
 	}
@@ -113,9 +117,16 @@ func (s AutopilotService) Complete(ctx context.Context, kind AutopilotKind, requ
 		return AutopilotResponse{}, errors.New("autopilot context is required")
 	}
 	request.Message = message
+	if err := ctx.Err(); err != nil {
+		return AutopilotResponse{}, err
+	}
 	if response, routed, err := s.completeRoutedAutopilot(ctx, kind, request, localPlan); routed {
 		return response, err
 	}
+	return s.completePatternAutopilot(ctx, kind, request, message)
+}
+
+func (s AutopilotService) completePatternAutopilot(ctx context.Context, kind AutopilotKind, request Request, message string) (AutopilotResponse, error) {
 	if kind == AutopilotKindSpeech {
 		message += "\n" + autopilotSpeechDecisionInstruction
 	}
@@ -142,6 +153,7 @@ func (s AutopilotService) Complete(ctx context.Context, kind AutopilotKind, requ
 		temperature = 1.2
 	}
 	raw, err := s.Provider.StreamChat(ctx, llm.ChatRequest{
+		CompactJSON:            s.Capabilities.compactMotionJSON(),
 		Messages:               messages,
 		HistoryMessagesDropped: request.HistoryMessagesDropped + composedHistoryDropped(request.History, messages),
 		Model:                  s.Model,
@@ -165,7 +177,10 @@ func (s AutopilotService) Complete(ctx context.Context, kind AutopilotKind, requ
 	response, parseErr := s.parse(raw, kind)
 	if parseErr == nil {
 		response.NextCheckSeconds = nextCheck
-		return response, nil
+		return response, ctx.Err()
+	}
+	if s.SingleAttempt {
+		return AutopilotResponse{}, parseErr
 	}
 	if s.Capabilities.PreserveConversationText {
 		return AutopilotResponse{}, &llm.CloudError{Kind: "incomplete"}
@@ -180,6 +195,9 @@ func (s AutopilotService) Complete(ctx context.Context, kind AutopilotKind, requ
 	}
 	if truncated {
 		parseErr = fmt.Errorf("autopilot response was truncated before valid JSON: %w", parseErr)
+	}
+	if err := ctx.Err(); err != nil {
+		return AutopilotResponse{}, err
 	}
 	return s.repairPatternResponse(ctx, kind, prompt.ID, messages, raw, parseErr)
 }
@@ -213,6 +231,7 @@ func (s AutopilotService) repairPatternResponse(ctx context.Context, kind Autopi
 		Content: autopilotRepairPrompt(promptID, kind, parseErr),
 	})
 	repairedRaw, repairErr := s.Provider.StreamChat(ctx, llm.ChatRequest{
+		CompactJSON:          s.Capabilities.compactMotionJSON(),
 		Messages:             repairMessages,
 		PreserveTailMessages: 3,
 		Model:                s.Model,
@@ -232,8 +251,9 @@ func (s AutopilotService) repairPatternResponse(ctx context.Context, kind Autopi
 	if repairParseErr != nil {
 		return AutopilotResponse{}, fmt.Errorf("autopilot response stayed malformed after repair: %w", repairParseErr)
 	}
+	repaired.Repaired = true
 	repaired.NextCheckSeconds = nextCheck
-	return repaired, nil
+	return repaired, ctx.Err()
 }
 
 // autoTiming reports whether this turn asks for next_check_seconds. Speech

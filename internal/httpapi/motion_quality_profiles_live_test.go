@@ -211,12 +211,20 @@ func qualityGemmaDefault(t *testing.T, entry llm.CatalogModel) *qualityDefaultPr
 	settings.Model, settings.LocalCapabilityLevel = id, entry.RecommendedCapability
 	settings.LlamaCPPContextSize = settings.LocalContextSize()
 	settings.MaxOutputTokens = max(settings.MaxOutputTokens, config.MinimumLocalOutput(settings.LocalCapabilityLevel))
+	backend := os.Getenv("MAGICHANDY_QUALITY_BACKEND")
+	if backend == "" {
+		runtime := llm.InspectManagedLlamaRuntime(dir)
+		if runtime.Current && runtime.RunnerPath == runner {
+			backend = runtime.Backend
+		}
+	}
 	opts := llm.ManagedLlamaCPPOptions{
 		HTTPProviderOptions: llm.HTTPProviderOptions{
 			BaseURL: settings.LlamaCPPBaseURL, Model: id,
 			Timeout: time.Duration(settings.RequestTimeoutMillis) * time.Millisecond,
 		},
 		RunnerPath: runner, ModelPath: record.ModelPath,
+		Backend: backend, ModelSHA256: record.SHA256,
 		ChatTemplateFile: template, ContextSize: settings.LocalContextSize(),
 	}
 	provider, err := llm.NewManagedLlamaCPPProvider(opts)

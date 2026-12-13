@@ -30,9 +30,10 @@ const loadReportLineLimit = 4096
 // runner's own tail buffer keeps only the latest output, which no longer
 // holds the load lines once the server is serving.
 type loadReportWatcher struct {
-	mu      sync.Mutex
-	partial []byte
-	report  ManagedLoadReport
+	mu               sync.Mutex
+	partial          []byte
+	report           ManagedLoadReport
+	allocationFailed bool
 }
 
 func (w *loadReportWatcher) Write(data []byte) (int, error) {
@@ -54,6 +55,9 @@ func (w *loadReportWatcher) Write(data []byte) (int, error) {
 }
 
 func (w *loadReportWatcher) scanLine(line []byte) {
+	if !w.allocationFailed && isMemoryFailure(line) {
+		w.allocationFailed = true
+	}
 	if !bytes.Contains(line, []byte("offloaded")) {
 		return
 	}
@@ -68,10 +72,23 @@ func (w *loadReportWatcher) scanLine(line []byte) {
 	}
 }
 
+func isMemoryFailure(line []byte) bool {
+	return bytes.Contains(line, []byte("out of memory")) ||
+		bytes.Contains(line, []byte("failed to allocate")) ||
+		bytes.Contains(line, []byte("cudaMalloc failed"))
+}
+
+func (w *loadReportWatcher) memoryFailure() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.allocationFailed || isMemoryFailure(w.partial)
+}
+
 func (w *loadReportWatcher) Reset() {
 	w.mu.Lock()
 	w.partial = nil
 	w.report = ManagedLoadReport{}
+	w.allocationFailed = false
 	w.mu.Unlock()
 }
 
