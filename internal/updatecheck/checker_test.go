@@ -220,6 +220,26 @@ func TestAlphaBuildsMoveToTheFirstStableRelease(t *testing.T) {
 	}
 }
 
+// A stable build is offered the next minor release and never a prerelease,
+// even one with a higher version.
+func TestStableBuildsMoveToTheNextMinorRelease(t *testing.T) {
+	t.Parallel()
+	releases := []githubRelease{
+		{TagName: "v1.2.0-beta.1", Prerelease: true},
+		{TagName: "v1.1.0"},
+		{TagName: "v1.0.0"},
+		{TagName: "v0.1.0-alpha.94", Prerelease: true},
+	}
+	selected, ok := selectRelease("1.0.0", releases)
+	if !ok || selected.TagName != "v1.1.0" {
+		t.Fatalf("selectRelease(1.0.0) = %q, %t; want v1.1.0", selected.TagName, ok)
+	}
+	status, err := compareRelease("1.0.0", selected.TagName, "", "", time.Unix(0, 0))
+	if err != nil || status.State != StateAvailable {
+		t.Fatalf("1.0.0 against v1.1.0 = %+v, %v; want an available update", status, err)
+	}
+}
+
 func TestCheckerFollowsReleasePagesForStableChannel(t *testing.T) {
 	t.Parallel()
 	var requests atomic.Int32
