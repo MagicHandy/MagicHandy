@@ -132,7 +132,11 @@ func TestEchoedStrokeWidthIsNotAMotionChange(t *testing.T) {
 	state := levelState(true)
 	svc := Service{Capabilities: &caps}
 	// E4B copies the displayed widest stroke (the band's width) with its level.
-	raw := `{"action":"update","edits":{"layers":[{"axis":"center","amount_percent":35,"period_cycles":14,"phase_percent":17,"shape":"drift"},{"axis":"pace","amount_percent":20,"period_cycles":22,"phase_percent":53,"shape":"drift"}],"stroke_width":{"max_percent":90,"min_percent":20}},"reply":"Stronger.","vibration_level":75}`
+	layers, err := json.Marshal(state.Layered.Layers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"action":"update","edits":{"layers":` + string(layers) + `,"stroke_width":{"max_percent":90,"min_percent":20}},"reply":"Stronger.","vibration_level":75}`
 	response, err := svc.parseLayeredResponse(raw, *state.Layered, state, config.DefaultSettings().Motion, false)
 	if err != nil || response.Motion == nil || response.Motion.Layered != nil || response.Motion.VibrationLevel == nil || *response.Motion.VibrationLevel != 75 {
 		t.Fatalf("an echoed score retargeted motion: %+v %v", response.Motion, err)

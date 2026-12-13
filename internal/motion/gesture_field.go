@@ -66,9 +66,12 @@ func gestureBands(s FlowSpec) []gestureBand {
 		// exactly inside that band; downstream curve validation stays strict.
 		low = clampFloat(low, float64(s.MinPercent), float64(s.MaxPercent))
 		high = clampFloat(high, float64(s.MinPercent), float64(s.MaxPercent))
-		bands[i] = gestureBand{low: low, high: high, pace: phrase.timeScale,
-			contrast: math.Min(0.8, float64(g.ContrastPercent)/100*phrase.accent), inertia: phrase.inertia}
+		bands[i] = gestureBand{low: low, high: high, pace: phrase.timeScale, inertia: phrase.inertia}
+		if g.FasterDirection != "even" {
+			bands[i].contrast = math.Min(0.8, float64(g.ContrastPercent)/100*phrase.accent)
+		}
 	}
+	fitMixedReach(s, bands)
 	return bands
 }
 

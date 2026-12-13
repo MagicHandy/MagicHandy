@@ -212,9 +212,34 @@ func (s *Server) applyVibratorSettingsTransition(ctx context.Context, previous, 
 		s.intiface.mu.Unlock()
 		if hub != nil {
 			hub.Vibrator().Configure(vibratorConfig(next))
+			if next.Device.Plays(config.DeviceVibrator) {
+				if engine := s.currentMotionEngine(); engine != nil {
+					setVibrationResolution(engine, hub.Vibrator().Status(), next.Vibration.TimingOffsetMillis)
+				}
+			}
+			// Lowering the only output below a usable step cancels pending plans
+			// too. Raising Max later must not launch an old retry.
+			if soloVibrator(next.Device) && previous.Vibration.CeilingPercent > next.Vibration.CeilingPercent {
+				if reason := vibratorBlock(hub.Vibrator().Status()); reason == "max_zero" || reason == "below_motor_step" {
+					if s.modes != nil {
+						s.modes.Stop("vibrator_unavailable")
+					}
+					return s.stopAndClearMotionEngine(ctx, "vibrator_unavailable")
+				}
+			}
 		}
 	}
 	return nil
+}
+
+func setVibrationResolution(engine *motion.Engine, state transport.IntifaceVibratorStatus, offset int) {
+	r := motion.VibrationResolution{MaxPercent: state.CeilingPercent, OffsetMillis: offset}
+	for _, m := range state.Motors {
+		if m.StepCount*state.CeilingPercent >= 100 && (r.Steps == 0 || m.StepCount < r.Steps) {
+			r.Steps = m.StepCount
+		}
+	}
+	engine.SetVibrationResolution(r)
 }
 
 // vibratorEngineSuffix names the vibrator binding an engine was built for.

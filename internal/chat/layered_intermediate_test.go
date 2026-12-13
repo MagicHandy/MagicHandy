@@ -17,6 +17,10 @@ func TestIntermediateLayeredEditsMatchSharedDomain(t *testing.T) {
 		{"full slider mixture", `[{"geometry":"full_slider_and_tip"},{"stroke_width":{"min_percent":38,"max_percent":100}}]`, `{"controls":{"min_percent":0,"max_percent":100},"geometry":"full_and_tip","stroke_width":{"min_percent":38,"max_percent":100}}`},
 		{"full band mixture", `[{"geometry":"full_band_and_base"}]`, `{"geometry":"full_and_base"}`},
 		{"relative pace", `[{"change_by":{"speed_percent":7}}]`, `{"change_by":{"speed_percent":7}}`},
+		{"one relative endpoint", `[{"change_by":{"min_percent":5}},{"geometry":"full_band"}]`, `{"change_by":{"min_percent":5},"geometry":"full_band"}`},
+		// Each endpoint's change in its own item means the same single edit.
+		{"split relative endpoints", `[{"change_by":{"min_percent":5}},{"change_by":{"max_percent":-5}}]`, `{"change_by":{"min_percent":5,"max_percent":-5}}`},
+		{"split controls", `[{"controls":{"speed_percent":35}},{"controls":{"anchor_percent":20}}]`, `{"controls":{"speed_percent":35,"anchor_percent":20}}`},
 		{"independent layers", `[{"layers":[{"axis":"pace","period_change_cycles":4}]},{"remove_layers":["center"]}]`, `{"layers":[{"axis":"pace","period_change_cycles":4}],"remove_layers":["center"]}`},
 		{"hold", `[]`, `{}`},
 	} {
@@ -49,8 +53,17 @@ func TestIntermediateLayeredRejectsAmbiguityWithoutMutation(t *testing.T) {
 		`[{"range":{"min_percent":5,"min_percent":8,"max_percent":80}}]`,
 		`[{"range":{"min_percent":5,"max_percent":101}}]`,
 		`[{"range":{"min_percent":80,"max_percent":5}}]`,
+		`[{"range":{"min_percent":17,"max_percent":85}},{"change_by":{"min_percent":11}}]`,
+		`[{"range":{"min_percent":17,"max_percent":85}},{"change_by":{"min_percent":12,"max_percent":-9}}]`,
+		`[{"range":{"min_percent":17,"max_percent":85}},{"change_by":{"max_percent":null}}]`,
 		`[{"range":{"min_percent":5,"max_percent":80}},{"controls":{"min_percent":5}}]`,
 		`[{"controls":{"speed_percent":45}},{"controls":{"speed_percent":55}}]`,
+		`[{"change_by":{"min_percent":5}},{"change_by":{"min_percent":3}}]`,
+		`[{"change_by":{"min_percent":5}},{"change_by":{"MIN_PERCENT":7}}]`,
+		`[{"change_by":{"min_percent":5}},{"change_by":{}}]`,
+		`[{"controls":{"speed_percent":35}},{"controls":null}]`,
+		`[{"controls":{"speed_percent":35}},{"controls":{"anchor_percent":10,"anchor_percent":20}}]`,
+		`[{"geometry":"full_band"},{"geometry":"wander"}]`,
 		`[{"controls":{"speed_percent":45,"speed_percent":55}}]`,
 		`[{"geometry":"full_slider_and_tip"},{"range":{"min_percent":20,"max_percent":100}}]`,
 		`[{"geometry":"full_slider_and_tip"},{"change_by":{"min_percent":5}}]`,
@@ -163,5 +176,33 @@ func TestIntermediateLayeredAutopilotRetainsCompactGrammar(t *testing.T) {
 	}
 	if !caps.IntermediateMotion {
 		t.Fatal("autonomous call mutated interactive capabilities")
+	}
+}
+
+func TestPartialEndpointUpdatesKeepUnmentionedMarksAndPace(t *testing.T) {
+	caps := Capabilities{Motion: true, MotionMode: MotionModeLayered, IntermediateMotion: true}
+	service := Service{Capabilities: &caps}
+	before := DefaultLayeredScore(38)
+	before.MinPercent, before.MaxPercent, before.RangeFloorPercent = 21, 75, 54
+	state := MotionContext{Running: true, MotionMode: MotionModeLayered, Layered: &before}
+	for _, tc := range []struct {
+		edits  string
+		lo, hi int
+	}{
+		{`[{"change_by":{"min_percent":5}},{"geometry":"full_band"}]`, 26, 75},
+		{`[{"change_by":{"min_percent":12,"speed_percent":0}},{"range":{"max_percent":87,"min_percent":33}}]`, 33, 87},
+		{`[{"range":{"min_percent":18,"max_percent":72}},{"change_by":{"min_percent":-3,"max_percent":-3}},{"geometry":"full_band"}]`, 18, 72},
+		{`[{"change_by":{"max_percent":-7}},{"geometry":"full_band"}]`, 21, 68},
+		{`[{"change_by":{"min_percent":-3}},{"change_by":{"max_percent":-3}},{"geometry":"full_band"}]`, 18, 72},
+	} {
+		msg := `{"action":"update","edits":` + tc.edits + `,"reply":"Applied."}`
+		result, err := service.parseLayeredResponse(msg, before, state, config.DefaultSettings().Motion, false)
+		if err != nil || result.Motion == nil || result.Motion.Layered == nil {
+			t.Fatalf("relative change failed for %s: %v", tc.edits, err)
+		}
+		got := result.Motion.Layered
+		if got.MinPercent != tc.lo || got.MaxPercent != tc.hi || got.RangeFloorPercent != tc.hi-tc.lo || got.SpeedPercent != before.SpeedPercent {
+			t.Fatalf("edit %s produced unexpected reach or pace: %+v", tc.edits, got)
+		}
 	}
 }

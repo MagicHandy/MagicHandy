@@ -115,6 +115,8 @@ type Server struct {
 	traces              *diagnostics.TraceRing
 	traceArchive        *traceArchiveWriter
 	faultArchive        *traceArchiveWriter
+	planningArchive     *traceArchiveWriter
+	planningSequence    atomic.Uint64
 	faults              motionFaultState
 	transport           transport.DiagnosticsProvider
 	cloud               cloudRuntime
@@ -319,6 +321,7 @@ func (s *Server) activate(runtime Runtime, settings config.Settings) {
 	s.openMotionFaults()
 	s.traceArchive = newTraceArchiveWriter(s.writeLastMotionTrace)
 	s.faultArchive = newTraceArchiveWriter(s.writeLastMotionFault)
+	s.planningArchive = newTraceArchiveWriter(func(ctx context.Context, b []byte) { s.writeDiagnosticDocument(ctx, lastPlanningFailureKey, b) })
 	s.auditStore = audit.NewStore(s.store.Datastore())
 	s.accessAudit = audit.NewRecorder(s.auditStore)
 	s.accessAudit.Record(audit.Event{Kind: audit.ServerStarted, Outcome: "success", Epoch: s.controller.epoch})

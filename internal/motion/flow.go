@@ -116,6 +116,9 @@ func (s FlowSpec) validateControls(settings config.MotionSettings) error {
 		{"pace_variation_percent", s.PaceVariationPercent, 0, 40},
 	} {
 		if field.value < field.low || field.value > field.hi {
+			if field.name == "range_floor_percent" {
+				return fmt.Errorf("%w resolves to %d; must be within %d..%d", ErrFlowRangeFloor, field.value, field.low, field.hi)
+			}
 			return fmt.Errorf("flow %s resolves to %d; must be within %d..%d", field.name, field.value, field.low, field.hi)
 		}
 	}
@@ -132,6 +135,13 @@ func (s FlowSpec) validateControls(settings config.MotionSettings) error {
 	return s.validateOptionalControls()
 }
 
+// These errors identify an invalid stroke-width envelope. The caller can
+// request a new proposal without weakening validation.
+var (
+	ErrFlowRangeFloor   = errors.New("flow range_floor_percent")
+	ErrFlowRangeCeiling = errors.New("flow range ceiling must be zero for the outer width or between the floor and outer width")
+)
+
 func (s FlowSpec) validateOptionalControls() error {
 	if err := s.validateDirectionalPace(); err != nil {
 		return err
@@ -140,7 +150,7 @@ func (s FlowSpec) validateOptionalControls() error {
 		return err
 	}
 	if s.RangeCeilingPercent != 0 && (s.RangeCeilingPercent < s.RangeFloorPercent || s.RangeCeilingPercent > s.MaxPercent-s.MinPercent) {
-		return errors.New("flow range ceiling must be zero for the outer width or between the floor and outer width")
+		return ErrFlowRangeCeiling
 	}
 	if s.LoopCycles != 0 && (s.LoopCycles < 4 || s.LoopCycles > 64) {
 		return errors.New("flow loop cycles must be zero for the default or 4–64")

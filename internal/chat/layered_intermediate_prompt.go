@@ -25,7 +25,7 @@ func intermediateLayeredContract(contract string) string {
 	base := contract == layeredContract
 	contract = strings.ReplaceAll(contract, "controls.min_percent/max_percent", "range.min_percent/max_percent")
 	contract = strings.ReplaceAll(contract, "controls min_percent/max_percent", "range min_percent/max_percent")
-	contract = strings.ReplaceAll(contract, "controls: partial absolute min_percent/max_percent (outer band 0..100; deepest/shallowest endpoints), speed_percent", "range:{min_percent,max_percent}: outer travel endpoints; supply BOTH when changing either. New reach replaces the old band, not a safety limit. controls: partial absolute speed_percent")
+	contract = strings.ReplaceAll(contract, "controls: partial absolute min_percent/max_percent (outer band 0..100; deepest/shallowest endpoints), speed_percent", "range:{min_percent,max_percent}: absolute outer travel endpoints; supply BOTH when setting either. To move one endpoint by an amount, use change_by on that endpoint alone. New reach replaces the old band. controls: partial absolute speed_percent")
 	contract = strings.ReplaceAll(contract, "full_and_tip", "full_band_and_tip")
 	contract = strings.ReplaceAll(contract, "full_and_base", "full_band_and_base")
 	lines := strings.Split(contract, "\n")

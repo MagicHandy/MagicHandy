@@ -139,6 +139,11 @@ func (s *Server) populateDiagnosticReport(r *http.Request, archive *diagnosticAr
 		}
 	}
 	if options.Traces {
+		if failure := s.lastPlanningFailure(r.Context()); failure != nil {
+			if err := archive.addJSON("motion/last-planning-failure.json", failure); err != nil {
+				return err
+			}
+		}
 		if err := archive.addJSON("motion/live-trace.json", s.currentTraceExport()); err != nil {
 			return err
 		}

@@ -5,17 +5,48 @@ or model contract whose output needs assessment. Render the final motion that
 the shared engine actually compiles. A graph of source control points alone
 can hide timing distortion, additional reversals and quantization artifacts.
 
+## Stroker timing and transfers
+
+Run the offline matrix from the repository root. It exercises steady loops,
+arbitrary edit phases and queued appends using the actual sampler. It never
+connects hardware. Use a fresh output directory for each comparison.
+
+```powershell
+$env:MAGICHANDY_STROKER_REVIEW_DIR = Join-Path (Get-Location) '.scratch/stroker-study'
+go test -tags magichandy_labs ./internal/motion -run '^TestStrokerMatrix$' -count=1
+python scripts/render-motion-atlas.py .scratch/stroker-study/atlas.json .scratch/stroker-study/plots
+```
+
+Compare `plans.json` for fitted turns, segment jerk and period. In `joins.json`
+the analytic `Samples` rows contain seconds from edit, position and velocity.
+Each `Wire` entry uses its own actual append boundary `At` in milliseconds.
+`Path` and `Points` are relative to it in milliseconds. Retain errors, including
+failures before the edit. The [December review](stroker-flow-review-2026-12-12.md)
+explains the scenarios, units and interpretation.
+
 ## Multi-turn interactive requests
 
 Run `python scripts/evaluate-default-motion.py` for the setup-selected models.
 Set `MAGICHANDY_QUALITY_MODEL_DIR` to the data directory containing the two
 catalog models, `MAGICHANDY_QUALITY_RUNNER` to the managed llama-server
 executable and `MAGICHANDY_HOSTED_DATA_DIR` to the signed-in ChatGPT profile.
+The managed fixture uses the CUDA profile when the current manifest selects
+the same runner path. For a separate copy of that pinned CUDA runner set
+`MAGICHANDY_QUALITY_BACKEND=cuda`. Setting this variable to `cpu` exercises
+the conservative startup options. It does not force a CUDA binary to run
+on the CPU. See the [paired Gemma review](managed-gemma-performance.md).
 The driver writes separate A/B captures under `.scratch` and continues after
 semantic misses. Its per-profile summary counts unexpected motion on holds and
 retried turns. The capture records capability, reasoning, context allocation
 and the catalog digest or hosted model as applicable. Use `--profiles` or
 `--cases` to select a subset. [Default profile measurements](default-model-motion-review-2026-11-18.md)
+
+For direct Ollama runs of `TestLiveMotionRequestSequence`, set
+`MAGICHANDY_LIVE_MODEL` and optionally `MAGICHANDY_QUALITY_CAPABILITY`.
+The latter selects the requested tier and its minimum output and context
+budgets when the scenario does not specify a larger context. Leave the
+hosted data directory and quality profile unset for direct Ollama testing.
+The runner does not dump the full prompt.
 
 To compare a local candidate, start its server on loopback and select
 `--profiles external-local`. Set `MAGICHANDY_LIVE_LLAMA_URL` to the HTTP origin,
@@ -96,7 +127,7 @@ compares against the speed before the preceding turn and reports cases with
 no distinct prior speed as unscorable. `end_group` takes `end` (`base` or
 `tip`) and `count`. It requires that many strokes at the named end plus a
 distinct full-span group. `full_reach` and `full_pass` use the compiled
-trajectory. A full reach spans the logical 0–100 range inside the saved device
+trajectory. A full reach spans the logical 0â€“100 range inside the saved device
 window, including a reversed window. Review sampled reversals alongside the
 counted groups.
 
@@ -146,7 +177,7 @@ python scripts/render-motion-atlas.py .scratch/motion-atlas.json .scratch/motion
 
 Omit `-llm` and `--captured` when those optional reports do not exist. Change
 the speed list to the scenario being investigated; the current exporter uses
-Original Handy limits 10–43 and rejects speeds outside that comparison range.
+Original Handy limits 10â€“43 and rejects speeds outside that comparison range.
 Engine tests separately cover all supported Handy models. Dependencies are
 optional review tools only; no Python, plotting library or generated atlas is
 embedded in either app build. Keep generated JSON/PNG/HTML and logs ignored.
@@ -255,8 +286,8 @@ well. See [the Layered review](layered-motion-review-2026-09-05.md).
 For Creative v2, `-catalog=false -creative-v2` exports 135 cases: twelve native
 gesture combinations, including roaming, at 10/45/85 on all three device profiles, plus
 three original Creative realizations at the same speeds/profiles. These are
-review fixtures, not runtime presets. This matrix sets its own 1–100 test
-limits; the ordinary catalog comparison remains 10–43. For example:
+review fixtures, not runtime presets. This matrix sets its own 1â€“100 test
+limits; the ordinary catalog comparison remains 10â€“43. For example:
 
 ```powershell
 go run -tags magichandy_labs ./cmd/motion-atlas -catalog=false -creative-v2 `

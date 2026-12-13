@@ -2,6 +2,8 @@ package chat
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 
 	"github.com/mapledaemon/MagicHandy/internal/config"
 )
@@ -14,6 +16,12 @@ func LayeredResponseSchema(limits config.MotionSettings, mood bool) json.RawMess
 func layeredResponseSchema(limits config.MotionSettings, mood, operations bool) json.RawMessage {
 	return buildLayeredSchema(limits, Capabilities{MoodTracking: mood, AdvancedMotion: operations})
 }
+
+func fullTravelSchema() map[string]any {
+	return map[string]any{"type": "string", "enum": []string{"full_slider", "full_band"}}
+}
+
+func fullTravelGeometry(v string) bool { return v == "full_slider" || v == "full_band" }
 
 func buildLayeredSchema(limits config.MotionSettings, capabilities Capabilities) json.RawMessage {
 	integer := func(lo, hi int) map[string]any {
@@ -56,6 +64,22 @@ func buildLayeredSchema(limits config.MotionSettings, capabilities Capabilities)
 		edits["layers"] = hostedLayeredLayersSchema(layer)
 		delete(edits, "remove_layers")
 		properties["edits"] = hostedLayeredEditSchema(edits, capabilities.compactHostedPace)
+	} else if !capabilities.usesGroupedLayeredEdits() && !capabilities.IntermediateMotion {
+		// 16K decoders have very little space for a second copy of the schema.
+		// Always revalidate semantically, even on decoders ignoring exclusions.
+		properties["edits"].(map[string]any)["not"] = map[string]any{"required": []string{"geometry", "stroke_width"}, "properties": map[string]any{"geometry": fullTravelSchema()}}
+	} else if !capabilities.usesGroupedLayeredEdits() {
+		// The full presets define both widths. Keep the ordinary object for
+		// custom widths, with disjoint alternatives for the compact decoder.
+		fixed := maps.Clone(edits)
+		delete(fixed, "stroke_width")
+		fixed["geometry"] = fullTravelSchema()
+		pace := maps.Clone(layer["properties"].(map[string]any))
+		pace["axis"] = map[string]any{"const": "pace"}
+		fixed["layers"] = map[string]any{"type": "array", "maxItems": 1, "items": object(pace, []string{"axis"})}
+		custom := slices.DeleteFunc(slices.Clone(layeredGeometries), fullTravelGeometry)
+		edits["geometry"] = map[string]any{"type": "string", "enum": custom}
+		properties["edits"] = map[string]any{"oneOf": []any{object(edits, []string{}), object(fixed, []string{"geometry"})}}
 	}
 	if capabilities.MoodTracking {
 		properties["new_mood"] = map[string]any{"type": "string", "enum": Moods()}

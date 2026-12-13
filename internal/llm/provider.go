@@ -51,6 +51,8 @@ type ChatRequest struct {
 	ReasoningMode string
 	// JSONSchema optionally constrains generation; callers still validate semantics.
 	JSONSchema json.RawMessage
+	// CompactJSON allows a tested structured decoder to suppress indentation.
+	CompactJSON bool `json:"-"`
 	// ReasoningBudgetTokens is used only by providers with an explicit bounded-thinking API.
 	ReasoningBudgetTokens int
 	// OnBudget receives bounded prompt accounting without prompt contents.

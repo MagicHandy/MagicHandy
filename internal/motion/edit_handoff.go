@@ -21,9 +21,10 @@ func (e *Engine) editPathLocked(playback int64) (MotionPlan, *planTransition) {
 // installEditLocked keeps the accepted trajectory observable until the device
 // reaches the handoff, including for a pace change that needs no spatial blend.
 func (e *Engine) installEditLocked(previous MotionPlan, previousTransition *planTransition, next *MotionPlan, handoff, estimatedMillis int64) bool {
+	next.fitStrokeInterval(e.minimumPointIntervalMillis)
 	bridgeInserted := transitionRequired(previous, previousTransition, *next, handoff)
 	if bridgeInserted {
-		e.transition = layeredTurnTransition(previous, previousTransition, next, handoff)
+		e.transition = e.fitStrokeTransition(previous, previousTransition, next, handoff)
 		if e.transition == nil {
 			e.transition = newPlanTransition(previous, previousTransition, handoff)
 		}

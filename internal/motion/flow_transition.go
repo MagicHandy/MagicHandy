@@ -5,14 +5,13 @@ import (
 	"sort"
 )
 
-// A pace-only Layered edit keeps the stroke destinations. Counted phrases also
+// A pace-only continuous edit keeps the stroke destinations. Counted phrases also
 // preserve their ordinal stroke when reach changes without changing counts.
-// Splice the unfinished
-// stroke into the next reversal instead of crossfading two oscillators that can
+// Splice the unfinished stroke into the next reversal instead of crossfading two oscillators that can
 // oppose one another. The exact quintic must be monotone and fit the existing
 // Flow envelope; otherwise the normal transition remains the fallback.
 func layeredPaceTransition(previous MotionPlan, active *planTransition, next *MotionPlan, start int64) *planTransition {
-	if active != nil || !isLayeredFlow(previous.Target.Flow) || !isLayeredFlow(next.Target.Flow) ||
+	if active != nil || !compatibleStrokePlans(previous, *next) ||
 		(!sameLayeredDestinations(previous, *next) && !samePhraseSlots(previous, *next)) {
 		return nil
 	}
@@ -41,6 +40,7 @@ func layeredPaceTransition(previous MotionPlan, active *planTransition, next *Mo
 		math.Pow(float64(next.curve.duration)/float64(next.PeriodMillis), 2)
 	preferred := max(int64(1), int64(math.Round((float64(knots[endIndex].TimeMillis)-clock)*float64(next.PeriodMillis)/float64(next.curve.duration))))
 	budget := layeredJoinBudget(previous, *next)
+	budget.velocity = min(budget.velocity, max(math.Abs(v)*1000, layeredLegPeakVelocity(previous, endIndex), layeredLegPeakVelocity(*next, endIndex)))
 	preferred, boundedBudget := phraseReachSpliceParameters(previous, *next, endIndex, from, v, preferred, budget)
 	if bridge := fitLayeredSplice(previous, next, start, start, from, to, v, a, endAcceleration, preferred, phase, boundedBudget); bridge != nil {
 		return bridge
@@ -124,14 +124,10 @@ func samePhraseSlots(previous, next MotionPlan) bool {
 }
 
 func fitLayeredSplice(previous MotionPlan, next *MotionPlan, start, strokeStart int64, from, to, v, a, endAcceleration float64, preferred int64, phase float64, budget legBudget) *planTransition {
-	return fitLayeredSpliceShape(previous, next, start, strokeStart, from, to, v, a, endAcceleration, preferred, phase, budget, false)
+	return fitLayeredSpliceState(previous, next, start, strokeStart, from, to, v, a, 0, endAcceleration, preferred, phase, budget)
 }
 
-func fitLayeredSpliceShape(previous MotionPlan, next *MotionPlan, start, strokeStart int64, from, to, v, a, endAcceleration float64, preferred int64, phase float64, budget legBudget, singleCrest bool) *planTransition {
-	return fitLayeredSpliceState(previous, next, start, strokeStart, from, to, v, a, 0, endAcceleration, preferred, phase, budget, singleCrest)
-}
-
-func fitLayeredSpliceState(previous MotionPlan, next *MotionPlan, start, strokeStart int64, from, to, v, a, endVelocity, endAcceleration float64, preferred int64, phase float64, budget legBudget, singleCrest bool) *planTransition {
+func fitLayeredSpliceState(previous MotionPlan, next *MotionPlan, start, strokeStart int64, from, to, v, a, endVelocity, endAcceleration float64, preferred int64, phase float64, budget legBudget) *planTransition {
 	if (to-from)*v < -1e-9 || math.Abs(to-from) < 1 {
 		return nil
 	}
@@ -140,7 +136,15 @@ func fitLayeredSpliceState(previous MotionPlan, next *MotionPlan, start, strokeS
 	// one can exceed jerk; feasibility is not monotone in duration.
 	// Fast destination turns can leave only a narrow feasible timing interval.
 	// A coarse 8% grid skipped valid joins after a large slow-to-fast edit.
+	// The first feasible duration can brake sharply, especially after a
+	// large tempo change. Compare nearby feasible fits before committing.
+	best := math.Inf(1)
+	var bestSegment quinticSegment
+	found := -1
 	for step := range 97 {
+		if found >= 0 && step > found+14 {
+			break
+		}
 		for _, direction := range []float64{1, -1} {
 			if step == 0 && direction < 0 {
 				continue
@@ -150,17 +154,36 @@ func fitLayeredSpliceState(previous MotionPlan, next *MotionPlan, start, strokeS
 			if !monotoneLayeredBridge(segment, to-from, budget) {
 				continue
 			}
-			if singleCrest && !singleCrestJoin(segment, to-from) {
+			if !singleCrestJoin(segment, to-from) {
 				continue
 			}
-			bridge := newPlanTransition(previous, nil, start)
-			bridge.endMillis, bridge.strokeStartMillis, bridge.stroke = strokeStart+duration, strokeStart, &segment
-			next.HandoffMillis, next.PhaseOffset = bridge.endMillis, normalizePhase(phase)
-			next.PhasePreserved = false
-			return bridge
+			if found < 0 {
+				found = step
+			}
+			score := spliceCost(segment, preferred, to-from, step)
+			if score < best {
+				best, bestSegment = score, segment
+			}
 		}
 	}
-	return nil
+	if found < 0 {
+		return nil
+	}
+	bridge := newPlanTransition(previous, nil, start)
+	bridge.endMillis = strokeStart + int64(bestSegment.duration)
+	bridge.strokeStartMillis, bridge.stroke = strokeStart, &bestSegment
+	next.HandoffMillis, next.PhaseOffset = bridge.endMillis, normalizePhase(phase)
+	next.PhasePreserved = false
+	return bridge
+}
+
+// Normalize jerk to the requested travel and time. A half-cosine has a
+// normalized peak near 16. A quadratic cost on 2% timing steps keeps the
+// search close to the target even when slower motion would lower jerk.
+func spliceCost(segment quinticSegment, preferred int64, span float64, step int) float64 {
+	t := float64(preferred)
+	jerk := segment.maximumJerk() * t * t * t / math.Abs(span)
+	return math.Log1p(jerk/20) + .002*float64(step*step)
 }
 
 func sameLayeredDestinations(previous, next MotionPlan) bool {

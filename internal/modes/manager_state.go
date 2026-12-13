@@ -114,6 +114,7 @@ type motionHistoryState struct {
 }
 
 type modeEventState struct {
+	rejection        PlanningRejection
 	planningFailures int
 	lastEvent        string
 	lastEventAt      time.Time

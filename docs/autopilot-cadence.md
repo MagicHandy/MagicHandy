@@ -1,5 +1,45 @@
 # Autopilot cadence and autonomy
 
+## Independent vibration phrases
+
+For a vibrator playing independently, Advanced models can plan up to six
+beats and one final rest per group. The change preference controls how
+often the planner revisits the pattern. A group can repeat many times
+between decisions. The last four admitted envelopes include estimates
+of motor resolution and holds. Repetition feedback guides improvisation
+and leaves explicit user holds in force. See
+[ADR 0078](decisions/0078-vibration-phrases.md) and the
+[simulator review](vibration-phrase-review-2026-12-11.md).
+
+## Vibration readiness and correction
+
+Before a vibrator-only start, the backend checks the selected output. A
+blocked request returns a conflict without scheduling a mode or asking a
+model. Rechecks at engine admission and before planning protect against
+changed availability. A user Stop retains its normal fencing. Test and
+autonomous plans cannot rearm a suspended vibrator.
+
+Intermediate Layered planning keeps compact edits and the capability tier
+that supplies the output facts. Solo decisions receive the follow profile,
+usable motor steps and, when playing, the last command as a share of Max.
+Only the live-chat contract has the Simple/Intermediate level field.
+
+The scheduler owns startup and its retries. During an active local
+Simple or Intermediate run, the planner can regenerate one rejected edit
+for conflicting geometry, impossible stroke widths or rebounds without
+local strokes. It keeps the admitted history, limits and schema. Both
+proposals go through the ordinary validator. A correction and a retry
+for a barely perceptible change share a single retry allowance. If the
+decision still fails, the scheduler can use fixed guidance on the next
+eligible decision. Success, an adopted chat target, new settings or a new
+run clear that guidance. See the [compact Autopilot
+review](autopilot-compact-review.md) for model and output coverage.
+The optional traces section of diagnostics includes
+`motion/last-planning-failure.json` even when no motion trace was started.
+It stores the latest time, motion mode, capability, reason, attempt count
+and latency. Zero attempts means start admission was blocked.
+[Review and output measurements](vibrator-autopilot-review-2026-12-11.md)
+
 ## Planning admission and failure visibility (2026-10-26)
 
 Autopilot's generated context uses the complete model request budget rather

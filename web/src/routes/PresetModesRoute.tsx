@@ -4,6 +4,7 @@ import { t, translateKnown } from "../i18n";
 // Autopilot lives with its conversation on the Chat route; both remain clients
 // of the same motion engine.
 import { useRef, useState } from "react";
+import { vibrationBlockMessage } from "../devices/vibrationStatus";
 import { api } from "../api/client";
 import { FreestylePreferences, freestyleShapeStatus } from "../components/FreestyleControls";
 import { WorkspaceHead } from "../components/WorkspaceHead";
@@ -17,6 +18,7 @@ export function PresetModesRoute() {
   const { show } = useToast();
   const locked = !backendOnline || readOnly;
   const modes = state?.modes;
+  const block = vibrationBlockMessage(state?.intiface_transport?.solo_vibrator_block);
   const freestyleActive = modes?.mode === "freestyle" || modes?.active_mode === "freestyle";
   const preferences = state?.settings?.freestyle;
   const shapeStatus = freestyleActive ? freestyleShapeStatus(modes?.freestyle) : "";
@@ -24,7 +26,7 @@ export function PresetModesRoute() {
   const pendingRef = useRef(false);
 
   async function startFreestyle() {
-    if (pendingRef.current || locked) return;
+    if (pendingRef.current || locked || block) return;
     pendingRef.current = true;
     setPending(true);
     try {
@@ -65,11 +67,12 @@ export function PresetModesRoute() {
           {freestyleActive ? (
             <button type="button" className="btn btn-secondary" onClick={() => void stopModes()} disabled={locked || pending}>{t("Stop Freestyle")}</button>
           ) : (
-            <button type="button" className="btn btn-start" onClick={() => void startFreestyle()} disabled={locked || pending}>{t("Start Freestyle")}</button>
+            <button type="button" className="btn btn-start" onClick={() => void startFreestyle()} disabled={locked || pending || Boolean(block)}>{t("Start Freestyle")}</button>
           )}
           {freestyleActive && motion?.engine?.paused && <span className="form-status">{t("Paused")}</span>}
           {shapeStatus && <span className="form-status freestyle-shape-status" role="status">{shapeStatus}</span>}
         </div>
+        {block && <p className="form-status" role="note">{block}</p>}
         {preferences && (
           <FreestylePreferences
             value={preferences}

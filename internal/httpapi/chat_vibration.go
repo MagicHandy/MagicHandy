@@ -149,6 +149,7 @@ func (s *Server) dispatchChatVibration(ctx context.Context, spec motion.Vibratio
 	}
 	// Off and follow do not implicitly start an idle session.
 	if spec.Mode == "off" || spec.Mode == "follow" {
+		result.SettingsOnly = true
 		result.Applied = true
 		return result, nil
 	}

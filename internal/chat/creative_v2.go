@@ -162,16 +162,27 @@ func applyCreativeV2Edits(items []map[string]json.RawMessage, current motion.Flo
 	if err := decodeLabObject(string(encoded), next.Gesture); err != nil {
 		return current, err
 	}
+	_, reboundEdit := edits["rebounds"]
+	if err := validateCreativeV2Edit(&next, reboundEdit, limits); err != nil {
+		return current, err
+	}
+	return next, nil
+}
+
+func validateCreativeV2Edit(next *motion.FlowSpec, reboundEdit bool, limits config.MotionSettings) error {
+	// A newly requested rebound needs local strokes. Reject the contradictory
+	// proposal for correction before applying any of its other edits. A
+	// focus-only change may leave an earlier rebound setting dormant.
+	if reboundEdit && next.Gesture.ReboundCount > 0 && next.Gesture.FocusMixPercent == 0 {
+		return errReboundsWithoutFocus
+	}
 	// Narrowing the band while keeping a wider local width has one reading:
 	// local strokes as wide as the new band allows. Rejecting the whole
 	// transaction discarded the model's other edits as well.
 	if band := next.MaxPercent - next.MinPercent; next.Gesture.FocusWidthPercent > band {
 		next.Gesture.FocusWidthPercent = max(10, band)
 	}
-	if err := next.Validate(limits); err != nil {
-		return current, err
-	}
-	return next, nil
+	return next.Validate(limits)
 }
 
 var creativeV2Groups = map[string]map[string]string{

@@ -14,6 +14,7 @@ const app = vi.hoisted(() => ({
       segment_index?: number;
       decision_source?: string;
       planning_failures?: number;
+      planning_failure_kind?: string;
       motion_change_in_ms?: number;
       motion_change_due_at?: string;
       speech_in_ms?: number;
@@ -23,6 +24,7 @@ const app = vi.hoisted(() => ({
       session_arc?: { enabled: boolean; percent: number; minutes: number };
     };
     settings: Record<string, unknown>;
+    intiface_transport?: { solo_vibrator_block: string };
   },
   motion: { engine: { running: true, paused: false, target: { source: "autopilot" } } } as {
     engine?: { running?: boolean; starting?: boolean; completing?: boolean; paused?: boolean; target?: { source?: string } };
@@ -95,8 +97,21 @@ describe("AutopilotControl", () => {
     await act(async () => screen.getByRole("button", { name: "Start Autopilot" }).click());
 
     expect(startMode).toHaveBeenCalledWith("autopilot");
-    expect(app.show).toHaveBeenCalledWith("Autopilot started.");
+    expect(app.show).toHaveBeenCalledWith("Autopilot is planning.");
     expect(app.refresh).toHaveBeenCalledOnce();
+  });
+
+  it("blocks a suspended sole output without disabling Stop", () => {
+    app.state.intiface_transport = { solo_vibrator_block: "stopped" };
+    const view = render(<AutopilotControl />);
+    expect(screen.getByRole("button", { name: "Start Autopilot" })).toBeDisabled();
+    expect(screen.getByRole("note")).toHaveTextContent("Resume now");
+    app.state.modes = { mode: "autopilot", planning_failures: 2, planning_failure_kind: "geometry" };
+    view.rerender(<AutopilotControl />);
+    expect(screen.getByRole("button", { name: "Stop Autopilot" })).toBeEnabled();
+    delete app.state.intiface_transport;
+    view.rerender(<AutopilotControl />);
+    expect(screen.getByRole("note")).toHaveTextContent("stroke widths conflict");
   });
 
   it("shows concise decision provenance and stops the active session", async () => {

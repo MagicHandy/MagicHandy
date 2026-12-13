@@ -31,6 +31,11 @@ func autopilotCosmeticFeedback(input modes.DecisionInput) string {
 // or publishes a chat line.
 func (s *Server) autopilotDecide(ctx context.Context, input modes.DecisionInput) (modes.Decision, error) {
 	settings, _ := s.store.Snapshot()
+	// Recheck at each decision boundary, including a prepared decision after
+	// a manual level change. A muted output cannot justify a provider call.
+	if s.soloVibratorBlock(settings.Device) != "" {
+		return modes.Decision{Hold: true, Abstain: true}, nil
+	}
 	planning, err := settings.LLM.PlanningSettings()
 	if err != nil {
 		return modes.Decision{}, err
@@ -48,6 +53,9 @@ func (s *Server) autopilotDecide(ctx context.Context, input modes.DecisionInput)
 		return s.cloudAutopilotDecide(ctx, input, settings)
 	}
 	decision, err := s.localAutopilotDecide(ctx, input)
+	if err != nil {
+		decision.Rejection = planningRejection(err)
+	}
 	if err != nil && planning.IsHosted() {
 		err = cloudPlanningOutcome(err)
 	}
@@ -72,14 +80,18 @@ func (s *Server) localAutopilotDecide(ctx context.Context, input modes.DecisionI
 	}
 	settings, _ := s.store.Snapshot()
 	admitted, cosmetic := curateAutopilotPerceptualChange(decision, input, settings.EffectiveMotion())
-	if !cosmetic || input.MotionChangeLevel < 6 {
+	if !cosmetic || input.MotionChangeLevel < 6 || response.Repaired {
 		return withNextCheck(admitted, response), nil
 	}
 	retryInput := input
 	retryInput.MotionFeedback = autopilotCosmeticFeedback(input)
+	retryInput.CosmeticRetry = true
 	retryResponse, retryErr := s.autopilotModelTurn(ctx, retryInput, chat.AutopilotKindMotion)
+	if err := ctx.Err(); err != nil {
+		return modes.Decision{}, err
+	}
 	if retryErr != nil {
-		return admitted, nil
+		return withNextCheck(admitted, response), nil
 	}
 	retryDecision, retryErr := s.mapAutopilotResponse(retryResponse, retryInput)
 	if retryErr != nil {
@@ -198,7 +210,7 @@ func (s *Server) autopilotModelTurn(
 	// an owned segment, but it cannot start a brand-new Autopilot run.
 	motionContext = autopilotOwnedMotionContext(motionContext, input)
 	temperature := autopilotTemperature(kind, input.MotionChangeLevel)
-	if kind == chat.AutopilotKindMotion && strings.TrimSpace(input.MotionFeedback) != "" && temperature < 0.98 {
+	if kind == chat.AutopilotKindMotion && input.CosmeticRetry && temperature < 0.98 {
 		temperature = 0.98
 	}
 	service := chat.AutopilotService{
@@ -215,10 +227,14 @@ func (s *Server) autopilotModelTurn(
 		MotionContext:               &motionContext,
 		ConversationContext:         promptContext.ConversationContext,
 		Capabilities:                capabilities,
+		SingleAttempt:               input.CosmeticRetry,
 		DisableIntermediatePlanning: !settings.Autopilot.IntermediatePlanning,
 	}
 	modelContext := autopilotPromptContext(input, capabilities)
 	modelContext.TempoOnly = tempoLeads(settings.Device)
+	if motionContext.Outputs.SoloVibrator() {
+		modelContext.SoloVibrator = motionContext.Outputs.Vibrator
+	}
 	if technical {
 		modelContext.Technical, modelContext.LastSay = true, ""
 	}
@@ -347,6 +363,7 @@ func autopilotPromptContext(input modes.DecisionInput, capabilities chat.Capabil
 		CurrentArea:       chatAreaZone(input.CurrentAreaFocus),
 		AreaFocusEnabled:  capabilities.AreaFocus,
 		MotionMode:        capabilities.MotionMode,
+		ScoreInSystem:     capabilities.ManagedGemma12B && capabilities.LocalInference && capabilities.IntermediateMotion,
 		CurrentFlow:       motion.CloneFlowSpec(input.CurrentFlow),
 		MotionMinSeconds:  input.MotionMinSeconds,
 		MotionMaxSeconds:  input.MotionMaxSeconds,
@@ -369,6 +386,7 @@ func autopilotPromptContext(input modes.DecisionInput, capabilities chat.Capabil
 		MotionFeedback:           input.MotionFeedback,
 	}
 	if input.CurrentPerceptual != nil {
+		modelContext.CommandedPace = input.CurrentPerceptual.Pace
 		modelContext.CommandedPositionMin = int(math.Round(input.CurrentPerceptual.PositionMinPercent))
 		modelContext.CommandedPositionMax = int(math.Round(input.CurrentPerceptual.PositionMaxPercent))
 		modelContext.CommandedMeanTravel = int(math.Round(input.CurrentPerceptual.CommandedMeanTravelPerSecond))

@@ -54,7 +54,8 @@ func TestLivePromptParityManagedGemma(t *testing.T) {
 			Model:   selected.ID,
 			Timeout: 2 * time.Minute,
 		},
-		RunnerPath:  runtime.RunnerPath,
+		RunnerPath: runtime.RunnerPath,
+		Backend:    runtime.Backend, ModelSHA256: selected.SHA256,
 		ModelPath:   selected.ModelPath,
 		ContextSize: 32768,
 	})

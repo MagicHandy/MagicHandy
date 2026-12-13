@@ -3,6 +3,7 @@ package llm
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -222,9 +223,14 @@ func (p *OpenAIResponsesProvider) request(ctx context.Context, method, path stri
 }
 
 type responsesEvent struct {
-	Type     string `json:"type"`
-	Delta    string `json:"delta"`
-	Code     string `json:"code"`
+	Type  string `json:"type"`
+	Delta string `json:"delta"`
+	Code  string `json:"code"`
+	// A stream "error" event nests its code, as when a ChatGPT usage limit
+	// ends the request before the response.failed event.
+	Error struct {
+		Code string `json:"code"`
+	} `json:"error"`
 	Response struct {
 		Status string `json:"status"`
 		Usage  struct {
@@ -277,7 +283,7 @@ func consumeResponsesStream(reader io.Reader, progress func(ProviderProgress)) (
 		case "response.failed":
 			return "", cloudResponseError(0, event.Response.Error.Code)
 		case "error":
-			return "", cloudResponseError(0, event.Code)
+			return "", cloudResponseError(0, cmp.Or(event.Code, event.Error.Code))
 		case "response.incomplete":
 			return "", &CloudError{Kind: "incomplete"}
 		case "response.completed":

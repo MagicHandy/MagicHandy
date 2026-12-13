@@ -7,6 +7,7 @@ import { isHandy, playbackDevices, playsPositions } from "../api/devices";
 import type { EngineSnapshot, MotionFault, PublicSettings } from "../api/types";
 import { useDeviceContext, useDeviceWatch } from "../devices/runtime";
 import type { DeviceContext } from "../devices/types";
+import { vibrationBlockMessage } from "../devices/vibrationStatus";
 import { t, translateKnown } from "../i18n";
 import { useAppState, useMotionState } from "../state/app-state";
 import { formatClock } from "../util/format";
@@ -108,7 +109,8 @@ function deviceLines(engine: EngineSnapshot | undefined, settings: PublicSetting
     if (id === "vibrator") {
       const motors = ctx.intiface?.vibrator?.motors ?? [];
       const level = motors.length ? Math.max(...motors.map((motor) => motor.level_percent ?? 0)) : 0;
-      return { id, name, value: running ? t("{n}%", { n: Math.round(level) }) : "–" };
+      const note = running && level === 0 ? vibrationBlockMessage(ctx.intiface?.vibrator?.silent_reason) : undefined;
+      return { id, name, note, value: running ? t("{n}%", { n: Math.round(level) }) : "–" };
     }
     if (id === "coyote") return { id, name, value: running ? t("follows") : "–" };
     if (id === "autoblow" && engine?.stroke_direction_transition) return { id, name, value: "–" };
@@ -182,6 +184,11 @@ export function useNowPlaying(): NowPlayingView {
     const motors = ctx.intiface?.vibrator?.motors ?? [];
     view.title = targetTitle(target) || t("Vibration");
     view.level = running && motors.length ? Math.round(Math.max(...motors.map((motor) => motor.level_percent ?? 0))) : 0;
+    if (current === "playing" && view.level === 0 && ctx.intiface?.vibrator?.silent_reason) {
+      view.stateLabel = t("Silent");
+      view.title = t("Timeline running at zero vibration");
+      view.subtitle = vibrationBlockMessage(ctx.intiface.vibrator.silent_reason);
+    }
     view.honest = t("Last commands sent to Intiface, not measured vibration.");
     view.meterLabel = t("Vibration: {percent}%", { percent: view.level });
     return view;

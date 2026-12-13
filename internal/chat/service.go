@@ -114,6 +114,9 @@ type Service struct {
 	// Set only by backend Simple/Intermediate Autopilot motion. The decision
 	// note's measured latency trade-off is recorded in ADR 0060.
 	localAutopilotPlan bool
+	// Scheduled motion may correct incompatible parameters once. Speech
+	// retains its own authority and may not request this extra generation.
+	autonomousMotion bool
 	// AutonomousTemperature is supplied only by the backend scheduler. Ordinary
 	// chat keeps its reviewed sampling controls.
 	AutonomousTemperature float64
@@ -213,6 +216,7 @@ func (s Service) completeOrdinaryChat(ctx context.Context, request Request, emit
 
 	messages := capabilityMessages(systemPrompt, request.History, userMessage, capabilities)
 	input := llm.ChatRequest{
+		CompactJSON:            capabilities.Motion && capabilities.compactMotionJSON(),
 		Messages:               messages,
 		HistoryMessagesDropped: request.HistoryMessagesDropped + composedHistoryDropped(request.History, messages),
 		Model:                  s.Model,
@@ -314,6 +318,7 @@ func (s Service) repairResponse(ctx context.Context, in repairInput, emit func(S
 	repairMessages = append(repairMessages, llm.Message{Role: "assistant", Content: repairContext})
 	repairMessages = append(repairMessages, llm.Message{Role: "user", Content: repairPromptFor(in.prompt, in.parseErr.Error(), in.truncated)})
 	repairRaw, repairErr := s.Provider.StreamChat(ctx, llm.ChatRequest{
+		CompactJSON:          in.capabilities.Motion && in.capabilities.compactMotionJSON(),
 		Messages:             repairMessages,
 		PreserveTailMessages: 3,
 		Model:                s.Model,

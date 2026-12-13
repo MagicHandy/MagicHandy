@@ -228,6 +228,10 @@ type Capabilities struct {
 	// LocalInference identifies the app's local-model route for optional
 	// conversation guidance. Model capability and motion authority are separate.
 	LocalInference bool `json:"-"`
+	// ManagedGemma12B selects the measured local profile. Only ordinary
+	// interactive position chat uses the reusable prompt prefix.
+	ManagedGemma12B   bool `json:"-"`
+	reuseMotionPrefix bool
 	// ActionSchemaObjectRoot declares the object type required by the
 	// loopback Inkling decoder. Schema bytes count against retained history.
 	ActionSchemaObjectRoot bool `json:"-"`
@@ -235,6 +239,10 @@ type Capabilities struct {
 	IntermediateMotion bool
 	// Some Simple interactive turns use the paired-range wire format. This
 	// affects the prompt, schema and parser only. All features keep their tier.
+	// Keep the compact autonomous grammar independent from the output facts.
+	// Static decision instructions only. Live score, outputs and history follow.
+	autopilotPrefix         string
+	compactAutopilotLayered bool
 	groupedSimpleLayered    bool
 	compactGroupedReference bool
 	boundRequestTimeline    bool
@@ -669,20 +677,7 @@ func composePrompt(set PromptSet, memories []string, patterns []PatternChoice, c
 	if languageReminder := replyLanguageReminderForPromptID(set.ID); languageReminder != "" {
 		sections = appendPromptSection(sections, "language_reminder", "Language reminder", languageReminder)
 	}
-	// The live snapshot changes on nearly every turn. Keep it after stable
-	// identity/profile sections so llama.cpp can reuse their common prompt
-	// prefix, while retaining the output guard as the final instruction.
-	if capabilities.Motion && motionContext != nil {
-		sections = appendPromptSection(sections, "motion_context", "Motion context",
-			motionContextInstructions(*motionContext, capabilities, patterns))
-	}
-	if note := videoMotionNote(capabilities); note != "" {
-		// Video remains the motion authority regardless of the output devices.
-		sections = appendPromptSection(sections, "video_motion", "Video motion", note+"\n"+videoControlInstructions(locale))
-	}
-	sections = appendPromptSection(sections, "playback_outputs", "Playback outputs", playbackOutputInstructions(capabilities, motionContext))
-	sections = appendPromptSection(sections, "output_guard", "Final output guard", promptOutputGuard(capabilities))
-	sections = appendPromptSection(sections, "edge_observation", "Last Edge press in this chat", motionContext.edgeInstructions())
+	sections = appendPlaybackSections(sections, capabilities, motionContext, patterns, locale)
 	texts := make([]string, 0, len(sections))
 	for _, section := range sections {
 		texts = append(texts, section.Text)
@@ -1054,4 +1049,30 @@ Prompt set:
 // actually receives. Production code reaches this through the service.
 func ComposeSystemForTest(set PromptSet, memories []string, capabilities Capabilities, context *ConversationContext) string {
 	return composeSystem(set, memories, defaultPatternChoices(), capabilities, nil, context)
+}
+
+func appendPlaybackSections(sections []PromptSection, capabilities Capabilities, motionContext *MotionContext, patterns []PatternChoice, locale promptLocale) []PromptSection {
+	outputs := playbackOutputInstructions(capabilities, motionContext)
+	if capabilities.autopilotPrefix != "" {
+		sections = appendPromptSection(sections, "autopilot_policy", "Autopilot policy", capabilities.autopilotPrefix)
+		// Rebuild these facts on every call. When unchanged, the runner can
+		// reuse them even as the score and current pace change underneath.
+		sections = appendPromptSection(sections, "playback_outputs", "Playback outputs", outputs)
+		outputs = ""
+	}
+	// The live snapshot changes on nearly every turn. Keep it after stable
+	// identity/profile sections so llama.cpp can reuse their common prompt
+	// prefix, while retaining the output guard as the final instruction.
+	if capabilities.Motion && motionContext != nil {
+		sections = appendPromptSection(sections, "motion_context", "Motion context",
+			motionContextInstructions(*motionContext, capabilities, patterns))
+	}
+	if note := videoMotionNote(capabilities); note != "" {
+		// Video remains the motion authority regardless of the output devices.
+		sections = appendPromptSection(sections, "video_motion", "Video motion", note+"\n"+videoControlInstructions(locale))
+	}
+	sections = appendPromptSection(sections, "playback_outputs", "Playback outputs", outputs)
+	sections = appendPromptSection(sections, "output_guard", "Final output guard", promptOutputGuard(capabilities))
+	sections = appendPromptSection(sections, "edge_observation", "Last Edge press in this chat", motionContext.edgeInstructions())
+	return sections
 }

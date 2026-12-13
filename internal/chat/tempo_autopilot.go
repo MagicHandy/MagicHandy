@@ -83,6 +83,9 @@ func (s AutopilotService) completeTempoAutopilot(ctx context.Context, request Re
 	autoTiming := s.autoTiming(kind)
 	contract, guard := tempoAutopilotContract(tier, s.MotionContext, autoTiming), tempoAutopilotGuard
 	schema := tempoAutopilotSchema(tier, s.MotionContext, autoTiming, s.Capabilities.AutoTimingFloor)
+	if kind == AutopilotKindMotion && s.Capabilities.compactMotionJSON() && s.Capabilities.IntermediateMotion {
+		guard += ` For a current exact hold return tempo:null and air_steps:null. Preserve the playing plan and its phase. When released, develop the rhythm through ramps, pulses, waves or a routine within this contract. Do not replace a running tempo with an identical steady level.`
+	}
 	if kind == AutopilotKindSpeech {
 		contract, schema = s.tempoSpeechContract(tier)
 		guard = `FINAL OUTPUT GUARD: Output only the JSON object with intent, reply, tempo, air_steps and next.`
@@ -96,6 +99,7 @@ func (s AutopilotService) completeTempoAutopilot(ctx context.Context, request Re
 		temperature = 0.45
 	}
 	input := llm.ChatRequest{
+		CompactJSON:            s.Capabilities.compactMotionJSON(),
 		Messages:               messages,
 		HistoryMessagesDropped: request.HistoryMessagesDropped + composedHistoryDropped(request.History, messages),
 		Model:                  s.Model,
@@ -124,23 +128,44 @@ func (s AutopilotService) completeTempoAutopilot(ctx context.Context, request Re
 	if err != nil && !errors.Is(err, llm.ErrOutputTruncated) {
 		return AutopilotResponse{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return AutopilotResponse{}, err
+	}
 	response, parseErr := parse(raw)
 	if parseErr == nil {
 		return response, ctx.Err()
 	}
+	if errors.Is(err, llm.ErrOutputTruncated) || len(raw) > 64<<10 || !json.Valid([]byte(raw)) || !strings.HasPrefix(strings.TrimSpace(raw), "{") {
+		return AutopilotResponse{}, parseErr
+	}
+	return s.correctTempoDecision(ctx, input, parseErr, parse)
+}
+
+func (s AutopilotService) correctTempoDecision(ctx context.Context, input llm.ChatRequest, parseErr error, parse func(string) (AutopilotResponse, error)) (AutopilotResponse, error) {
 	if s.Capabilities.PreserveConversationText {
 		return AutopilotResponse{}, &llm.CloudError{Kind: "incomplete"}
 	}
-	repair := append(append([]llm.Message(nil), messages...),
-		llm.Message{Role: "assistant", Content: truncateUTF8Bytes(strings.TrimSpace(raw), 4096)},
-		llm.Message{Role: "user", Content: "That response was not valid: " + parseErr.Error() + ". Reply again with only the corrected JSON object."})
-	input.Messages, input.PreserveTailMessages, input.Temperature, input.ReasoningMode = repair, 3, 0, "off"
-	repairRaw, err := s.Provider.StreamChat(ctx, input, nil)
+	if s.SingleAttempt || s.MotionContext == nil || s.MotionContext.Paused || s.MotionContext.StandingHold {
+		return AutopilotResponse{}, parseErr
+	}
+	repair, err := boundedMotionCorrection(input, parseErr, s.PromptBudget.ContextSize)
+	if err != nil {
+		return AutopilotResponse{}, fmt.Errorf("tempo correction unavailable: %v: %w", err, parseErr)
+	}
+	if err := ctx.Err(); err != nil {
+		return AutopilotResponse{}, err
+	}
+	repairRaw, err := s.Provider.StreamChat(ctx, repair, nil)
 	if err != nil && !errors.Is(err, llm.ErrOutputTruncated) {
 		return AutopilotResponse{}, err
 	}
-	if repaired, err := parse(repairRaw); err == nil {
-		return repaired, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return AutopilotResponse{}, err
 	}
-	return AutopilotResponse{}, fmt.Errorf("the Autopilot tempo reply was not valid: %w", parseErr)
+	repaired, err := parse(repairRaw)
+	if err != nil {
+		return AutopilotResponse{}, fmt.Errorf("the Autopilot tempo reply was not valid: %w", err)
+	}
+	repaired.Repaired = true
+	return repaired, ctx.Err()
 }

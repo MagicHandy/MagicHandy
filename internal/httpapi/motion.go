@@ -1030,6 +1030,9 @@ func (s *Server) Close() {
 		if s.faultArchive != nil {
 			s.faultArchive.close()
 		}
+		if s.planningArchive != nil {
+			s.planningArchive.close()
+		}
 		s.closeMotionFaults()
 		if s.accessAudit != nil {
 			s.recordAccessEvent(context.Background(), audit.Event{Kind: audit.ServerStopped, Outcome: "success", Operation: "shutdown", StopSequence: s.stopSequence.Load()})
@@ -1050,14 +1053,28 @@ func (s *Server) motionEngineForStart() (*motion.Engine, uint64, error) {
 			return "", false, errors.New("wait for the Coyote channel test to finish before starting playback")
 		}
 		settings, _ := s.store.Snapshot()
+		// A fresh chat start can supply a new independent envelope even
+		// when the previously selected scalar is zero.
+		if reason := s.soloVibratorBlock(settings.Device); reason != "" && reason != "level_zero" {
+			return "", false, vibratorBlockError(reason)
+		}
 		return s.engineOwnerKey(settings.Device), settings.Device.Plays(config.DeviceOutputCoyote), nil
 	}, func() (*motion.Engine, error) {
 		owner, err := s.newSelectedMotionTransport()
 		if err != nil {
 			return nil, err
 		}
-		return motion.NewEngine(motion.EngineOptions{Transport: owner, Traces: s.traces,
+		engine, err := motion.NewEngine(motion.EngineOptions{Transport: owner, Traces: s.traces,
 			ArchiveTrace: s.persistLastMotionTrace, ArchiveFault: s.persistMotionFault})
+		if err == nil {
+			settings, _ := s.store.Snapshot()
+			if settings.Device.Plays(config.DeviceVibrator) {
+				if v, err := s.currentVibrator(); err == nil {
+					setVibrationResolution(engine, v.Status(), settings.Vibration.TimingOffsetMillis)
+				}
+			}
+		}
+		return engine, err
 	})
 }
 

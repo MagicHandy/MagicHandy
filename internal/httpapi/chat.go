@@ -86,10 +86,11 @@ func chatMotionHolder(owner string) (chat.MotionHolder, bool) {
 }
 
 type chatMotionDispatch struct {
-	Applied bool                     `json:"applied"`
-	Action  string                   `json:"action,omitempty"`
-	Engine  motion.ActiveMotionState `json:"engine,omitempty"`
-	Error   string                   `json:"error,omitempty"`
+	SettingsOnly bool                     `json:"settings_only,omitempty"`
+	Applied      bool                     `json:"applied"`
+	Action       string                   `json:"action,omitempty"`
+	Engine       motion.ActiveMotionState `json:"engine,omitempty"`
+	Error        string                   `json:"error,omitempty"`
 }
 
 type interactiveChatPromptContext struct {
@@ -772,7 +773,9 @@ func (s *Server) dispatchChatVibrationLevel(ctx context.Context, command *chat.M
 	rest := *command
 	rest.VibrationLevel = nil
 	if rest.Vibration == nil && (rest.Action == "" || rest.Action == chat.MotionActionNone) {
-		return chatMotionDispatch{Action: "vibration", Applied: levelErr == nil}, levelErr
+		engine := s.currentMotionEngine()
+		idle := engine == nil || !engine.Snapshot().Running
+		return chatMotionDispatch{Action: "vibration", Applied: levelErr == nil, SettingsOnly: levelErr == nil && idle}, levelErr
 	}
 	result, err := s.dispatchChatMotionLocked(ctx, &rest, stopSequence)
 	return result, errors.Join(err, levelErr)
@@ -1144,6 +1147,7 @@ func chatCapabilities(settings config.LLMSettings, active *persona.Persona) chat
 	localGuidance, objectRoot := localMotionContract(settings)
 	capabilities := chat.Capabilities{
 		LocalInference:           localGuidance,
+		ManagedGemma12B:          settings.Provider == config.LLMProviderLlamaCPP && settings.LlamaCPPMode == config.LlamaCPPModeManaged && llm.UsesGemma12BProfile(settings.Model),
 		ActionSchemaObjectRoot:   objectRoot,
 		SimpleMotion:             settings.ModelCapabilityLevel() == config.ModelCapabilitySimple,
 		AdvancedMotion:           settings.AdvancedMotion(),

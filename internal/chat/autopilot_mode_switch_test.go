@@ -18,14 +18,23 @@ func TestAutopilotMotionFactsUseActiveScoreDuringModeSwitch(t *testing.T) {
 	} {
 		for _, selected := range []MotionMode{MotionModeLayered, MotionModeCreativeV2} {
 			t.Run(string(active.mode)+"_to_"+string(selected), func(t *testing.T) {
-				message := AutopilotMotionMessage(AutopilotContext{
+				context := AutopilotContext{
 					MotionMode: selected, CurrentFlow: &active.score, CurrentSpeed: 37,
-				})
+				}
+				message := AutopilotMotionMessage(context)
 				if !strings.Contains(message, "Current continuous score ("+string(active.mode)+")") || !strings.Contains(message, active.field) {
 					t.Fatalf("active motion was relabeled as the selected grammar: %s", message)
 				}
 				if active.mode != selected && !strings.Contains(message, "selected mode's current_score") {
 					t.Fatalf("mode handoff does not distinguish edit state from active motion: %s", message)
+				}
+				context.ScoreInSystem = true
+				compact := AutopilotMotionMessage(context)
+				if active.mode != selected && compact != message {
+					t.Fatal("compact planning dropped the active score on a mode switch")
+				}
+				if active.mode == selected && strings.Contains(compact, "Current continuous score (") {
+					t.Fatal("same score repeated in both the live state and the user turn")
 				}
 			})
 		}

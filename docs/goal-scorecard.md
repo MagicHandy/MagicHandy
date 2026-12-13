@@ -1,5 +1,78 @@
 # Goal Scorecard
 
+## 2026-12-13 — Compact Autopilot planning
+
+The [Autopilot follow-up](autopilot-compact-review.md) takes the stripped
+Windows amd64 executable from 26,284,032 to 26,316,288 bytes (+32,256).
+Gzip level 9 goes from 9,928,107 to 9,938,596 bytes. This pass adds no
+dependency, bundled runtime or browser asset. In the [interleaved
+check](perf-baseline.md) the median startup of 513.6 ms missed the
+500 ms target. The median initial working set of 27,496,448 bytes was
+below 40 MB. These measurements exclude a loaded model.
+
+## 2026-12-12 — Managed Gemma inference
+
+The [managed runner and prompt changes](managed-gemma-performance.md)
+bring the stripped, path-trimmed Windows amd64 executable from 26,267,648
+to 26,284,032 bytes (+16,384). Gzip level 9 changes from 9,923,653 to
+9,928,107 bytes. No new dependency, browser asset, model or runtime is
+bundled. The [paired launch check](perf-baseline.md) measured 520.3 ms to
+ready and a 28,663,808-byte initial working set. The memory target passed
+in this run and startup remains over 500 ms. The managed CUDA 1024 path
+adds 160 MiB of KV buffers on the default 12B model at 32K context. Total
+GPU usage rose by about 0.4–0.7 GiB in controlled probes. The app reserves
+1,280 MiB over the catalog estimate before selecting this path.
+
+## 2026-12-12 — Stroker timing and planner follow-up
+
+The [motion review](stroker-flow-review-2026-12-12.md) covers the compiler,
+sampler, validation and planning changes. The stripped Windows amd64
+executable grew from 26,235,904 to 26,267,648 bytes (+31,744) compared
+with the independent vibration build. Gzip level 9 grew from 9,913,485 to
+9,923,653 bytes. No new dependencies or browser assets were added in the
+stroker pass. The [paired launch test](perf-baseline.md) measured 516.7 ms
+and 45,060,096 bytes median initial resident memory for this build.
+Both remain over the 500 ms and 40 MB targets.
+
+## 2026-12-11 — Independent vibration phrases
+
+Compared with the readiness build below, the stripped Windows amd64
+executable increased from 26,204,160 to 26,235,904 bytes (+31,744).
+The type-only browser change left all 25 bundled files unchanged in
+size and name. There are no new dependencies. A 30-second wave entry
+search measured about 63 microseconds and zero heap allocations on
+the development host. The engine performs this search only on eligible
+pattern replacements.
+
+[Paired launch measurements](perf-baseline.md) recorded a 543.7 ms
+median cold start and 44,867,584 bytes median working set for the new
+build. Both exceed the 500 ms and 40 MB goals. The comparison build
+also missed cold start. Private bytes were similar. A comparison with
+both executables copied side by side measured 29.04 and 29.19 MB median
+resident. The measurements do not establish a consistent regression.
+
+## 2026-12-11 — Vibrator-only playback and Autopilot
+
+Windows amd64, Go 1.26.11, `CGO_ENABLED=0`, `-buildvcs=false -trimpath`,
+`-ldflags "-s -w"`, gzip level 9. Both binaries were built on the same host.
+
+| Measurement in bytes | v1.0.0 (5e188fc6) | Readiness and planning changes |
+| --- | ---: | ---: |
+| Stripped executable | 26,162,688 | 26,204,160 (+41,472) |
+| Canonical UI, 25 files | 3,092,750 | 3,100,812 (+8,062) |
+| Main JavaScript, raw / gzip | 860,843 / 233,550 | 862,959 / 234,108 |
+| Main CSS, raw / gzip | 200,118 / 34,560 | 200,118 / 34,560 |
+
+[Six isolated launches](perf-baseline.md) measured median working sets
+of 28,233,728 and 30,060,544 bytes. The candidate stayed below the 40 MB
+idle target. Both builds exceeded the 500 ms startup target.
+
+The last planning failure uses one bounded asynchronous archive writer.
+Its payload is limited to a small typed record. No dependency, extra model
+generation per turn, or motion scheduler was added. The context tests still
+exercise the 16K and 32K admission limits. See the
+[vibration review](vibrator-autopilot-review-2026-12-11.md).
+
 ## 2026-12-08 — Pre-release review fixes for v1.0.0
 
 Both columns were built here with Go 1.26.11, `CGO_ENABLED=0`,

@@ -445,6 +445,7 @@ func (s Service) completeTempo(ctx context.Context, request Request, emit func(S
 	messages := capabilityMessages(s.tempoSystemPrompt(caps, tier), request.History, request.Message, caps)
 	schema := tempoResponseSchema(tier, s.MotionContext)
 	input := llm.ChatRequest{
+		CompactJSON:            caps.compactMotionJSON(),
 		Messages:               messages,
 		HistoryMessagesDropped: request.HistoryMessagesDropped + composedHistoryDropped(request.History, messages),
 		Model:                  s.Model,
@@ -465,6 +466,9 @@ func (s Service) completeTempo(ctx context.Context, request Request, emit func(S
 	if err != nil && !truncated {
 		return Result{Raw: raw, Input: &input}, err
 	}
+	if canceled := ctx.Err(); canceled != nil {
+		return Result{Raw: raw, Input: &input}, canceled
+	}
 	response, parseErr := parseTempoResponse(raw, tier, s.MotionContext)
 	if parseErr == nil {
 		if err := ctx.Err(); err != nil {
@@ -484,17 +488,18 @@ func (s Service) completeTempo(ctx context.Context, request Request, emit func(S
 			return parseTempoResponse(value, tier, s.MotionContext)
 		}, emit)
 	}
+	repair, err := boundedMotionCorrection(input, parseErr, s.PromptBudget.ContextSize)
+	if err != nil {
+		return result, fmt.Errorf("tempo correction unavailable: %v: %w", err, parseErr)
+	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	result.RepairAttempted = true
 	if err := emitEvent(emit, StreamEvent{Type: "malformed", Phase: "initial", Error: parseErr.Error()}); err != nil {
 		return result, err
 	}
-	repairMessages := append(append([]llm.Message(nil), messages...),
-		llm.Message{Role: "assistant", Content: truncateUTF8Bytes(strings.TrimSpace(raw), 4096)},
-		llm.Message{Role: "user", Content: "That response was not valid: " + parseErr.Error() + ". Reply again with only the corrected JSON object for the same request."})
-	repairRaw, repairErr := s.Provider.StreamChat(ctx, llm.ChatRequest{
-		Messages: repairMessages, PreserveTailMessages: 3, Model: s.Model, Temperature: 0, MaxTokens: s.MaxTokens,
-		ReasoningMode: "off", JSONSchema: schema,
-	}, func(text string) error {
+	repairRaw, repairErr := s.Provider.StreamChat(ctx, repair, func(text string) error {
 		return emitEvent(emit, StreamEvent{Type: "repair_delta", Phase: "repair", Text: text})
 	})
 	result.RepairRaw = repairRaw
@@ -504,13 +509,13 @@ func (s Service) completeTempo(ctx context.Context, request Request, emit func(S
 	if repairErr != nil && !errors.Is(repairErr, llm.ErrOutputTruncated) {
 		return result, repairErr
 	}
-	if repairErr == nil || errors.Is(repairErr, llm.ErrOutputTruncated) {
-		if repaired, err := parseTempoResponse(repairRaw, tier, s.MotionContext); err == nil {
-			result.Response, result.Malformed, result.Repaired = repaired, false, true
-			return result, nil
-		}
+	repaired, parseErr := parseTempoResponse(repairRaw, tier, s.MotionContext)
+	if err := ctx.Err(); err != nil {
+		return result, err
 	}
-	// Invalid tempo objects can contain claims about unapplied changes. Keep
-	// the rejected response in diagnostics rather than presenting it as success.
-	return result, fmt.Errorf("the tempo reply was not valid: %w", parseErr)
+	if parseErr != nil {
+		return result, fmt.Errorf("the tempo reply was not valid: %w", parseErr)
+	}
+	result.Response, result.Malformed, result.Repaired = repaired, false, true
+	return result, nil
 }

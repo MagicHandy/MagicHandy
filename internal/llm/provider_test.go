@@ -442,7 +442,7 @@ func TestManagedLlamaCPPSelectsFallbackWhenPreferredPortIsOccupied(t *testing.T)
 	t.Cleanup(func() {
 		provider.Unload(context.Background())
 	})
-	if err := provider.ensureStarted(); err != nil {
+	if err := provider.ensureStarted(t.Context()); err != nil {
 		t.Fatalf("ensureStarted: %v", err)
 	}
 	if got := waitForStartCount(t, countPath); got != 1 {
@@ -539,7 +539,7 @@ func TestManagedLlamaCPPEnsureStartedIsSerialized(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs <- provider.ensureStarted()
+			errs <- provider.ensureStarted(t.Context())
 		}()
 	}
 	wg.Wait()

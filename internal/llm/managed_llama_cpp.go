@@ -41,7 +41,10 @@ const (
 // ManagedLlamaCPPOptions configures a managed llama-server process.
 type ManagedLlamaCPPOptions struct {
 	HTTPProviderOptions
-	RunnerPath  string
+	RunnerPath string
+	// Backend selects tuning for the pinned runtime. Leave it unset on legacy runners.
+	Backend     string
+	ModelSHA256 string
 	ModelPath   string
 	ContextSize int
 	// ChatTemplateFile replaces the model's embedded chat template when a
@@ -61,15 +64,19 @@ type ManagedLlamaCPPProvider struct {
 	chatTemplateFile string
 	client           *LlamaCPPProvider
 	loadReport       *loadReportWatcher
+	catalogModel     CatalogModel
+	freeVRAM         func(context.Context) int
 
-	mu       sync.Mutex
-	process  *exec.Cmd
-	done     chan error
-	stderr   *tailBuffer
-	ready    bool
-	stopping bool
-	closed   bool
-	lifetime managedLlamaProcessLifetime
+	mu         sync.Mutex
+	process    *exec.Cmd
+	done       chan error
+	stderr     *tailBuffer
+	unloads    uint64
+	microbatch int
+	ready      bool
+	stopping   bool
+	closed     bool
+	lifetime   managedLlamaProcessLifetime
 }
 
 // NewManagedLlamaCPPProvider creates a managed llama.cpp provider.
@@ -89,7 +96,20 @@ func NewManagedLlamaCPPProvider(options ManagedLlamaCPPOptions) (*ManagedLlamaCP
 	if err != nil {
 		return nil, err
 	}
+	var catalog CatalogModel
+	for _, model := range curatedCatalog {
+		if strings.EqualFold(model.SHA256, options.ModelSHA256) {
+			catalog = model
+			break
+		}
+	}
+	var freeVRAM func(context.Context) int
+	if options.Backend == "cuda" && catalog.VRAMMiB > 0 && options.ContextSize <= 32768 {
+		freeVRAM = freeNVIDIAMemoryMiB
+	}
 	return &ManagedLlamaCPPProvider{
+		catalogModel:     catalog,
+		freeVRAM:         freeVRAM,
 		preferredBaseURL: httpOptions.BaseURL,
 		httpOptions:      httpOptions,
 		baseURL:          httpOptions.BaseURL,
@@ -164,20 +184,31 @@ func (p *ManagedLlamaCPPProvider) Load(ctx context.Context) ProviderStatus {
 		status.Message = message
 		return status
 	}
-	if err := p.ensureStarted(); err != nil {
+	if err := p.ensureStarted(ctx); err != nil {
 		status.Message = err.Error()
 		return status
 	}
 
 	deadline := time.Now().Add(managedLlamaLoadTimeout)
 	for {
-		providerStatus := p.clientSnapshot().Status(ctx)
+		client := p.clientSnapshot()
+		providerStatus := client.Status(ctx)
 		providerStatus.Managed = true
 		providerStatus.Loaded = p.running()
 		providerStatus = normalizeManagedLlamaLoadingStatus(providerStatus)
 		if !providerStatus.Loaded {
 			providerStatus.Available = false
 			providerStatus.ModelAvailable = false
+			if time.Now().Before(deadline) {
+				restarted, err := p.retrySmallBatch(ctx, client)
+				if err != nil {
+					providerStatus.Message = err.Error()
+					return providerStatus
+				}
+				if restarted {
+					continue
+				}
+			}
 			providerStatus.Message = p.stderrMessage("llama.cpp runner exited before becoming ready")
 			return providerStatus
 		}
@@ -229,6 +260,8 @@ func (p *ManagedLlamaCPPProvider) Unload(ctx context.Context) ProviderStatus {
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.unloads++
+	p.microbatch = 0
 	process := p.process
 	done := p.done
 	p.ready = false
@@ -310,9 +343,25 @@ func (p *ManagedLlamaCPPProvider) setupMessage() string {
 	return ""
 }
 
-func (p *ManagedLlamaCPPProvider) ensureStarted() error {
+func (p *ManagedLlamaCPPProvider) ensureStarted(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	batch := smallMicrobatch
+	if p.freeVRAM != nil && !p.closed && !p.runningLocked() && p.process == nil {
+		// Do not hold the lifecycle lock while starting a diagnostic process.
+		// An unload during the probe retires this load attempt.
+		generation := p.unloads
+		p.mu.Unlock()
+		free := p.freeVRAM(ctx)
+		p.mu.Lock()
+		if generation != p.unloads {
+			return errors.New("llama.cpp load canceled by unload")
+		}
+		batch = managedMicrobatch(p.catalogModel.VRAMMiB, free)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if p.closed {
 		return errors.New("managed llama.cpp provider has been closed")
 	}
@@ -322,10 +371,10 @@ func (p *ManagedLlamaCPPProvider) ensureStarted() error {
 	if p.process != nil {
 		return errors.New("llama.cpp runner is still stopping")
 	}
-	return p.startLocked()
+	return p.startLocked(batch)
 }
 
-func (p *ManagedLlamaCPPProvider) startLocked() error {
+func (p *ManagedLlamaCPPProvider) startLocked(batch int) error {
 	duplicates, err := FindManagedRunnerProcesses(p.runnerPath, 0)
 	if err != nil {
 		return fmt.Errorf("check for an existing managed llama.cpp process: %w", err)
@@ -347,6 +396,7 @@ func (p *ManagedLlamaCPPProvider) startLocked() error {
 	if err != nil {
 		return err
 	}
+	client.compactGemma = p.catalogModel.ID == gemma12BProfile && p.chatTemplateFile == ""
 	p.baseURL = baseURL
 	p.client = client
 	args := []string{
@@ -356,6 +406,7 @@ func (p *ManagedLlamaCPPProvider) startLocked() error {
 		"--offline",
 		"--no-ui",
 		"--ctx-size", strconv.Itoa(p.contextSize),
+		"--ubatch-size", strconv.Itoa(batch),
 		"--parallel", strconv.Itoa(managedLlamaParallelSlots),
 		"--prio", strconv.Itoa(managedLlamaPriority),
 		// The pinned build reports GPU layer placement ("offloaded N/M layers
@@ -363,6 +414,13 @@ func (p *ManagedLlamaCPPProvider) startLocked() error {
 		// level it adds load and slot bookkeeping, never prompt or reply text.
 		"-lv", strconv.Itoa(managedLlamaLogVerbosity),
 		"-m", p.modelPath,
+	}
+	if client.compactGemma && batch == largeMicrobatch {
+		// One interactive slot. Keep its live KV prefix without copying
+		// checkpoints or swapping idle prompts to host RAM. The target model
+		// checks every n-gram draft against the same grammar and sampler.
+		args = append(args, "--cache-ram", "0", "--ctx-checkpoints", "0",
+			"--spec-type", "ngram-simple", "--spec-ngram-simple-size-n", "2", "--spec-ngram-simple-size-m", "7")
 	}
 	if p.chatTemplateFile != "" {
 		args = append(args, "--chat-template-file", p.chatTemplateFile)
@@ -393,6 +451,7 @@ func (p *ManagedLlamaCPPProvider) startLocked() error {
 		done <- command.Wait()
 	}()
 
+	p.microbatch = batch
 	p.process = command
 	p.done = done
 	p.ready = false

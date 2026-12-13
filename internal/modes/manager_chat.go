@@ -145,6 +145,7 @@ func (m *Manager) notifyTarget(generation uint64, target motion.MotionTarget, re
 	m.chat.keepalive = adoptable
 	adopted := m.loop.mode == ModeAutopilot && adoptable
 	if adopted {
+		m.clearPlanningFailuresLocked()
 		previousSpeed := m.motion.segment.SpeedPercent
 		duration := m.sampleMotionDelayLocked(TimingSoon)
 		if reviewed {

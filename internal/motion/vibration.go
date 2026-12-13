@@ -18,12 +18,26 @@ type VibrationSpec struct {
 	MinPercent    int     `json:"min_percent"`
 	MaxPercent    int     `json:"max_percent"`
 	PeriodSeconds float64 `json:"period_seconds"`
+	// Period covers the complete group, including its final rest at Min.
+	// Zero values retain the original single symmetric cycle.
+	Beats       int    `json:"beats,omitempty"`
+	RisePercent int    `json:"rise_percent,omitempty"`
+	RestPercent int    `json:"rest_percent,omitempty"`
+	Accent      string `json:"accent,omitempty"`
+	Restart     bool   `json:"restart,omitempty"`
+}
+
+func (s VibrationSpec) hasPhraseControls() bool {
+	return s.Beats != 0 || s.RestPercent != 0 || s.RisePercent != 0 || s.Accent != "" || s.Restart
 }
 
 // Validate rejects malformed envelopes without changing their requested shape.
 func (s VibrationSpec) Validate() error {
 	if s.MinPercent < 0 || s.MaxPercent > 100 || s.MinPercent > s.MaxPercent || math.IsNaN(s.PeriodSeconds) || math.IsInf(s.PeriodSeconds, 0) {
 		return errors.New("vibration requires 0 <= min_percent <= max_percent <= 100 and a finite period_seconds")
+	}
+	if !s.cyclic() && s.hasPhraseControls() {
+		return errors.New("only vibration wave and pulse accept phrase controls")
 	}
 	switch s.Mode {
 	case "follow":
@@ -39,9 +53,7 @@ func (s VibrationSpec) Validate() error {
 			return errors.New("steady vibration requires equal min/max_percent and period_seconds 0")
 		}
 	case "wave", "pulse":
-		if s.PeriodSeconds < 0.5 || s.PeriodSeconds > 30 {
-			return errors.New("vibration wave/pulse period_seconds must be 0.5..30")
-		}
+		return s.validatePhrase()
 	default:
 		return errors.New("vibration mode must be follow, off, steady, wave or pulse")
 	}
@@ -49,9 +61,10 @@ func (s VibrationSpec) Validate() error {
 }
 
 type vibrationPlan struct {
-	spec       VibrationSpec
-	fromMillis int64
-	revision   uint64
+	spec        VibrationSpec
+	fromMillis  int64
+	revision    uint64
+	phaseMillis int64
 }
 
 // LevelAt samples smooth, bounded drive. Pulse has a plateau and rounded
@@ -61,12 +74,9 @@ func (p vibrationPlan) LevelAt(at int64) float64 {
 		return 0
 	}
 	level := float64(p.spec.MaxPercent)
-	if p.spec.Mode == "wave" || p.spec.Mode == "pulse" {
-		phase := math.Mod(math.Max(0, float64(at-p.fromMillis)), p.spec.PeriodSeconds*1000) / (p.spec.PeriodSeconds * 1000)
-		x := (1 - math.Cos(2*math.Pi*phase)) / 2
-		if p.spec.Mode == "pulse" {
-			x = smoothVibration(clampVibration((x - 0.25) * 2))
-		}
+	if p.spec.cyclic() {
+		elapsed := max(int64(0), at-p.fromMillis) + p.phaseMillis
+		x := p.spec.phraseAt(float64(elapsed))
 		level = float64(p.spec.MinPercent) + float64(p.spec.MaxPercent-p.spec.MinPercent)*x
 	}
 	// The model owns this independent envelope. Do not impose the local
@@ -79,8 +89,24 @@ func clampVibration(x float64) float64  { return math.Max(0, math.Min(1, x)) }
 func smoothVibration(x float64) float64 { return x * x * (3 - 2*x) }
 
 func (e *Engine) setVibrationLocked(spec VibrationSpec, at int64) {
+	previous := e.vibration
+	restart := spec.Restart
+	spec.Restart = false // One-shot entry instruction, never a saved pattern.
+	if previous != nil && previous.spec == spec && !restart {
+		return
+	}
 	e.vibrationRevision++
-	e.vibration = &vibrationPlan{spec: spec, fromMillis: at, revision: e.vibrationRevision}
+	next := &vibrationPlan{spec: spec, fromMillis: at, revision: e.vibrationRevision}
+	if previous == nil {
+		e.vibrationHistory = nil
+	} else {
+		e.rememberVibrationLocked(previous, at)
+		if previous.spec.cyclic() && spec.cyclic() && !restart {
+			next.phaseMillis = e.vibrationResolution.entryPhase(*previous, spec, at)
+			next.fromMillis -= int64(e.vibrationResolution.OffsetMillis)
+		}
+	}
+	e.vibration = next
 	snapshot := spec
 	e.plan.Target.Vibration = &snapshot
 }
@@ -94,7 +120,8 @@ func (e *Engine) vibrationFrameLocked(at int64) *transport.VibrationFrame {
 		frame.FollowMinPercent, frame.FollowMaxPercent = float64(e.vibration.spec.MinPercent), float64(e.vibration.spec.MaxPercent)
 	} else {
 		// Cover the saved +/-300ms timing offset and pacer scheduling jitter.
-		for t := max(int64(0), at/100*100-500); t <= max(int64(0), at)+2500; t += 100 {
+		step := e.vibration.spec.frameStep()
+		for t := max(int64(0), at/step*step-500); t <= max(int64(0), at)+2500; t += step {
 			frame.Points = append(frame.Points, transport.TimedLevel{TimeMillis: t, LevelPercent: math.Max(0, math.Min(100, e.vibration.LevelAt(t)))})
 		}
 	}

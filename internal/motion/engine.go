@@ -56,21 +56,23 @@ type EngineOptions struct {
 
 // Engine owns one active semantic motion loop.
 type Engine struct {
-	vibration          *vibrationPlan
-	vibrationRevision  uint64
-	vibrationTail      int64
-	tempo              *tempoPlan
-	tempoRevision      uint64
-	tempoTail          int64
-	tempoOutput        bool
-	linearStartPending bool
-	stillHold          bool
-	stillHoldPending   bool
-	edgeFrameAccepted  bool
-	edgeHandoffMillis  int64
-	mu                 sync.Mutex
-	commandMu          sync.Mutex
-	targetMu           sync.Mutex
+	vibration           *vibrationPlan
+	vibrationResolution VibrationResolution
+	vibrationHistory    []VibrationRecord
+	vibrationRevision   uint64
+	vibrationTail       int64
+	tempo               *tempoPlan
+	tempoRevision       uint64
+	tempoTail           int64
+	tempoOutput         bool
+	linearStartPending  bool
+	stillHold           bool
+	stillHoldPending    bool
+	edgeFrameAccepted   bool
+	edgeHandoffMillis   int64
+	mu                  sync.Mutex
+	commandMu           sync.Mutex
+	targetMu            sync.Mutex
 
 	transport        transport.Transport
 	traces           *diagnostics.TraceRing
@@ -634,6 +636,7 @@ func (e *Engine) beginResume(loopCtx context.Context, reason string, cancel cont
 		e.lastError = err.Error()
 		return 0, 0, err
 	}
+	plan.fitStrokeInterval(e.minimumPointIntervalMillis)
 	plan.PhasePreserved = true
 	e.plan = plan
 	e.vibration = nil
@@ -764,11 +767,10 @@ func (e *Engine) begin(ctx context.Context, loopCtx context.Context, target Moti
 	if err := validateTargetTempo(target, takesTempo(e.transport)); err != nil {
 		return 0, err
 	}
-	settings = normalizeMotionSettings(settings)
 	e.runEpoch++
 	e.generation++
 	e.streamID = fmt.Sprintf("%s-%06d", e.streamIDPrefix, e.generation)
-	e.settings = settings
+	e.settings = normalizeMotionSettings(settings)
 	e.startedAt = e.now()
 	e.nextSampleMillis = 0
 	e.resetStrokeObservationLocked()
@@ -793,7 +795,7 @@ func (e *Engine) begin(ctx context.Context, loopCtx context.Context, target Moti
 	e.cancel = cancel
 	e.runCtx = loopCtx
 	e.done = nil
-	plan := NewMotionPlan(e.planIDLocked(), target, settings, 0, 0, e.startedAt)
+	plan := NewMotionPlan(e.planIDLocked(), target, e.settings, 0, 0, e.startedAt)
 	if err := plan.compilationError(); err != nil {
 		e.runCtx = nil
 		e.cancel = nil
@@ -802,6 +804,7 @@ func (e *Engine) begin(ctx context.Context, loopCtx context.Context, target Moti
 		e.lastError = err.Error()
 		return 0, err
 	}
+	plan.fitStrokeInterval(e.minimumPointIntervalMillis)
 	e.plan = plan
 	e.vibration = nil
 	e.vibrationTail = 0

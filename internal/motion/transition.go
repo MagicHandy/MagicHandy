@@ -132,8 +132,9 @@ func motionPathDirection(plan MotionPlan, transition *planTransition, streamMill
 func motionPathKnotTimes(plan MotionPlan, transition *planTransition, startMillis, endMillis int64) []int64 {
 	if transition != nil && transition.stroke != nil && startMillis < transition.endMillis {
 		times := plan.knotTimesBetween(max(startMillis, transition.endMillis), endMillis)
-		if startMillis < transition.strokeStartMillis {
-			times = append(times, motionPathKnotTimes(transition.previousPlan, transition.previousTransition, startMillis, min(endMillis, transition.strokeStartMillis))...)
+		if startMillis <= transition.strokeStartMillis {
+			// An exact old turn at the start of a splice remains a real reversal.
+			times = append(times, motionPathKnotTimes(transition.previousPlan, transition.previousTransition, startMillis, min(endMillis, transition.strokeStartMillis+1))...)
 		}
 		return times
 	}

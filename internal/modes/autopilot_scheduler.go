@@ -681,6 +681,7 @@ func (m *Manager) NotifyAutopilotSettingsChanged() {
 	now := m.options.Now()
 	m.mu.Lock()
 	m.suspendEdgeLocked("Settings changed. Resume when ready.")
+	m.clearPlanningFailuresLocked()
 	if m.loop.mode != ModeAutopilot || m.user.stopped {
 		m.mu.Unlock()
 		return

@@ -88,7 +88,7 @@ function vibratorModel(ctx: DeviceContext): DeviceModel {
       } : undefined,
       action: suspended ? { label: t("Resume now"), run: () => vibratorResume(ctx), disabled: hostLocked || ctx.stopSequence === undefined } : undefined,
       note: suspended
-        ? t("Your next motion request can resume it. To keep it off, turn off In playback.")
+        ? t("Test leaves playback paused. Choose Resume now before starting a mode, or request motion in chat.")
         : max === 0 ? t("Raise the max to allow vibration.")
           : vibrator?.silent_reason === "below_motor_step" ? t("The max is below this device’s smallest motor step.")
             : effective < max ? t("With these motors' steps, the highest level is {percent}%.", { percent: effective })

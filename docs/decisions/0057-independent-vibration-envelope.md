@@ -1,5 +1,8 @@
 # ADR 0057: Independent vibration in the shared engine
 
+> [ADR 0078](0078-vibration-phrases.md) adds grouped beats, asymmetric
+> timing, a final rest and phase matching to wave and pulse.
+
 > Amended by [ADR 0061](0061-model-controlled-vibration-level.md): envelope values
 > are percentages of the user's Max, not relative drive inside an armed
 > intensity, and `follow` may carry its own range. Advanced changes apply

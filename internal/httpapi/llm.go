@@ -95,6 +95,8 @@ func (s *Server) resolveLLMProvider(ctx context.Context, settings config.LLMSett
 			provider, err = llm.NewManagedLlamaCPPProvider(llm.ManagedLlamaCPPOptions{
 				HTTPProviderOptions: options,
 				RunnerPath:          paths.runner,
+				Backend:             paths.backend,
+				ModelSHA256:         paths.sha256,
 				ModelPath:           paths.model,
 				ContextSize:         settings.LocalContextSize(),
 				ChatTemplateFile:    paths.template,
@@ -480,10 +482,10 @@ func llmRuntimeSettingsChanged(previous, next config.LLMSettings) bool {
 	return llmCacheKey(previous, "") != llmCacheKey(next, "")
 }
 
-type managedProviderPaths struct{ runner, model, template, key string }
+type managedProviderPaths struct{ runner, model, template, key, backend, sha256 string }
 
 func (s *Server) managedProviderPaths(ctx context.Context, settings config.LLMSettings) (managedProviderPaths, error) {
-	var managedRunnerPath, managedModelPath, managedTemplatePath, managedKey string
+	var paths managedProviderPaths
 	if settings.Provider == config.LLMProviderLlamaCPP && settings.LlamaCPPMode == config.LlamaCPPModeManaged {
 		runtimeSnapshot := s.managedLLM.Snapshot()
 		if managedRuntimeBuildInProgress(runtimeSnapshot.Build) {
@@ -504,15 +506,20 @@ func (s *Server) managedProviderPaths(ctx context.Context, settings config.LLMSe
 			// A known or user-chosen template fix replaces the model's own chat
 			// template; the fix is part of the cache key so toggling it restarts
 			// the runner.
-			managedTemplatePath, err = s.models.TemplateFixFile(model.TemplateFix)
+			paths.template, err = s.models.TemplateFixFile(model.TemplateFix)
 			if err != nil {
 				return managedProviderPaths{}, fmt.Errorf("prepare the chat template fix for %q: %w", settings.Model, err)
 			}
 		}
-		managedRunnerPath = runtimeStatus.RunnerPath
-		managedModelPath = model.ModelPath
-		managedKey = strings.Join([]string{runtimeStatus.Commit, runtimeStatus.Backend, managedRunnerPath, model.ID, model.UpdatedAt, managedModelPath, model.TemplateFix}, "\x00")
+		paths.runner = runtimeStatus.RunnerPath
+		paths.model = model.ModelPath
+		paths.sha256 = model.SHA256
+		// Older, still installed servers may predate the pinned draft flags.
+		if runtimeStatus.Current {
+			paths.backend = runtimeStatus.Backend
+		}
+		paths.key = strings.Join([]string{runtimeStatus.Commit, runtimeStatus.Backend, paths.runner, model.ID, model.UpdatedAt, paths.model, model.TemplateFix}, "\x00")
 	}
 
-	return managedProviderPaths{managedRunnerPath, managedModelPath, managedTemplatePath, managedKey}, nil
+	return paths, nil
 }

@@ -348,11 +348,10 @@ func TestAutopilotPerceptualCurationHoldsCosmeticGeometryButPreservesPace(t *tes
 	}
 }
 
-func TestAutopilotHighRateRetriesCosmeticGeometryWithoutChoosingAReplacement(t *testing.T) {
-	provider := &scriptedLLMProvider{responses: []string{
-		`{"intent":"nudge the current wander","motion":{"action":"update","speed_percent":45,"center_percent":50,"span_percent":32,"span_min_percent":20,"span_profile":"wander","variation_percent":45,"segment_seconds":14},"next":"normal","variability":"normal"}`,
-		`{"intent":"a different travel character","motion":{"action":"update","speed_percent":45,"center_percent":45,"span_percent":82,"span_min_percent":24,"span_profile":"contrast","variation_percent":68,"segment_seconds":14},"next":"normal","variability":"restless"}`,
-	}}
+const cosmeticUpdate = `{"intent":"nudge the current wander","motion":{"action":"update","speed_percent":45,"center_percent":50,"span_percent":32,"span_min_percent":20,"span_profile":"wander","variation_percent":45,"segment_seconds":14},"next":"normal","variability":"normal"}`
+
+func highRateDecision(t *testing.T, provider *scriptedLLMProvider) (modes.Decision, error) {
+	t.Helper()
 	server := newTestServerWithRuntime(t, Runtime{LLMProvider: provider})
 	t.Cleanup(server.Close)
 	saveSettings(t, server.store, func(settings config.Settings) config.Settings {
@@ -369,12 +368,40 @@ func TestAutopilotHighRateRetriesCosmeticGeometryWithoutChoosingAReplacement(t *
 	plan := motion.NewMotionPlan("retry-current", motion.MotionTarget{
 		SpeedPercent: 45, Dynamic: &current,
 	}, settings.Motion, 0, 0, time.Unix(0, 0))
-	decision, err := server.autopilotDecide(t.Context(), modes.DecisionInput{
+	return server.autopilotDecide(t.Context(), modes.DecisionInput{
 		Style: config.MotionStyleBalanced, SpeedMinPercent: 1, SpeedMaxPercent: 100,
 		CurrentSpeed: 45, CurrentDynamic: &current, CurrentPerceptual: &plan.Perceptual,
 		MotionMinSeconds: 8, MotionMaxSeconds: 16, MotionChangeLevel: 8,
 		SecondsAtCurrentPhrase: 48, DecisionsAtCurrentPhrase: 3, ConsecutiveHolds: 1,
 	})
+}
+
+func TestAutopilotRetriesNeverStack(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		replies []string
+	}{
+		{"correction leads to cosmetic change", []string{"{", cosmeticUpdate}},
+		{"cosmetic retry is invalid", []string{cosmeticUpdate, "{"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &scriptedLLMProvider{responses: tc.replies}
+			got, err := highRateDecision(t, p)
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if err != nil || !got.Hold || len(p.requests) != 2 {
+				t.Fatalf("decision %+v err=%v calls=%d", got, err, len(p.requests))
+			}
+		})
+	}
+}
+
+func TestAutopilotHighRateRetriesCosmeticGeometryWithoutChoosingAReplacement(t *testing.T) {
+	provider := &scriptedLLMProvider{responses: []string{
+		cosmeticUpdate,
+		`{"intent":"a different travel character","motion":{"action":"update","speed_percent":45,"center_percent":45,"span_percent":82,"span_min_percent":24,"span_profile":"contrast","variation_percent":68,"segment_seconds":14},"next":"normal","variability":"restless"}`,
+	}}
+	decision, err := highRateDecision(t, provider)
 	if err != nil {
 		t.Fatalf("autopilotDecide: %v", err)
 	}

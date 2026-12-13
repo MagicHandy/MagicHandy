@@ -413,6 +413,7 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
           setMessages((m) => m.map((x) => (x.id === assistantId ? { ...x, warning: true } : x)));
         } else if (ev.event === "motion") {
           const motionError = String(ev.data.error ?? "").trim();
+          if (ev.data.settings_only && !motionError) show(t("Playback is still stopped. Only vibration settings were accepted."));
           if (motionError) {
             // A failed acknowledgement leaves physical delivery uncertain.
             const prefix = ev.data.action === "stop" ? t("Device Stop could not be confirmed") : t("Motion command failed");

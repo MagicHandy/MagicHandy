@@ -97,7 +97,12 @@ func motionProbeTimes(
 	if transitionInChunk {
 		for _, at := range transitionBoundaryTimes(transition, chunkStart, chunkEnd) {
 			times = append(times, at)
-			mandatory[at] = struct{}{}
+			// Probe every boundary, but a C2 splice can join mid-stroke.
+			// Pinning such a point one millisecond past the submitted tail can
+			// force an impossible whole-percent step. True turns are pinned above.
+			if transition.stroke == nil || !preservePlanKnots {
+				mandatory[at] = struct{}{}
+			}
 		}
 	}
 	sort.Slice(times, func(left, right int) bool { return times[left] < times[right] })
@@ -195,6 +200,9 @@ func (e *Engine) fitMotionWindowLocked(
 	}
 	referenceSamples := samples
 	if e.minimumPointIntervalMillis > 0 {
+		if hasPreviousAnchor && e.reprobesRoundedTurn(referenceSamples, mandatory) {
+			referenceSamples = append(referenceSamples[:1], referenceSamples[2:]...)
+		}
 		return e.fitImmediateMotionSamples(referenceSamples, positionResolution, hasPreviousAnchor)
 	}
 	positionTolerance := e.generatedPositionTolerance(transitionInChunk)

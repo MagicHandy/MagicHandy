@@ -81,3 +81,26 @@ func TestContinuousSchedulerPublishesFailuresAndClearsOnValidHold(t *testing.T) 
 		t.Fatalf("error/valid holds retargeted the engine %d times", retargets)
 	}
 }
+
+func TestAutopilotCorrectionIsScopedToNextMotion(t *testing.T) {
+	engine := &fakeEngine{}
+	manager := newAutopilotManager(t, engine, &fakeClock{now: time.Unix(0, 0)}, nil, nil)
+	manager.mu.Lock()
+	manager.resetForModeStartLocked(ModeAutopilot)
+	gen := manager.loop.generation
+	manager.mu.Unlock()
+	bad := segmentChoice{failed: true, rejection: PlanningRejection{Reason: "geometry", Correction: "width correction"}}
+	manager.recordPlanningOutcome(bad, gen)
+	if manager.decisionInput(false).MotionFeedback != "" || manager.decisionInput(true).MotionFeedback != "width correction" {
+		t.Fatal("wrong feedback scope")
+	}
+	manager.recordPlanningOutcome(segmentChoice{}, gen)
+	manager.recordPlanningOutcome(bad, gen-1)
+	if manager.decisionInput(true).MotionFeedback != "" {
+		t.Fatal("stale or successful decision kept correction")
+	}
+	manager.rememberChoice(ModeAutopilot, segmentChoice{source: "hold", vibration: &motion.VibrationSpec{Mode: "wave"}})
+	if manager.Status().DecisionSource != "vibration" {
+		t.Fatal("independent edit shown as unchanged")
+	}
+}
