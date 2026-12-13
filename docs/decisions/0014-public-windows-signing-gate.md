@@ -23,7 +23,9 @@ edits and fitted pace, one-end and split relative edits, faster managed Gemma
 replies, and one bounded correction for an invalid Autopilot plan. Validation
 covers the Go and frontend suites, simulated device sessions, queued sampler
 checks, live request sequences with local Gemma and ChatGPT, and a rebuilt
-bundle. No hardware check was added.
+bundle. No hardware check was added. The release builds with Go 1.26.12 and
+`golang.org/x/net` v0.64.0, which fix GO-2026-7049, GO-2026-7051 and
+GO-2026-7052 found by the vulnerability gate.
 
 This amendment admits `1.1.0` to `ReviewedUnsignedPublic` under the same
 publication requirements as 1.0.0. The package shape is unchanged. Windows file

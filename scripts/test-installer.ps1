@@ -2277,12 +2277,14 @@ if ($Device -ne 'cuda' -or -not $ApplyInstallerChoices -or -not $Yes -or -not $A
         @{ Version = $null; Supported = $false },
         @{ Version = '1.26.9'; Supported = $false },
         @{ Version = '1.26.10'; Supported = $false },
-        @{ Version = '1.26.11'; Supported = $true },
+        @{ Version = '1.26.11'; Supported = $false },
+        @{ Version = '1.26.12'; Supported = $true },
         @{ Version = '1.27.0'; Supported = $false },
         @{ Version = '1.27.1'; Supported = $false },
         @{ Version = '1.27.2'; Supported = $false },
         @{ Version = '1.27.3'; Supported = $false },
-        @{ Version = '1.27.4'; Supported = $true },
+        @{ Version = '1.27.4'; Supported = $false },
+        @{ Version = '1.27.5'; Supported = $true },
         @{ Version = '1.28.0'; Supported = $true }
     )) {
         $supported = & $installerSupportModule {

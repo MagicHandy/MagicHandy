@@ -1,5 +1,22 @@
 # Goal Scorecard
 
+## 2026-12-13 — Go 1.26.12 security update
+
+Both columns were built here with `CGO_ENABLED=0`, `-buildvcs=false -trimpath`
+and `-ldflags "-s -w"` from the v1.1.0 release source. Only the toolchain and
+the `golang.org/x` modules differ: Go 1.26.11 with `golang.org/x/net` v0.61.0,
+against Go 1.26.12 with v0.64.0 (and its `crypto`, `sys` and `text` updates).
+These fix GO-2026-7049, GO-2026-7051 and GO-2026-7052, which `govulncheck`
+reported as reachable. Gzip is level 9.
+
+| Measurement | Go 1.26.11 | Go 1.26.12 |
+| --- | ---: | ---: |
+| Stripped executable | 26,316,288 | 26,337,792 (+21,504, 0.08%) |
+| Gzip | 9,938,596 | 9,949,509 (+10,913) |
+
+No dependency is added and the browser bundle is unchanged. No startup or
+RSS change is claimed.
+
 ## 2026-12-13 — Compact Autopilot planning
 
 The [Autopilot follow-up](autopilot-compact-review.md) takes the stripped
