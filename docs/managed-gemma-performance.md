@@ -1,6 +1,6 @@
 # Managed Gemma latency and motion review
 
-12 December 2026 Ã‚Â· Windows amd64 Ã‚Â· RTX 5070 Ti, 16 GB
+12 December 2026 · Windows amd64 · RTX 5070 Ti, 16 GB
 
 ## What changed
 
@@ -13,7 +13,7 @@ the entire prompt, and the model was generating indentation in JSON.
   and a context of at most 32,768 tokens qualify for a 1,024-token physical
   microbatch if free memory covers the catalog footprint plus 1,280 MiB.
   That is 9,680 MiB free for the default Q4_K_M. The margin covers the
-  observed 0.4Ã¢â‚¬â€œ0.7 GiB increase and leaves headroom for other GPU clients.
+  observed 0.4–0.7 GiB increase and leaves headroom for other GPU clients.
   Low, missing, ambiguous or timed-out readings use 512. The probe has a
   one-second deadline and releases the process lock. Older builds, CPU,
   larger contexts and unknown imports stay at 512.
@@ -37,9 +37,10 @@ the entire prompt, and the model was generating indentation in JSON.
   shift shows both deltas in decoder order, upper endpoint first. The
   guidance distinguishes a fresh variation from an exact hold and a
   rebound count from a focus change.
-- [Compact generation](../internal/llm/llama_cpp.go) requires explicit
-  opt-in from that chat path, the managed model's full catalog digest,
-  its standard template, a JSON schema and reasoning off with no budget.
+- [Compact generation](../internal/llm/llama_cpp.go) applies to Simple and
+  Intermediate motion requests on the managed catalog model: chat, Autopilot
+  and VacuGlide tempo. It requires that model's full catalog digest, its
+  standard template, a JSON schema and reasoning off with no budget.
   A negative logit bias on the standalone LF token (107 in this GGUF)
   discourages indentation. Normal spaces and escaped line breaks in
   strings remain available. Other vocabularies and external endpoints

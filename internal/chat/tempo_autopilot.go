@@ -135,6 +135,11 @@ func (s AutopilotService) completeTempoAutopilot(ctx context.Context, request Re
 	if parseErr == nil {
 		return response, ctx.Err()
 	}
+	if s.Capabilities.PreserveConversationText {
+		// Hosted output is held as a cloud outcome, never a local parse error,
+		// whatever the reply looked like.
+		return AutopilotResponse{}, &llm.CloudError{Kind: "incomplete"}
+	}
 	if errors.Is(err, llm.ErrOutputTruncated) || len(raw) > 64<<10 || !json.Valid([]byte(raw)) || !strings.HasPrefix(strings.TrimSpace(raw), "{") {
 		return AutopilotResponse{}, parseErr
 	}

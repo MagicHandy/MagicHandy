@@ -139,6 +139,12 @@ describe("Now playing", () => {
     view.rerender(<NowPlayingCard />);
     expect(screen.getByRole("meter", { name: "Vibration: 15%" })).toBeInTheDocument();
     expect(screen.queryByText("Silent")).not.toBeInTheDocument();
+    // A zero inside the pattern, such as a rest or a trough, is not silence.
+    app.ctx = { intiface: { vibrator: { motors: [{ level_percent: 0 }], silent_reason: "pattern_zero" } } };
+    view.rerender(<NowPlayingCard />);
+    expect(screen.getByRole("meter", { name: "Vibration: 0%" })).toBeInTheDocument();
+    expect(screen.queryByText("Silent")).not.toBeInTheDocument();
+    expect(screen.queryByText("Timeline running at zero vibration")).not.toBeInTheDocument();
   });
 
   it("shows a vibrator without a Handy as vibration, with no drawing or pace", () => {

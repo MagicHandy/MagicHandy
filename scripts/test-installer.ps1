@@ -2296,8 +2296,8 @@ if ($Device -ne 'cuda' -or -not $ApplyInstallerChoices -or -not $Yes -or -not $A
 
     Write-Host 'Checking selected-component plans...'
     $managedPlan = @(Get-MagicHandyProvisionPlan -State $loaded)
-    Assert-PlanContains -Plan $managedPlan -Pattern 'Go 1\.26\.11'
-    Assert-PlanContains -Plan $managedPlan -Pattern 'Go 1\.27 requires 1\.27\.4'
+    Assert-PlanContains -Plan $managedPlan -Pattern 'Go 1\.26\.12'
+    Assert-PlanContains -Plan $managedPlan -Pattern 'Go 1\.27 requires 1\.27\.5'
     Assert-PlanContains -Plan $managedPlan -Pattern 'Apply app UI language English and chat reply language English'
     Assert-PlanContains -Plan $managedPlan -Pattern 'checksum-verify.+managed llama\.cpp \(cuda\)'
     Assert-PlanContains -Plan $managedPlan -Pattern 'Parakeet CPU runner'

@@ -67,7 +67,10 @@ func buildLayeredSchema(limits config.MotionSettings, capabilities Capabilities)
 	} else if !capabilities.usesGroupedLayeredEdits() && !capabilities.IntermediateMotion {
 		// 16K decoders have very little space for a second copy of the schema.
 		// Always revalidate semantically, even on decoders ignoring exclusions.
-		properties["edits"].(map[string]any)["not"] = map[string]any{"required": []string{"geometry", "stroke_width"}, "properties": map[string]any{"geometry": fullTravelSchema()}}
+		// Strict structured outputs reject "not", so only local decoders get it.
+		if capabilities.LocalInference {
+			properties["edits"].(map[string]any)["not"] = map[string]any{"required": []string{"geometry", "stroke_width"}, "properties": map[string]any{"geometry": fullTravelSchema()}}
+		}
 	} else if !capabilities.usesGroupedLayeredEdits() {
 		// The full presets define both widths. Keep the ordinary object for
 		// custom widths, with disjoint alternatives for the compact decoder.

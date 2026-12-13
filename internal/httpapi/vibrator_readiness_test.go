@@ -233,6 +233,25 @@ func TestSoloVibratorLevelZeroBlocksModeWithoutLockingOutChat(t *testing.T) {
 	}
 }
 
+// A spoken check-in can carry motion authority, so it makes no provider call
+// while the only output is muted, just as a motion decision does not.
+func TestSoloVibratorCheckInHoldsWhileMuted(t *testing.T) {
+	s, p := soloPlanningServer(t, `{"reply":"Keeping it going!","edits":{"controls":{"speed_percent":35}}}`)
+	connectVibrator(t, s)
+	saveSettings(t, s.store, func(x config.Settings) config.Settings {
+		x.Autopilot.SpeechMotionAuthority = config.AutopilotSpeechMotionFull
+		return x
+	})
+	v, _ := s.currentVibrator()
+	if err := v.SetModelLevel(0, false); err != nil {
+		t.Fatal(err)
+	}
+	decision, err := s.autopilotDecideSpeech(t.Context(), modes.DecisionInput{CurrentSpeed: 30, SpeedMinPercent: 1, SpeedMaxPercent: 42})
+	if err != nil || !decision.Hold || !decision.Abstain || decision.Say != "" || decision.Segment.Flow != nil || p.callCount() != 0 {
+		t.Fatalf("muted check-in = %+v, %v with %d provider calls", decision, err, p.callCount())
+	}
+}
+
 func TestSoloVibratorMaxZeroClearsRetry(t *testing.T) {
 	s, p := soloPlanningServer(t, `{"edits":{"geometry":"full_slider","stroke_width":{"min_percent":20,"max_percent":80}},"reply":"Invalid."}`)
 	connectVibrator(t, s)

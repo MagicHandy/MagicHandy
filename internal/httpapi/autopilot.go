@@ -114,6 +114,11 @@ func withNextCheck(decision modes.Decision, response chat.AutopilotResponse) mod
 // motion capability is reduced by the saved speech authority before prompt
 // composition and again by the strict parser.
 func (s *Server) autopilotDecideSpeech(ctx context.Context, input modes.DecisionInput) (modes.Decision, error) {
+	// Like a motion decision, a check-in makes no provider call while the only
+	// output is muted or unavailable: its reply can carry motion authority.
+	if current, _ := s.store.Snapshot(); s.soloVibratorBlock(current.Device) != "" {
+		return modes.Decision{Hold: true, Abstain: true, Next: modes.TimingLater}, nil
+	}
 	response, err := s.autopilotModelTurn(ctx, input, chat.AutopilotKindSpeech)
 	if err != nil {
 		return modes.Decision{}, err

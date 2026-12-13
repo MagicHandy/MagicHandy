@@ -10,7 +10,9 @@ func TestLayeredWidthChoices(t *testing.T) {
 	state := MotionContext{MotionMode: MotionModeLayered}
 	_, limits := layeredContextScore(&state)
 	for _, compact := range []bool{false, true} {
-		caps := Capabilities{Motion: true, MotionMode: MotionModeLayered, IntermediateMotion: true, compactAutopilotLayered: compact}
+		// Local decoders get the width alternatives; strict providers get one
+		// list (TestLayeredSchemaStaysStrictForHostedSimpleAndIntermediate).
+		caps := Capabilities{Motion: true, MotionMode: MotionModeLayered, IntermediateMotion: true, LocalInference: true, compactAutopilotLayered: compact}
 		var schema struct {
 			Properties struct {
 				Edits struct{ OneOf, AnyOf []json.RawMessage }

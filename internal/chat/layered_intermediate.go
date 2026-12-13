@@ -220,7 +220,7 @@ func intermediateLayeredScoreContext(score motion.FlowSpec) map[string]any {
 
 // Convert the local grammar only. Hosted operations and their strict nullable
 // schema stay unchanged. Only disjoint partial fields can be merged.
-func groupedLayeredSchema(schema json.RawMessage, compact bool) json.RawMessage {
+func groupedLayeredSchema(schema json.RawMessage, compact, local bool) json.RawMessage {
 	var root map[string]any
 	if json.Unmarshal(schema, &root) != nil {
 		return schema
@@ -248,6 +248,10 @@ func groupedLayeredSchema(schema json.RawMessage, compact bool) json.RawMessage 
 	// Constrain the entire array. Restricting a single item would still
 	// allow a second group to contradict a full-travel preset.
 	custom := slices.DeleteFunc(slices.Clone(geometries), fullTravelGeometry)
+	// Strict structured outputs reject array unions and exclusions, so other
+	// providers get one list with every geometry. The semantic validator still
+	// rejects a full-travel preset combined with stroke widths.
+	allNames := compact || !local
 	groups := func(fixed bool) map[string]any {
 		choices := []any{}
 		for _, name := range intermediateLayeredGroups {
@@ -257,7 +261,7 @@ func groupedLayeredSchema(schema json.RawMessage, compact bool) json.RawMessage 
 			}
 			if name == "geometry" {
 				names := []string{"full_slider", "full_band"}
-				if compact {
+				if allNames {
 					names = append(geometries, "full_slider_and_tip", "full_slider_and_base")
 				} else if !fixed {
 					names = append(custom, "full_slider_and_tip", "full_slider_and_base")
@@ -275,6 +279,8 @@ func groupedLayeredSchema(schema json.RawMessage, compact bool) json.RawMessage 
 			map[string]any{"contains": map[string]any{"required": []string{"stroke_width"}}},
 		}}
 		properties["edits"] = edits
+	} else if !local {
+		properties["edits"] = groups(false)
 	} else {
 		properties["edits"] = map[string]any{"type": "array", "anyOf": []any{groups(false), groups(true)}}
 	}

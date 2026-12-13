@@ -127,7 +127,7 @@ compares against the speed before the preceding turn and reports cases with
 no distinct prior speed as unscorable. `end_group` takes `end` (`base` or
 `tip`) and `count`. It requires that many strokes at the named end plus a
 distinct full-span group. `full_reach` and `full_pass` use the compiled
-trajectory. A full reach spans the logical 0â€“100 range inside the saved device
+trajectory. A full reach spans the logical 0–100 range inside the saved device
 window, including a reversed window. Review sampled reversals alongside the
 counted groups.
 
@@ -177,7 +177,7 @@ python scripts/render-motion-atlas.py .scratch/motion-atlas.json .scratch/motion
 
 Omit `-llm` and `--captured` when those optional reports do not exist. Change
 the speed list to the scenario being investigated; the current exporter uses
-Original Handy limits 10â€“43 and rejects speeds outside that comparison range.
+Original Handy limits 10–43 and rejects speeds outside that comparison range.
 Engine tests separately cover all supported Handy models. Dependencies are
 optional review tools only; no Python, plotting library or generated atlas is
 embedded in either app build. Keep generated JSON/PNG/HTML and logs ignored.
@@ -286,8 +286,8 @@ well. See [the Layered review](layered-motion-review-2026-09-05.md).
 For Creative v2, `-catalog=false -creative-v2` exports 135 cases: twelve native
 gesture combinations, including roaming, at 10/45/85 on all three device profiles, plus
 three original Creative realizations at the same speeds/profiles. These are
-review fixtures, not runtime presets. This matrix sets its own 1â€“100 test
-limits; the ordinary catalog comparison remains 10â€“43. For example:
+review fixtures, not runtime presets. This matrix sets its own 1–100 test
+limits; the ordinary catalog comparison remains 10–43. For example:
 
 ```powershell
 go run -tags magichandy_labs ./cmd/motion-atlas -catalog=false -creative-v2 `

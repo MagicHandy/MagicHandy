@@ -22,7 +22,8 @@ object in compact Layered and an empty list in Creative v2. The original
 interactive and autonomous dialects still have separate schemas.
 
 A local planner with an active score can try one complete replacement
-for a recognized width, geometry or rebound conflict. The correction
+for a recognized width, geometry or rebound conflict. VacuGlide's native
+tempo planner keeps its earlier single local repair for any invalid reply. The correction
 uses the same current score and schema. It appends bounded validator
 feedback to the final request, preserves the history admitted on the
 first call, and removes sampling and reasoning for that correction.

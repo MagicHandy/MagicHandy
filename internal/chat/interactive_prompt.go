@@ -244,7 +244,7 @@ func continuousEditSchema(limits config.MotionSettings, capabilities Capabilitie
 	}
 	schema = withRecallSchema(schema, capabilities.MotionMode, len(recallableScores(state)))
 	if capabilities.MotionMode == MotionModeLayered && capabilities.usesGroupedLayeredEdits() {
-		schema = groupedLayeredSchema(schema, capabilities.groupedSimpleLayered)
+		schema = groupedLayeredSchema(schema, capabilities.groupedSimpleLayered, capabilities.LocalInference)
 	}
 	return schema
 }

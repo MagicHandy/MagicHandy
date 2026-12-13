@@ -181,6 +181,33 @@ func TestTempoAutopilotSkipsIneligibleCorrection(t *testing.T) {
 	}
 }
 
+// A hosted tempo reply that fails to parse is a cloud outcome that holds
+// motion, whatever its shape, as it was before local corrections existed.
+func TestHostedTempoAutopilotFailureStaysACloudOutcome(t *testing.T) {
+	const invalid = `{"tempo":null,"next":"unknown"}`
+	for _, tc := range []struct {
+		name, raw string
+		err       error
+	}{
+		{"invalid", invalid, nil},
+		{"truncated", invalid, llm.ErrOutputTruncated},
+		{"prose", "Cannot assist.", nil},
+		{"malformed", "{", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &scriptedProvider{responses: []string{tc.raw}, responseErrors: []error{tc.err}}
+			s := compactPlanningFixture(MotionModeLayered, p)
+			s.MotionContext = tempoTurnContext(true, false)
+			s.Capabilities.PreserveConversationText = true
+			got, err := s.Complete(t.Context(), AutopilotKindMotion, Request{Message: "Plan now."})
+			var outcome *llm.CloudError
+			if !errors.As(err, &outcome) || outcome.Kind != "incomplete" || got.Motion != nil || len(p.requests) != 1 {
+				t.Fatalf("result=%+v err=%v calls=%d", got, err, len(p.requests))
+			}
+		})
+	}
+}
+
 type cancelPlanningProvider struct {
 	scriptedProvider
 	cancel context.CancelFunc

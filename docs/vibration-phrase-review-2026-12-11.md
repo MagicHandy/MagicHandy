@@ -15,7 +15,7 @@ See [ADR 0078](decisions/0078-vibration-phrases.md) for the field contract.
 
 The private reference set contained 19 files matching `*.vib.funscript`
 and 212,417 actions. All timestamps increased within their own files.
-All positions were within 0â€“100. No file was inverted. Analysis ran
+All positions were within 0–100. No file was inverted. Analysis ran
 locally. No filenames, file content or user conversation entered a
 model request or the exported test data.
 

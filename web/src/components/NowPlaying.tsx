@@ -184,10 +184,13 @@ export function useNowPlaying(): NowPlayingView {
     const motors = ctx.intiface?.vibrator?.motors ?? [];
     view.title = targetTitle(target) || t("Vibration");
     view.level = running && motors.length ? Math.round(Math.max(...motors.map((motor) => motor.level_percent ?? 0))) : 0;
-    if (current === "playing" && view.level === 0 && ctx.intiface?.vibrator?.silent_reason) {
+    // A zero inside the playing pattern (a rest, a trough or a turnaround)
+    // is ordinary motion, not silence to report.
+    const silentReason = ctx.intiface?.vibrator?.silent_reason;
+    if (current === "playing" && view.level === 0 && silentReason && silentReason !== "pattern_zero" && silentReason !== "idle") {
       view.stateLabel = t("Silent");
       view.title = t("Timeline running at zero vibration");
-      view.subtitle = vibrationBlockMessage(ctx.intiface.vibrator.silent_reason);
+      view.subtitle = vibrationBlockMessage(silentReason);
     }
     view.honest = t("Last commands sent to Intiface, not measured vibration.");
     view.meterLabel = t("Vibration: {percent}%", { percent: view.level });

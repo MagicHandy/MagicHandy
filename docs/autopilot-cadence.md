@@ -32,7 +32,9 @@ proposals go through the ordinary validator. A correction and a retry
 for a barely perceptible change share a single retry allowance. If the
 decision still fails, the scheduler can use fixed guidance on the next
 eligible decision. Success, an adopted chat target, new settings or a new
-run clear that guidance. See the [compact Autopilot
+run clear that guidance. VacuGlide's native tempo planner keeps its earlier
+single local repair for any invalid reply, check-ins included; hosted tempo
+replies are held as cloud outcomes. See the [compact Autopilot
 review](autopilot-compact-review.md) for model and output coverage.
 The optional traces section of diagnostics includes
 `motion/last-planning-failure.json` even when no motion trace was started.

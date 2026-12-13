@@ -275,8 +275,9 @@ keyboard, reduced-motion, read-only and offline Stop checks.
   deadline misses and cancellations separately. Keep cold starts, first
   turns, warm steady-state, cache misses and long histories separate.
 - **Try one optimization at a time.** Compare compact decoding alone,
-  reusable policy before fresh state, duplicate-score elimination,
-  speculative decoding and the combination. Confirm the current score,
+  reusable policy before fresh state, duplicate-score elimination, the
+  ngram-simple speculative decoder that the 1024 micro-batch already
+  enables (measured by ablation) and the combination. Confirm the current score,
   limits, user history, availability and mode are fresh on every turn.
   Test fully admitted and tight contexts, including the known recall
   misses. Never drop a human constraint to fit optional examples or feedback.
@@ -307,6 +308,49 @@ keyboard, reduced-motion, read-only and offline Stop checks.
   reasoning eligibility. Negative tests include alias collisions, custom
   templates, positive reasoning budgets, escaped newlines, Unicode, hosted
   and external models. Test any new profile independently before opt-in.
+
+### 6. Avenues from the v1.1.0 release review
+
+A full-diff review before v1.1.0 proposed these. None is implemented.
+Each keeps one motion engine, model-owned intent and the saved limits.
+
+- **Split live output state from the reusable prefix.** Vibrator-only and
+  linked Autopilot turns place live output telemetry ahead of the motion
+  context, so the prompt cache misses before the static output guidance.
+  Keep the static rules in the prefix and serialize live telemetry with
+  the motion context. Measure cached tokens and decision latency per output
+  contract. Test that availability and level changes still refresh at once.
+- **Keep Autopilot history immutable.** Planning history rewrites every
+  message's age on each turn, which forces a full prefill of the dialogue.
+  Carry ages in a compact timeline in the final message instead. Measure
+  prompt reuse at 10, 20 and 40 turns of history, and repeat the
+  time-decay and hold/release checks for Simple and Intermediate models.
+- **Decouple speculative decoding from the 1024 micro-batch.** Measure the
+  ngram-simple decoder on the 512 fallback, and detect a 1024 load that
+  silently offloads layers to the CPU instead of failing. Retry at 512 once
+  within the load deadline.
+- **Per-axis Autopilot pins.** Add immediate toggles that lock speed, lock
+  the band, or hold the stroker or the vibrator separately. Pins appear in
+  the motion context, are enforced at the shared validator and stay below
+  saved limits and Stop. Verify zero drift on pinned axes, full variation
+  elsewhere, and a clear state when every axis is pinned.
+- **Saved favorites.** Let a person bookmark the playing Layered, Creative
+  v2 or vibration score by name, then replay it or seed Autopilot with it.
+  Re-validate it against the current limits on every load, and reject any
+  favorite that fails validation.
+
+Deferred findings from the same review, for a follow-up change:
+- Cloud Autopilot errors publish no planning-failure kind, and hosted
+  transport errors are classified before they become cloud outcomes.
+- Interactive repair near a full context fails instead of trimming the
+  oldest history.
+- The managed runner's out-of-memory detection is case-sensitive and reads
+  interleaved stdout and stderr. A stale load can mark a newer runner ready.
+- VacuGlide tempo still repairs check-ins and idle starts.
+- A muted solo vibrator leaves an idle Autopilot rechecking every three
+  seconds. It makes no provider call and clears the failure count.
+- The geometry retry notice names stroke widths for every geometry and
+  rebound conflict.
 
 ## Repeatable test protocol
 
