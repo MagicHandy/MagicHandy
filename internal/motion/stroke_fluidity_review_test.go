@@ -130,6 +130,26 @@ func fluidPath(previous, next MotionPlan, at int64, id string) moveMetric {
 		r.Delay = b.strokeStartMillis - at
 		r.Shoulder = !singleCrestJoin(*b.stroke, b.stroke.position(1)-b.stroke.position(0))
 	}
+	scanHandoff(&r, previous, next, b, at, end)
+	for _, conf := range wireOwners {
+		r.Wire = append(r.Wire, wireTrialFor(conf, previous, requestedTarget, at))
+	}
+	return r
+}
+
+// The sampler owners compared at the queued handoff.
+type wireOwner struct {
+	name          string
+	floor, prefer int64
+	resolution    float64
+	sparse        bool
+}
+
+var wireOwners = []wireOwner{{"cloud", 0, 0, 1, true}, {"ble", 0, 0, 1, false}, {"generic", 50, 50, 0, false}, {"intiface", 110, 180, 0, false}}
+
+// scanHandoff measures the analytic path around the handoff every 2 ms:
+// small turns, reversals, peaks and time spent near a stop.
+func scanHandoff(r *moveMetric, previous, next MotionPlan, b *planTransition, at, end int64) {
 	x := func(t int64) float64 { return sampleMotionPath(next, b, t).PositionPercent }
 	sign := 0
 	lastTurn := 0.
@@ -167,66 +187,60 @@ func fluidPath(previous, next MotionPlan, at int64, id string) moveMetric {
 		}
 	}
 	r.Ratio = r.PeakRate / maxV
-	for _, conf := range []struct {
-		name          string
-		floor, prefer int64
-		resolution    float64
-		sparse        bool
-	}{{"cloud", 0, 0, 1, true}, {"ble", 0, 0, 1, false}, {"generic", 50, 50, 0, false}, {"intiface", 110, 180, 0, false}} {
-		w := wireTrial{Name: conf.name}
-		owner := Engine{settings: config.DefaultSettings().Motion, plan: previous,
-			chunkSize: defaultChunkSize, sampleInterval: defaultSampleInterval, preservePlanKnots: true, maximumChunkPoints: 100, positionResolutionPercent: conf.resolution,
-			minimumPointIntervalMillis: conf.floor, preferredPointIntervalMillis: conf.prefer, preferSparseGeneratedMotion: conf.sparse}
-		owner.settings.HandyModel = previous.timingModel
-		owner.settings.SpeedMinPercent, owner.settings.SpeedMaxPercent = 1, 100
-		owner.plan.fitStrokeInterval(conf.floor)
-		prior := owner.plan
-		// Build the unmodified committed append and derive its actual cutoff.
-		first, err := owner.nextMotionSamplesLocked()
-		for err == nil && owner.nextSampleMillis < at && owner.nextSampleMillis <= 10000 {
-			first, err = owner.nextMotionSamplesLocked()
-		}
-		if err != nil {
-			w.Error = "old: " + err.Error()
-			r.Wire = append(r.Wire, w)
-			continue
-		}
-		anchor := owner.nextSampleMillis
-		updated := prior.Retarget("edit", requestedTarget, owner.settings, anchor, time.Unix(0, 0))
-		owner.installEditLocked(prior, nil, &updated, anchor, anchor-500)
-		stop := anchor + 750
-		if owner.transition != nil {
-			stop = owner.transition.endMillis
-			w.Joined = owner.transition.stroke != nil
-		}
-		w.At, w.End = anchor, stop-anchor
-		for t := anchor - 250; t <= stop+500; t += 10 {
-			w.Path = append(w.Path, [2]float64{float64(t - anchor), sampleMotionPath(updated, owner.transition, t).PositionPercent})
-		}
-		for _, q := range first {
-			val := q.PositionPercent
-			if conf.resolution > 0 {
-				val = quantizedMotionPosition(val, conf.resolution)
-			}
-			w.Points = append(w.Points, [2]float64{float64(q.TimeMillis - anchor), val})
-		}
-		for owner.nextSampleMillis < stop+1000 {
-			chunk, err := owner.nextMotionSamplesLocked()
-			if err != nil {
-				w.Error = err.Error()
-				break
-			}
-			for _, q := range chunk {
-				val := q.PositionPercent
-				if conf.resolution > 0 {
-					val = quantizedMotionPosition(val, conf.resolution)
-				}
-				w.Points = append(w.Points, [2]float64{float64(q.TimeMillis - anchor), val})
-			}
-		}
-		r.Wire = append(r.Wire, w)
+}
+
+// wireTrialFor queues the same edit against one sampler owner, starting from
+// that owner's own committed append boundary.
+func wireTrialFor(conf wireOwner, previous MotionPlan, requestedTarget MotionTarget, at int64) wireTrial {
+	w := wireTrial{Name: conf.name}
+	owner := Engine{settings: config.DefaultSettings().Motion, plan: previous,
+		chunkSize: defaultChunkSize, sampleInterval: defaultSampleInterval, preservePlanKnots: true, maximumChunkPoints: 100, positionResolutionPercent: conf.resolution,
+		minimumPointIntervalMillis: conf.floor, preferredPointIntervalMillis: conf.prefer, preferSparseGeneratedMotion: conf.sparse}
+	owner.settings.HandyModel = previous.timingModel
+	owner.settings.SpeedMinPercent, owner.settings.SpeedMaxPercent = 1, 100
+	owner.plan.fitStrokeInterval(conf.floor)
+	prior := owner.plan
+	// Build the unmodified committed append and derive its actual cutoff.
+	first, err := owner.nextMotionSamplesLocked()
+	for err == nil && owner.nextSampleMillis < at && owner.nextSampleMillis <= 10000 {
+		first, err = owner.nextMotionSamplesLocked()
 	}
-	return r
+	if err != nil {
+		w.Error = "old: " + err.Error()
+		return w
+	}
+	anchor := owner.nextSampleMillis
+	updated := prior.Retarget("edit", requestedTarget, owner.settings, anchor, time.Unix(0, 0))
+	owner.installEditLocked(prior, nil, &updated, anchor, anchor-500)
+	stop := anchor + 750
+	if owner.transition != nil {
+		stop = owner.transition.endMillis
+		w.Joined = owner.transition.stroke != nil
+	}
+	w.At, w.End = anchor, stop-anchor
+	for t := anchor - 250; t <= stop+500; t += 10 {
+		w.Path = append(w.Path, [2]float64{float64(t - anchor), sampleMotionPath(updated, owner.transition, t).PositionPercent})
+	}
+	appendWirePoints(&w, first, anchor, conf.resolution)
+	for owner.nextSampleMillis < stop+1000 {
+		chunk, err := owner.nextMotionSamplesLocked()
+		if err != nil {
+			w.Error = err.Error()
+			break
+		}
+		appendWirePoints(&w, chunk, anchor, conf.resolution)
+	}
+	return w
+}
+
+func appendWirePoints(w *wireTrial, samples []MotionSample, anchor int64, resolution float64) {
+	for _, q := range samples {
+		val := q.PositionPercent
+		if resolution > 0 {
+			val = quantizedMotionPosition(val, resolution)
+		}
+		w.Points = append(w.Points, [2]float64{float64(q.TimeMillis - anchor), val})
+	}
 }
 
 // TestStrokerMatrix exports commanded estimates and in-memory sampler points.
@@ -236,7 +250,7 @@ func TestStrokerMatrix(t *testing.T) {
 	if root == "" {
 		t.Skip("set MAGICHANDY_STROKER_REVIEW_DIR to export an inert review")
 	}
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	if err := os.MkdirAll(root, 0o700); err != nil { // #nosec G703 -- explicit local evaluation output
 		t.Fatal(err)
 	}
 	settings := config.DefaultSettings().Motion
@@ -295,7 +309,7 @@ func TestStrokerMatrix(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(root, name+".json"), b, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, name+".json"), b, 0o600); err != nil { // #nosec G703 -- explicit local evaluation output
 			t.Fatal(err)
 		}
 	}
