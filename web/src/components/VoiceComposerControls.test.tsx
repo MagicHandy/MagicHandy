@@ -631,4 +631,98 @@ describe("VoiceComposerControls", () => {
     expect(onTranscript).toHaveBeenCalledOnce();
     expect(track.stop).not.toHaveBeenCalled();
   });
+
+  it("pauses browser DSP automatically when NVIDIA Broadcast is detected and persists mic processing mode", async () => {
+    let settings: MediaTrackSettings = { echoCancellation: true, autoGainControl: true, noiseSuppression: true, deviceId: "nv-1" };
+    const applyConstraints = vi.fn().mockImplementation(async (next: MediaTrackConstraints) => {
+      settings = { ...settings, echoCancellation: Boolean(next.echoCancellation), autoGainControl: Boolean(next.autoGainControl), noiseSuppression: Boolean(next.noiseSuppression) };
+    });
+    const nvTrack = Object.assign(new FakeTrack(), {
+      label: "Microphone (NVIDIA Broadcast)",
+      applyConstraints,
+      getSettings: () => settings,
+    });
+    getUserMedia.mockResolvedValueOnce({ getAudioTracks: () => [nvTrack], getTracks: () => [nvTrack] });
+
+    renderControls(vi.fn(), { ...preferences, input_audio_processing: "auto" });
+    fireEvent.click(screen.getByRole("button", { name: /start hands-free/i }));
+    await screen.findByRole("button", { name: /stop hands-free/i });
+
+    expect(applyConstraints).toHaveBeenCalledWith({
+      echoCancellation: false,
+      autoGainControl: false,
+      noiseSuppression: false,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /stop hands-free/i }));
+    await screen.findByRole("button", { name: /start hands-free/i });
+
+    fireEvent.click(screen.getByRole("button", { name: /open voice input menu/i }));
+    const processing = screen.getByRole("combobox", { name: /mic processing/i });
+    expect(processing).toHaveValue("auto");
+    fireEvent.change(processing, { target: { value: "raw" } });
+    await waitFor(() => expect(saveVoiceInputPreferences).toHaveBeenCalledWith({ input_audio_processing: "raw" }));
+    // When bypassed, the misleading Noise suppression checkbox is replaced by an honest status hint.
+    expect(screen.queryByRole("checkbox", { name: /noise suppression/i })).toBeNull();
+    expect(
+      screen.getByText(/browser filtering will be disabled when recording starts/i),
+    ).toHaveAttribute("role", "status");
+  });
+
+  it("reopens microphone once when Chromium applyConstraints resolves without disabling DSP", async () => {
+    const firstTrack = Object.assign(new FakeTrack(), {
+      label: "Microphone (NVIDIA Broadcast)",
+      applyConstraints: vi.fn().mockResolvedValue(undefined),
+      getSettings: () => ({ echoCancellation: true, autoGainControl: true, noiseSuppression: true, deviceId: "nv-42" }),
+    });
+    const reopenedTrack = Object.assign(new FakeTrack(), {
+      label: "Microphone (NVIDIA Broadcast)",
+      applyConstraints: vi.fn().mockResolvedValue(undefined),
+      getSettings: () => ({ echoCancellation: false, autoGainControl: false, noiseSuppression: false, deviceId: "nv-42" }),
+    });
+    getUserMedia
+      .mockResolvedValueOnce({ getAudioTracks: () => [firstTrack], getTracks: () => [firstTrack] })
+      .mockResolvedValueOnce({ getAudioTracks: () => [reopenedTrack], getTracks: () => [reopenedTrack] });
+
+    renderControls(vi.fn(), { ...preferences, input_audio_processing: "auto" });
+    fireEvent.click(screen.getByRole("button", { name: /start hands-free/i }));
+    await screen.findByRole("button", { name: /stop hands-free/i });
+
+    expect(firstTrack.stop).toHaveBeenCalledOnce();
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(getUserMedia).toHaveBeenNthCalledWith(2, {
+      audio: {
+        deviceId: { exact: "nv-42" },
+        echoCancellation: { exact: false },
+        autoGainControl: { exact: false },
+        noiseSuppression: { exact: false },
+      },
+    });
+    expect(reopenedTrack.stop).not.toHaveBeenCalled();
+  });
+
+  it("stops newly acquired microphone stream if Emergency Stop fires during DSP negotiation", async () => {
+    let resolveApply!: () => void;
+    const applyPending = new Promise<void>((resolve) => { resolveApply = resolve; });
+    const nvTrack = Object.assign(new FakeTrack(), {
+      label: "Microphone (NVIDIA Broadcast)",
+      applyConstraints: vi.fn().mockReturnValue(applyPending),
+      getSettings: () => ({ echoCancellation: true, autoGainControl: true, noiseSuppression: true }),
+    });
+    getUserMedia.mockResolvedValueOnce({ getAudioTracks: () => [nvTrack], getTracks: () => [nvTrack] });
+
+    renderControls(vi.fn(), { ...preferences, input_audio_processing: "auto" });
+    fireEvent.click(screen.getByRole("button", { name: /start hands-free/i }));
+    await waitFor(() => expect(nvTrack.applyConstraints).toHaveBeenCalledOnce());
+
+    await act(async () => { window.dispatchEvent(new Event("magichandy:emergency-stop")); });
+    expect(nvTrack.stop).toHaveBeenCalled();
+
+    await act(async () => {
+      resolveApply();
+      await Promise.resolve();
+    });
+    expect(openPCM).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /start hands-free/i })).toBeEnabled();
+  });
 });

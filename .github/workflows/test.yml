@@ -163,6 +163,24 @@ jobs:
       - name: CGO-free release build
         run: CGO_ENABLED=0 go build ./cmd/magichandy
 
+  windows-stt:
+    name: Windows managed speech integration
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test managed speech and setup on Windows
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = '0'
+          go test -count=1 -timeout 5m ./internal/httpapi -run 'ASR|Speech|SetupInstallPlan|ParakeetRepair'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -count=1 -timeout 5m ./internal/voice/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   depguard-fixture:
     name: Depguard rejection (${{ matrix.os }})
     strategy:

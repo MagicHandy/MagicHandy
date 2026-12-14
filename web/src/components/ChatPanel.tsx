@@ -579,6 +579,7 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
                 input_sensitivity: voiceSettings?.input_sensitivity ?? 55,
                 input_silence_ms: voiceSettings?.input_silence_ms ?? 900,
                 input_noise_suppression: voiceSettings?.input_noise_suppression ?? true,
+                input_audio_processing: voiceSettings?.input_audio_processing ?? "auto",
               }}
               stopSequence={state?.stop_sequence}
               onActivityChange={setVoiceActive}

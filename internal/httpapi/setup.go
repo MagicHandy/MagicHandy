@@ -117,6 +117,7 @@ type setupParakeetInstallResult struct {
 	ServerPath string
 	ModelPath  string
 	Enable     bool
+	Activate   bool
 }
 
 type setupJob struct {
@@ -127,6 +128,8 @@ type setupJob struct {
 	Module          string         `json:"module"`
 	Device          string         `json:"device"`
 	Status          string         `json:"status"`
+	Phase           string         `json:"phase,omitempty"`
+	UpgradeID       string         `json:"upgrade_id,omitempty"`
 	Message         string         `json:"message"`
 	Output          string         `json:"output,omitempty"`
 	OutputTruncated bool           `json:"output_truncated,omitempty"`
@@ -144,12 +147,16 @@ type setupJobStep struct {
 	Label   string `json:"label"`
 	Status  string `json:"status"`
 	Message string `json:"message,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Device  string `json:"device,omitempty"`
 }
 
 type setupJobState struct {
 	setupJob
-	cancel  context.CancelFunc
-	command *exec.Cmd
+	cancel     context.CancelFunc
+	command    *exec.Cmd
+	committing bool
+	committed  bool
 }
 
 type setupManager struct {
@@ -160,14 +167,23 @@ type setupManager struct {
 	logger               *slog.Logger
 	onInstalled          func(context.Context, setupVoiceInstallResult) error
 	onParakeet           func(context.Context, setupParakeetInstallResult) error
+	onASR                func(context.Context, setupASRInstallResult) error
 	prepareParakeet      func(context.Context) (bool, error)
 	restoreParakeet      func(context.Context) error
+	prepareSpeechASR     func(context.Context) (bool, error)
+	prepareASRUpgrade    func(context.Context, *asrUpgradeSelection) (bool, error)
+	restoreSpeechASR     func(context.Context) error
+	restoreAnyASR        func(context.Context) error
+	checkVulkanLoader    func() bool
 	preflightParakeet    func(string) error
 	downloadParakeet     func(context.Context, string) error
+	downloadSpeechAsset  func(context.Context, string, parakeetDownloadAsset) error
+	extractSpeechRunner  func(string, string) error
 	runParakeetInstaller func(context.Context, string, setupParakeetInstallResult) error
 	downloadModel        func(context.Context, string, llm.CatalogModel) error
 	hardwareMu           sync.Mutex
 	hardwareOnce         sync.Once
+	hardwareFromHost     bool
 	hardware             map[string]any
 
 	mu                sync.Mutex
@@ -206,6 +222,7 @@ func (m *setupManager) HardwareSnapshot() map[string]any {
 		hardware := setupHardwareSnapshot()
 		m.hardwareMu.Lock()
 		m.hardware = hardware
+		m.hardwareFromHost = true
 		m.hardwareMu.Unlock()
 	})
 	m.hardwareMu.Lock()
@@ -213,6 +230,13 @@ func (m *setupManager) HardwareSnapshot() map[string]any {
 	snapshot := make(map[string]any, len(m.hardware))
 	for key, value := range m.hardware {
 		snapshot[key] = value
+	}
+	if m.hardwareFromHost {
+		// Re-probe the system Vulkan loader dynamically so installing a GPU
+		// driver while MagicHandy is open immediately refreshes availability.
+		vulkanOK := detectVulkanLoader()
+		snapshot["vulkan_loader"] = vulkanOK
+		m.hardware["vulkan_loader"] = vulkanOK
 	}
 	return snapshot
 }
@@ -244,14 +268,9 @@ func (m *setupManager) StartVoiceInstall(request setupVoiceInstallRequest) (setu
 	if err != nil {
 		return setupJob{}, err
 	}
-
-	ctx, job, err := m.reserveJob("voice_module", module.ID, normalized.Device, "Voice module installation queued.")
-	if err != nil {
-		return setupJob{}, err
-	}
-	m.wg.Add(1)
-	go m.runVoiceInstall(ctx, job.ID, module, normalized)
-	return job, nil
+	return m.startJob("voice_module", module.ID, normalized.Device, "Voice module installation queued.", func(ctx context.Context, id string) {
+		m.runVoiceInstallBody(ctx, id, module, normalized)
+	})
 }
 
 func (m *setupManager) validateVoiceInstall(request setupVoiceInstallRequest) (setupVoiceModule, setupVoiceInstallRequest, error) {
@@ -313,6 +332,45 @@ func (m *setupManager) reserveJob(kind, module, device, message string) (context
 	return ctx, m.job.setupJob, nil
 }
 
+// startJob atomically reserves a job and registers it with m.wg under m.mu so
+// Close() can never observe wg == 0 while a new job goroutine is starting.
+func (m *setupManager) startJob(
+	kind, module, device, message string,
+	run func(ctx context.Context, id string),
+) (setupJob, error) {
+	id, err := newSetupJobID()
+	if err != nil {
+		return setupJob{}, err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return setupJob{}, errors.New("setup manager is closed")
+	}
+	if m.job != nil && (m.job.Status == setupJobQueued || m.job.Status == setupJobRunning) {
+		m.mu.Unlock()
+		return setupJob{}, errors.New("another setup installation is already running")
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.job = &setupJobState{
+		setupJob: setupJob{
+			ID: id, Kind: kind, Module: module, Device: device,
+			Status: setupJobQueued, Message: message, StartedAt: now, UpdatedAt: now,
+		},
+		cancel: cancel,
+	}
+	job := cloneSetupJob(m.job.setupJob)
+	m.wg.Add(1)
+	m.mu.Unlock()
+
+	go func() {
+		defer m.wg.Done()
+		run(ctx, job.ID)
+	}()
+	return job, nil
+}
+
 func (m *setupManager) Cancel(expectedID ...string) (setupJob, error) {
 	m.mu.Lock()
 	if m.job == nil || (m.job.Status != setupJobQueued && m.job.Status != setupJobRunning) {
@@ -323,6 +381,10 @@ func (m *setupManager) Cancel(expectedID ...string) (setupJob, error) {
 		m.mu.Unlock()
 		return setupJob{}, errors.New("the setup installation changed; refresh before canceling")
 	}
+	if m.job.committing {
+		m.mu.Unlock()
+		return setupJob{}, errors.New("speech model activation has already started")
+	}
 	m.job.cancel()
 	command := m.job.command
 	job := cloneSetupJob(m.job.setupJob)
@@ -331,6 +393,47 @@ func (m *setupManager) Cancel(expectedID ...string) (setupJob, error) {
 		_ = killSetupProcess(command)
 	}
 	return job, nil
+}
+
+func (m *setupManager) beginJobCommit(ctx context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || ctx.Err() != nil {
+		return context.Canceled
+	}
+	if m.job == nil || m.job.ID != id {
+		return context.Canceled
+	}
+	m.job.committing = true
+	return nil
+}
+
+func (m *setupManager) markJobCommitted(id string) {
+	m.mu.Lock()
+	if m.job != nil && m.job.ID == id {
+		m.job.committed = true
+	}
+	m.mu.Unlock()
+}
+
+func (m *setupManager) setJobPhase(id, phase, message string) {
+	m.mu.Lock()
+	if m.job != nil && m.job.ID == id {
+		m.job.Phase = phase
+		if message != "" {
+			m.job.Message = message
+		}
+		m.job.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	m.mu.Unlock()
+}
+
+func (m *setupManager) setJobUpgradeID(id, upgradeID string) {
+	m.mu.Lock()
+	if m.job != nil && m.job.ID == id {
+		m.job.UpgradeID = upgradeID
+	}
+	m.mu.Unlock()
 }
 
 func (m *setupManager) Close() {
@@ -350,13 +453,12 @@ func (m *setupManager) Close() {
 	m.wg.Wait()
 }
 
-func (m *setupManager) runVoiceInstall(
+func (m *setupManager) runVoiceInstallBody(
 	ctx context.Context,
 	id string,
 	module setupVoiceModule,
 	request setupVoiceInstallRequest,
 ) {
-	defer m.wg.Done()
 	err := m.installVoice(ctx, id, module, request)
 	subject := "Voice module"
 	if request.updateFrom != nil {
@@ -473,12 +575,23 @@ func (m *setupManager) updateJobStep(id, stepID, status, message string) {
 }
 
 func (m *setupManager) finishJob(ctx context.Context, id string, err error, subject string) {
+	m.mu.Lock()
+	committed := m.job != nil && m.job.ID == id && m.job.committed
+	m.mu.Unlock()
+
 	switch {
+	case committed && err != nil:
+		safeErr := m.setupReportRedactor()(err.Error())
+		m.logger.Error("setup activation completed with worker load error", "kind", subject, "error", safeErr)
+		m.updateJob(id, setupJobFailed, fmt.Sprintf("%s activated, but speech input did not finish loading: %s", subject, safeErr), "")
+	case committed:
+		m.updateJob(id, setupJobComplete, subject+" installed.", "")
 	case ctx.Err() != nil:
 		m.updateJob(id, setupJobCancelled, subject+" installation cancelled. Partial downloads were kept for resume.", "")
 	case err != nil:
-		m.logger.Error("setup installation failed", "kind", subject, "error", err)
-		m.updateJob(id, setupJobFailed, fmt.Sprintf("%s installation failed: %v", subject, err), "")
+		safeErr := m.setupReportRedactor()(err.Error())
+		m.logger.Error("setup installation failed", "kind", subject, "error", safeErr)
+		m.updateJob(id, setupJobFailed, fmt.Sprintf("%s installation failed: %s", subject, safeErr), "")
 	default:
 		message := subject + " installed."
 		if subject == "Voice module" || subject == "Parakeet" {
@@ -677,6 +790,7 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/setup/preferences", s.handleSetupPreferences)
 	mux.HandleFunc("POST /api/setup/llm/install", s.handleSetupLlamaInstall)
 	mux.HandleFunc("POST /api/setup/parakeet/install", s.handleSetupParakeetInstall)
+	mux.HandleFunc("POST /api/setup/asr/install", s.handleSetupASRInstall)
 	mux.HandleFunc("POST /api/setup/voice/install", s.handleSetupVoiceInstall)
 	mux.HandleFunc("POST /api/setup/install", s.handleSetupInstallPlan)
 	mux.HandleFunc("POST /api/setup/install/retry", s.handleSetupRetry)
@@ -787,21 +901,38 @@ func (s *Server) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 	parakeet := setupParakeet
 	parakeetStatus := inspectParakeetAppModule(settings.Voice.ASRWorkerPath, s.voiceExecutable, status.DataDir)
 	parakeet.Preselected = shouldPreselectParakeet(settings.Voice, parakeetStatus)
+	hardware := s.setup.HardwareSnapshot()
+	vulkanAvailable := true
+	if flag, ok := hardware["vulkan_loader"].(bool); ok {
+		vulkanAvailable = flag
+	}
+	workerReady := true
+	if s.voiceExecutable != "" {
+		workerReady = isRegularFile(resolveWorkerBinary("", s.voiceExecutable, status.DataDir, "voice-parakeet-worker"))
+	}
 	helpers := map[string]bool{
 		"llama":    setupScriptPresent(s.voiceExecutable, "install-llama-runtime.ps1"),
 		"parakeet": setupScriptPresent(s.voiceExecutable, "install-parakeet-module.ps1"),
+		"asr":      runtime.GOOS == "windows" && runtime.GOARCH == "amd64" && vulkanAvailable && workerReady,
 		"voice":    setupScriptPresent(s.voiceExecutable, "install-tts-module.ps1"),
 	}
-	hardware := s.setup.HardwareSnapshot()
+	overrides := setupAssessmentOverrides{
+		ChatMode:    strings.TrimSpace(r.URL.Query().Get("chat_mode")),
+		ChatModelID: strings.TrimSpace(r.URL.Query().Get("chat_model_id")),
+		LocalBackup: strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("local_backup")), "true") || strings.TrimSpace(r.URL.Query().Get("local_backup")) == "1",
+		VoiceModule: strings.TrimSpace(r.URL.Query().Get("voice_module")),
+		VoiceDevice: strings.TrimSpace(r.URL.Query().Get("voice_device")),
+	}
 	parakeetInstalled := voiceModuleFlag(parakeetStatus.RunnerInstalled) && voiceModuleFlag(parakeetStatus.ModelInstalled)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"required":        !settings.UI.SetupCompleted,
 		"data_dir":        status.DataDir,
 		"hardware":        hardware,
-		"assessment":      s.assessSetup(r.Context(), hardware, helpers, status.DataDir, parakeetInstalled),
+		"assessment":      s.assessSetupWithOverrides(r.Context(), hardware, helpers, status.DataDir, parakeetInstalled, overrides),
 		"voice_modules":   setupVoiceModules,
 		"llama_runtime":   setupLlamaRuntime,
 		"parakeet":        parakeet,
+		"asr_models":      localASRModels,
 		"installation":    s.setup.Snapshot(),
 		"scripts_present": helpers["llama"] && helpers["parakeet"] && helpers["voice"],
 		"helpers":         helpers,
@@ -838,7 +969,24 @@ func (s *Server) handleSetupInstallCancel(w http.ResponseWriter, r *http.Request
 	if !s.requireController(w, r) {
 		return
 	}
-	job, err := s.setup.Cancel()
+	var body struct {
+		JobID string `json:"job_id"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	var (
+		job setupJob
+		err error
+	)
+	if id := strings.TrimSpace(body.JobID); id != "" {
+		job, err = s.setup.Cancel(id)
+	} else {
+		job, err = s.setup.Cancel()
+	}
 	if err != nil {
 		writeError(w, http.StatusConflict, err)
 		return

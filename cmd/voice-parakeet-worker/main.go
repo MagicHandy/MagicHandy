@@ -17,16 +17,20 @@ import (
 func main() {
 	baseURL := flag.String("base-url", "", "externally managed OpenAI-compatible ASR server URL")
 	model := flag.String("model", "", "server-side model name (empty uses the server's loaded model)")
-	serverPath := flag.String("server-path", "", "parakeet-server executable to manage locally")
-	serverModel := flag.String("server-model", "", "local GGUF model file for a managed parakeet-server")
-	serverPort := flag.Int("server-port", parakeetworker.DefaultServerPort, "loopback port for a managed parakeet-server")
+	serverEngine := flag.String("server-engine", parakeetworker.ServerEngineParakeet, "managed server dialect: parakeet or speech")
+	serverPath := flag.String("server-path", "", "managed ASR server executable (parakeet-server or speech)")
+	serverModel := flag.String("server-model", "", "local GGUF model file for a managed ASR server")
+	serverVADModel := flag.String("server-vad-model", "", "optional local Silero VAD GGUF for speech.cpp server-side speech gating")
+	serverDevice := flag.String("server-device", "auto", "managed speech.cpp compute device: auto, gpu, or cpu")
+	serverPort := flag.Int("server-port", parakeetworker.DefaultServerPort, "loopback port for a managed ASR server")
+	language := flag.String("language", "", "optional ISO language code hint (empty or auto lets the model decide)")
 	threads, _ := strconv.Atoi(os.Getenv("MAGICHANDY_PARAKEET_THREADS"))
 	serverThreads := flag.Int("server-threads", threads, "managed CPU thread count (0 uses runner defaults)")
 	flag.Parse()
 
-	mode := "external server " + *baseURL
+	mode := "external OpenAI-compatible ASR server"
 	if *serverPath != "" || *serverModel != "" {
-		mode = "managed parakeet-server"
+		mode = "managed " + *serverEngine + " server"
 	}
 	fmt.Fprintf(os.Stderr, "voice-parakeet-worker: started (protocol v%d, %s)\n", voice.ProtocolVersion, mode)
 	if *baseURL == "" && *serverPath == "" && *serverModel == "" {
@@ -34,12 +38,16 @@ func main() {
 	}
 
 	err := parakeetworker.Run(os.Stdin, os.Stdout, parakeetworker.Options{
-		BaseURL:       *baseURL,
-		Model:         *model,
-		ServerPath:    *serverPath,
-		ServerModel:   *serverModel,
-		ServerPort:    *serverPort,
-		ServerThreads: *serverThreads,
+		BaseURL:        *baseURL,
+		Model:          *model,
+		ServerEngine:   *serverEngine,
+		ServerPath:     *serverPath,
+		ServerModel:    *serverModel,
+		ServerVADModel: *serverVADModel,
+		ServerDevice:   *serverDevice,
+		ServerPort:     *serverPort,
+		ServerThreads:  *serverThreads,
+		Language:       *language,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "voice-parakeet-worker: %v\n", err)

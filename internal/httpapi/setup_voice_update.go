@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"strconv"
@@ -22,13 +23,9 @@ func (m *setupManager) StartVoiceUpdate(previous config.VoiceSettings) (setupJob
 		return setupJob{}, err
 	}
 	module.Port = previous.TTSServerPort
-	ctx, job, err := m.reserveJob("tts_update", module.ID, request.Device, "TTS module update queued.")
-	if err != nil {
-		return setupJob{}, err
-	}
-	m.wg.Add(1)
-	go m.runVoiceInstall(ctx, job.ID, module, request)
-	return job, nil
+	return m.startJob("tts_update", module.ID, request.Device, "TTS module update queued.", func(ctx context.Context, id string) {
+		m.runVoiceInstallBody(ctx, id, module, request)
+	})
 }
 
 func voiceInstallArguments(script, dataDir, defaultRoot string, module setupVoiceModule, request setupVoiceInstallRequest) (string, []string, error) {

@@ -161,6 +161,7 @@ type Server struct {
 	voiceExecutable       string
 	voiceDataDir          string
 	voiceModuleUpdates    voiceModuleUpdateCache
+	voiceASRUpgrades      voiceASRUpgradeCache
 	elevenLabs            elevenLabsRuntime
 	credentialSalt        [16]byte
 	credentialSaltOnce    sync.Once
@@ -306,7 +307,7 @@ func (s *Server) openRuntimeDomains(runtime Runtime, settings config.Settings) e
 		return err
 	}
 	s.modes = manager
-	s.configureVoice(settings.Voice, runtime.ExecutablePath, s.store.DataDir())
+	s.configureVoice(settings.Voice, setupLocaleFromSettings(settings), runtime.ExecutablePath, s.store.DataDir())
 	if err := s.openPersistentDomains(settings.Media.LibraryPaths, settings.Chat); err != nil {
 		s.modes.Shutdown()
 		if s.voice != nil {
@@ -412,10 +413,10 @@ func (s *Server) openPersistentDomains(mediaLocations []string, chatSettings con
 	return nil
 }
 
-func (s *Server) configureVoice(settings config.VoiceSettings, executablePath, dataDir string) {
+func (s *Server) configureVoice(settings config.VoiceSettings, locale, executablePath, dataDir string) {
 	s.voiceExecutable = executablePath
 	s.voiceDataDir = dataDir
-	s.voice = newVoiceManager(settings, executablePath, dataDir)
+	s.voice = newVoiceManagerWithLocale(settings, locale, executablePath, dataDir)
 }
 
 func (s *Server) requestLifecycleContext(parent context.Context) (context.Context, context.CancelFunc) {

@@ -1,5 +1,15 @@
 # MagicHandy Go Implementation Plan
 
+Local speech recognition now supports curated `speech.cpp v0.18.0` models with
+bundled Silero VAD (`cohere_transcribe_2_q4` across all 5 app languages and
+`parakeet_v3_q8` for lightweight European setups) alongside the preserved legacy
+`parakeet_managed` path, hardware- and locale-aware Setup auto-selection, an
+updating-user performance/specification budget check with 1-click upgrade/update
+actions in Settings > Voice and NotificationCenter, pure-Go resumable SHA-256
+downloads, and browser microphone DSP bypass with active-sample RMS
+normalization for virtual denoisers such as NVIDIA Broadcast. See
+[ADR 0079](docs/decisions/0079-local-stt-speech-cpp-and-audio-dsp.md).
+
 The [Autopilot optimization and test plan](docs/autopilot-optimization-plan.md)
 tracks the next experiments on effective pace, motor output, planner
 reliability and latency across devices. It includes the current control

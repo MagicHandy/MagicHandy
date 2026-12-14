@@ -262,7 +262,6 @@ func TestSetupInstallPlanTracksStepsAndReturnsIndependentSnapshots(t *testing.T)
 		},
 	}
 	manager.setJobSteps(job.ID, []setupJobStep{tasks[0].step, tasks[1].step})
-	manager.wg.Add(1)
 	manager.runInstallPlan(ctx, job.ID, tasks)
 
 	snapshot := manager.Snapshot()
@@ -296,7 +295,6 @@ func TestSetupInstallPlanDistinguishesFailureFromCancellation(t *testing.T) {
 			run:  func(context.Context, string) error { return errors.New("compiler failed") },
 		}}
 		manager.setJobSteps(job.ID, []setupJobStep{tasks[0].step})
-		manager.wg.Add(1)
 		manager.runInstallPlan(ctx, job.ID, tasks)
 
 		snapshot := manager.Snapshot()
@@ -320,7 +318,6 @@ func TestSetupInstallPlanDistinguishesFailureFromCancellation(t *testing.T) {
 		if _, err := manager.Cancel(); err != nil {
 			t.Fatalf("cancel install plan: %v", err)
 		}
-		manager.wg.Add(1)
 		manager.runInstallPlan(ctx, job.ID, tasks)
 
 		snapshot := manager.Snapshot()

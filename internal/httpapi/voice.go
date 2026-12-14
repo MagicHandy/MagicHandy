@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,16 +42,27 @@ const (
 	maxVoiceRequestBytes     = maxVoiceAudioBase64Bytes + 1024
 )
 
-func newVoiceManager(settings config.VoiceSettings, executablePath, dataDir string) *voice.Manager {
+func newVoiceManagerWithLocale(settings config.VoiceSettings, locale, executablePath, dataDir string) *voice.Manager {
 	manager := voice.NewManager()
-	manager.Configure(voiceManagerConfig(settings, executablePath, dataDir))
+	manager.Configure(voiceManagerConfigWithLocale(settings, locale, executablePath, dataDir))
 	return manager
 }
 
 func voiceManagerConfig(settings config.VoiceSettings, executablePath, dataDir string) voice.Config {
+	return voiceManagerConfigWithLocale(settings, config.LocaleEnglish, executablePath, dataDir)
+}
+
+func voiceManagerConfigWithLocale(settings config.VoiceSettings, locale, executablePath, dataDir string) voice.Config {
 	// Provider credentials travel to the worker process privately via its
 	// environment — never on the command line (visible in process listings)
 	// and never through any status or protocol frame.
+	return voice.Config{
+		TTS: ttsWorkerConfig(settings, executablePath, dataDir),
+		ASR: asrWorkerConfig(settings, locale, executablePath, dataDir),
+	}
+}
+
+func ttsWorkerConfig(settings config.VoiceSettings, executablePath, dataDir string) voice.WorkerConfig {
 	tts := voice.WorkerConfig{Enabled: settings.Enabled && settings.TTSProvider != config.VoiceProviderNone}
 	switch settings.TTSProvider {
 	case config.VoiceTTSProviderElevenLabs:
@@ -78,27 +88,16 @@ func voiceManagerConfig(settings config.VoiceSettings, executablePath, dataDir s
 	case config.VoiceProviderCustom:
 		tts.Command, tts.Args = settings.TTSWorkerPath, settings.TTSWorkerArgs
 	}
+	return tts
+}
 
+func asrWorkerConfig(settings config.VoiceSettings, locale, executablePath, dataDir string) voice.WorkerConfig {
 	asr := voice.WorkerConfig{Enabled: settings.Enabled && settings.ASRProvider != config.VoiceProviderNone}
 	switch settings.ASRProvider {
+	case config.VoiceASRProviderLocal:
+		configureSpeechLocalASR(&asr, settings, locale, executablePath, dataDir)
 	case config.VoiceASRProviderParakeet:
-		serverPath, modelPath := settings.ParakeetServerPath, settings.ParakeetModelPath
-		if settings.ParakeetSource == config.ParakeetSourceApp {
-			serverPath, modelPath = parakeetAppPaths(dataDir)
-			if !isRegularFile(serverPath) || !isRegularFile(modelPath) {
-				break
-			}
-		}
-		command := resolveWorkerBinary(settings.ASRWorkerPath, executablePath, dataDir, "voice-parakeet-worker")
-		if command != "" && serverPath != "" && modelPath != "" {
-			asr.Command = command
-			// A hint keeps older worker binaries compatible. Only tune the
-			// pinned CPU runner, leaving custom and GPU builds untouched.
-			if settings.ParakeetSource == config.ParakeetSourceApp && runtime.GOMAXPROCS(0) >= 24 {
-				asr.Env = map[string]string{"MAGICHANDY_PARAKEET_THREADS": "12"}
-			}
-			asr.Args = []string{"-server-path", serverPath, "-server-model", modelPath, "-server-port", strconv.Itoa(settings.ParakeetServerPort)}
-		}
+		configureParakeetASR(&asr, settings, executablePath, dataDir)
 	case config.VoiceASRProviderOpenAICompat:
 		asr.Command = resolveWorkerBinary(settings.ASRWorkerPath, executablePath, dataDir, "voice-parakeet-worker")
 		asr.Args = []string{"-base-url", settings.ASRBaseURL}
@@ -108,7 +107,28 @@ func voiceManagerConfig(settings config.VoiceSettings, executablePath, dataDir s
 	case config.VoiceProviderCustom:
 		asr.Command, asr.Args = settings.ASRWorkerPath, settings.ASRWorkerArgs
 	}
-	return voice.Config{TTS: tts, ASR: asr}
+	return asr
+}
+
+func configureParakeetASR(asr *voice.WorkerConfig, settings config.VoiceSettings, executablePath, dataDir string) {
+	serverPath, modelPath := settings.ParakeetServerPath, settings.ParakeetModelPath
+	if settings.ParakeetSource == config.ParakeetSourceApp {
+		serverPath, modelPath = parakeetAppPaths(dataDir)
+		if !isRegularFile(serverPath) || !isRegularFile(modelPath) {
+			return
+		}
+	}
+	command := resolveWorkerBinary(settings.ASRWorkerPath, executablePath, dataDir, "voice-parakeet-worker")
+	if command == "" || serverPath == "" || modelPath == "" {
+		return
+	}
+	asr.Command = command
+	// A hint keeps older worker binaries compatible. Only tune the
+	// pinned CPU runner, leaving custom and GPU builds untouched.
+	if settings.ParakeetSource == config.ParakeetSourceApp && runtime.GOMAXPROCS(0) >= 24 {
+		asr.Env = map[string]string{"MAGICHANDY_PARAKEET_THREADS": "12"}
+	}
+	asr.Args = []string{"-server-path", serverPath, "-server-model", modelPath, "-server-port", strconv.Itoa(settings.ParakeetServerPort)}
 }
 
 // elevenLabsDeliveryArgs passes only the delivery settings the person set;
@@ -617,17 +637,19 @@ func isRegularFileWithoutLinks(root, path string) bool {
 }
 
 type voiceModuleStatus struct {
-	State            string             `json:"state"`
-	Installed        bool               `json:"installed"`
-	WorkerInstalled  bool               `json:"worker_installed"`
-	RuntimeInstalled bool               `json:"runtime_installed"`
-	RunnerInstalled  *bool              `json:"runner_installed,omitempty"`
-	ModelInstalled   *bool              `json:"model_installed,omitempty"`
-	ResumablePartial *bool              `json:"resumable_partial,omitempty"`
-	PartialBytes     int64              `json:"partial_bytes,omitempty"`
-	RuntimeBackend   string             `json:"runtime_backend,omitempty"`
-	Message          string             `json:"message"`
-	Update           *voiceModuleUpdate `json:"update,omitempty"`
+	State            string                          `json:"state"`
+	Installed        bool                            `json:"installed"`
+	WorkerInstalled  bool                            `json:"worker_installed"`
+	RuntimeInstalled bool                            `json:"runtime_installed"`
+	RunnerInstalled  *bool                           `json:"runner_installed,omitempty"`
+	ModelInstalled   *bool                           `json:"model_installed,omitempty"`
+	ResumablePartial *bool                           `json:"resumable_partial,omitempty"`
+	PartialBytes     int64                           `json:"partial_bytes,omitempty"`
+	RuntimeBackend   string                          `json:"runtime_backend,omitempty"`
+	Message          string                          `json:"message"`
+	Update           *voiceModuleUpdate              `json:"update,omitempty"`
+	Upgrade          *voiceASRUpgrade                `json:"upgrade,omitempty"`
+	Models           map[string]voiceSubmoduleStatus `json:"models,omitempty"`
 }
 
 func inspectParakeetAppModule(workerOverride, executablePath, dataDir string) voiceModuleStatus {
@@ -784,6 +806,8 @@ func (s *Server) voiceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/voice/input-preferences", s.handleVoiceInputPreferences)
 	mux.HandleFunc("POST /api/voice/module/update", s.handleTTSModuleUpdate)
 	mux.HandleFunc("DELETE /api/voice/module/update", s.handleTTSModuleUpdateCancel)
+	mux.HandleFunc("POST /api/voice/asr/upgrade", s.handleASRModelUpgrade)
+	mux.HandleFunc("DELETE /api/voice/asr/upgrade", s.handleASRModelUpgradeCancel)
 	s.elevenLabsRoutes(mux)
 }
 
@@ -792,8 +816,13 @@ func (s *Server) voiceRoutes(mux *http.ServeMux) {
 func (s *Server) voiceState() map[string]any {
 	settings, _ := s.store.Snapshot()
 	status := s.voice.Status()
+	speechLocal := inspectSpeechASRModule(settings.Voice.ASRWorkerPath, s.voiceExecutable, s.voiceDataDir, settings.Voice.ASRLocalModel, settings.Voice.ASRDevice)
+	if upgrade := s.asrModelUpgrade(settings, false); upgrade.Checked || upgrade.Job != nil {
+		speechLocal.Upgrade = &upgrade
+	}
 	modules := map[string]any{
-		"parakeet": inspectParakeetAppModule(settings.Voice.ASRWorkerPath, s.voiceExecutable, s.voiceDataDir),
+		"parakeet":     inspectParakeetAppModule(settings.Voice.ASRWorkerPath, s.voiceExecutable, s.voiceDataDir),
+		"speech_local": speechLocal,
 	}
 	if settings.Voice.TTSProvider == config.VoiceTTSProviderFasterQwen ||
 		settings.Voice.TTSProvider == config.VoiceTTSProviderChatterbox {
@@ -1238,24 +1267,6 @@ func (s *Server) handleVoiceRequestPlayed(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"acknowledged": acknowledged})
 }
 
-// applyVoiceSettingsTransition reconfigures workers after a settings save and
-// restores every role whose persisted policy says it should be ready. Common
-// Qwen seed/tone edits ride each speech request, so they do not churn the
-// process or discard its loaded model and reference cache.
-func (s *Server) applyVoiceSettingsTransition(previous, next config.Settings) {
-	previousConfig := voiceManagerConfig(previous.Voice, s.voiceExecutable, s.voiceDataDir)
-	nextConfig := voiceManagerConfig(next.Voice, s.voiceExecutable, s.voiceDataDir)
-	previousRoles := voiceAutoloadRoles(previous.Voice)
-	nextRoles := voiceAutoloadRoles(next.Voice)
-	if previousConfig.Equal(nextConfig) && slices.Equal(previousRoles, nextRoles) {
-		return
-	}
-
-	s.stopVoiceAutoload()
-	s.voice.Configure(nextConfig)
-	s.startVoiceAutoload(next.Voice)
-}
-
 func (s *Server) handleVoicePreferences(w http.ResponseWriter, r *http.Request) {
 	if !s.requireController(w, r) {
 		return
@@ -1267,18 +1278,16 @@ func (s *Server) handleVoicePreferences(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	previous, saved, err := s.store.UpdateContext(r.Context(), func(settings config.Settings) (config.Settings, error) {
+	// Route through updateSettingsAndRuntime so voice transitions serialize
+	// cleanly with settings saves and standalone asset downloads.
+	_, _, saveErr, _ := s.updateSettingsAndRuntime(r.Context(), func(settings config.Settings) (config.Settings, error) {
 		settings.Voice.SpeakReplies = body.SpeakReplies
 		return settings, nil
 	})
-	if err != nil {
+	if saveErr != nil {
 		writeError(w, http.StatusInternalServerError, errors.New("voice preference could not be saved"))
 		return
 	}
-	// Speaking replies needs a running speech worker. Turning it on from Chat
-	// must start and load the worker the same way saving Settings does;
-	// otherwise every reply is dropped with "tts worker is not running".
-	s.applyVoiceSettingsTransition(previous, saved)
 	writeJSON(w, http.StatusOK, map[string]any{"speak_replies": body.SpeakReplies})
 }
 
@@ -1287,10 +1296,11 @@ type voiceInputPreferencesPatch struct {
 	Sensitivity      *int    `json:"input_sensitivity"`
 	SilenceMillis    *int    `json:"input_silence_ms"`
 	NoiseSuppression *bool   `json:"input_noise_suppression"`
+	AudioProcessing  *string `json:"input_audio_processing"`
 }
 
 func (p voiceInputPreferencesPatch) validate() error {
-	if p.Mode == nil && p.Sensitivity == nil && p.SilenceMillis == nil && p.NoiseSuppression == nil {
+	if p.Mode == nil && p.Sensitivity == nil && p.SilenceMillis == nil && p.NoiseSuppression == nil && p.AudioProcessing == nil {
 		return errors.New("at least one voice input preference is required")
 	}
 	if p.Mode != nil && *p.Mode != config.VoiceInputModeHandsFree && *p.Mode != config.VoiceInputModeHold {
@@ -1301,6 +1311,13 @@ func (p voiceInputPreferencesPatch) validate() error {
 	}
 	if p.SilenceMillis != nil && (*p.SilenceMillis < 300 || *p.SilenceMillis > 3000) {
 		return errors.New("voice input silence delay must be between 300 and 3000 milliseconds")
+	}
+	if p.AudioProcessing != nil {
+		switch *p.AudioProcessing {
+		case config.VoiceInputProcessingAuto, config.VoiceInputProcessingBrowser, config.VoiceInputProcessingRaw:
+		default:
+			return errors.New("voice input audio processing must be auto, browser, or raw")
+		}
 	}
 	return nil
 }
@@ -1317,6 +1334,9 @@ func (p voiceInputPreferencesPatch) apply(settings *config.Settings) {
 	}
 	if p.NoiseSuppression != nil {
 		settings.Voice.InputNoiseSuppress = *p.NoiseSuppression
+	}
+	if p.AudioProcessing != nil {
+		settings.Voice.InputAudioProcessing = *p.AudioProcessing
 	}
 }
 
@@ -1346,5 +1366,6 @@ func (s *Server) handleVoiceInputPreferences(w http.ResponseWriter, r *http.Requ
 		"input_sensitivity":       saved.Voice.InputSensitivity,
 		"input_silence_ms":        saved.Voice.InputSilenceMillis,
 		"input_noise_suppression": saved.Voice.InputNoiseSuppress,
+		"input_audio_processing":  saved.Voice.InputAudioProcessing,
 	})
 }

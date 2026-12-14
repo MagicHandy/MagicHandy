@@ -50,11 +50,31 @@ func openAudio(request protocol.Request) (io.ReadCloser, int64, error) {
 	return file, info.Size(), nil
 }
 
+type multipartFields struct {
+	model            string
+	language         string
+	chunkingStrategy string
+}
+
 func multipartAudio(audio io.Reader, size int64, format, model string) (io.Reader, string, int64, error) {
+	return multipartAudioWithFields(audio, size, format, multipartFields{model: model})
+}
+
+func multipartAudioWithFields(audio io.Reader, size int64, format string, fields multipartFields) (io.Reader, string, int64, error) {
 	var header bytes.Buffer
 	form := multipart.NewWriter(&header)
-	if model != "" {
-		if err := form.WriteField("model", model); err != nil {
+	if fields.model != "" {
+		if err := form.WriteField("model", fields.model); err != nil {
+			return nil, "", 0, err
+		}
+	}
+	if fields.language != "" {
+		if err := form.WriteField("language", fields.language); err != nil {
+			return nil, "", 0, err
+		}
+	}
+	if fields.chunkingStrategy != "" {
+		if err := form.WriteField("chunking_strategy", fields.chunkingStrategy); err != nil {
 			return nil, "", 0, err
 		}
 	}

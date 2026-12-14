@@ -3,6 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { MicrophoneIcon } from "../shell/icons";
 import { encodePCM16WAV, recordingToWAV } from "../util/recording";
+import {
+  isExternalDenoiserMic,
+  negotiateMicrophoneDSP,
+  normalizeAudioProcessing,
+  resolveMicrophoneConstraints,
+  type MicrophoneDSPVerification,
+  type VoiceInputAudioProcessing,
+} from "../util/mic-dsp";
 import { HandsFreeInput, prepareDetector } from "../util/hands-free";
 import { VoiceSegmentQueue, type VoiceSegment } from "../util/voice-queue";
 import { hasSpeechPlayback } from "../util/audio";
@@ -21,6 +29,7 @@ export interface VoiceInputPreferences {
   input_sensitivity: number;
   input_silence_ms: number;
   input_noise_suppression: boolean;
+  input_audio_processing?: VoiceInputAudioProcessing | string;
 }
 
 interface VoiceComposerControlsProps {
@@ -76,6 +85,9 @@ export function VoiceComposerControls({
   const [sensitivity, setSensitivity] = useState(preferences.input_sensitivity);
   const [silenceMillis, setSilenceMillis] = useState(preferences.input_silence_ms);
   const [noiseSuppression, setNoiseSuppression] = useState(preferences.input_noise_suppression);
+  const [audioProcessing, setAudioProcessing] = useState<VoiceInputAudioProcessing>(normalizeAudioProcessing(preferences.input_audio_processing));
+  const [detectedDenoiser, setDetectedDenoiser] = useState("");
+  const [dspVerification, setDspVerification] = useState<MicrophoneDSPVerification>("pending");
   const [savingPreferences, setSavingPreferences] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [selectedDevice, setSelectedDevice] = useState("default");
@@ -134,6 +146,7 @@ export function VoiceComposerControls({
     preferences.input_sensitivity,
     preferences.input_silence_ms,
     preferences.input_noise_suppression,
+    preferences.input_audio_processing,
   ]);
 
   useEffect(() => {
@@ -147,8 +160,13 @@ export function VoiceComposerControls({
     setMode(normalizeMode(next.input_mode));
     setSensitivity(next.input_sensitivity);
     setSilenceMillis(next.input_silence_ms);
-    if (next.input_noise_suppression !== noiseSuppression) releaseMicrophone();
+    const nextProcessing = normalizeAudioProcessing(next.input_audio_processing);
+    if (next.input_noise_suppression !== noiseSuppression || nextProcessing !== audioProcessing) {
+      releaseMicrophone();
+      setDspVerification("pending");
+    }
     setNoiseSuppression(next.input_noise_suppression);
+    setAudioProcessing(nextProcessing);
   }
 
   useEffect(() => {
@@ -202,6 +220,11 @@ export function VoiceComposerControls({
         label: device.label || t("Microphone {index}", { index: index + 1 }),
       })));
       const selected = selectedDeviceRef.current;
+      const liveTrackLabel = microphoneStream.current?.getAudioTracks().find((track) => track.readyState === "live")?.label;
+      const activeInput = devices.find((device) => device.deviceId === selected) ?? devices[0];
+      if (mounted.current && !liveTrackLabel && activeInput?.label) {
+        setDetectedDenoiser(isExternalDenoiserMic(activeInput.label) ? activeInput.label : "");
+      }
       if (selected !== "default" && !devices.some((device) => device.deviceId === selected)) {
         abortCapture();
         setSelectedDevice("default");
@@ -220,18 +243,50 @@ export function VoiceComposerControls({
     }
 
     try {
-      const audio: MediaTrackConstraints = {
-        echoCancellation: true,
-        autoGainControl: true,
+      const knownLabel = audioInputs.find((entry) => entry.deviceId === selectedDevice)?.label;
+      const resolved = resolveMicrophoneConstraints({
+        processing: audioProcessing,
         noiseSuppression,
-        ...(selectedDevice === "default" ? {} : { deviceId: { exact: selectedDevice } }),
-      };
-      const stream = await navigator.mediaDevices.getUserMedia({ audio });
+        deviceId: selectedDevice,
+        deviceLabel: knownLabel,
+      });
+      const initialStream = await navigator.mediaDevices.getUserMedia({ audio: resolved.audio });
       if (!mounted.current || !wantsCapture.current || session !== captureSession.current) {
-        stream.getTracks().forEach((track) => track.stop());
+        initialStream.getTracks().forEach((track) => track.stop());
         return null;
       }
-      microphoneStream.current = stream;
+      // Publish stream ownership immediately so Emergency Stop, unmount, or a
+      // newer capture session always stops live tracks during DSP negotiation.
+      microphoneStream.current = initialStream;
+      const ownsStream = (candidate: MediaStream) =>
+        mounted.current &&
+        wantsCapture.current &&
+        session === captureSession.current &&
+        microphoneStream.current === candidate;
+
+      const negotiated = await negotiateMicrophoneDSP({
+        initialStream,
+        initialBypass: resolved.bypassBrowserDSP,
+        processing: audioProcessing,
+        noiseSuppression,
+        selectedDevice,
+        knownLabel,
+        ownsStream,
+        replaceStream: (next) => {
+          if (microphoneStream.current === initialStream) microphoneStream.current = next;
+        },
+        openStream: (audio) => navigator.mediaDevices.getUserMedia({ audio }),
+      });
+      const stream = negotiated.stream;
+      if (!stream || !ownsStream(stream)) {
+        stream?.getTracks().forEach((track) => track.stop());
+        if (microphoneStream.current === initialStream || microphoneStream.current === stream) {
+          microphoneStream.current = null;
+        }
+        return null;
+      }
+      setDetectedDenoiser(negotiated.detectedDenoiser);
+      setDspVerification(negotiated.verification);
       setMicrophoneReady(true);
       for (const track of stream.getAudioTracks()) {
         track.addEventListener("ended", () => {
@@ -390,8 +445,9 @@ export function VoiceComposerControls({
 
   function enqueueSegment(samples: Float32Array, rate: number, session: number, options: Omit<VoiceSegment, "wav">) {
     if (session !== captureSession.current) return;
-    // Keep only recognizer-rate PCM16 while the worker is busy.
-    const wav = new Blob([encodePCM16WAV([samples], rate)], { type: "audio/wav" });
+    // Keep only recognizer-rate PCM16 while the worker is busy. Apply gentle
+    // RMS normalization so quiet/raw captures stay clear for local ASR.
+    const wav = new Blob([encodePCM16WAV([samples], rate, { normalize: true })], { type: "audio/wav" });
     if (!segmentQueue.current.add({ wav, ...options })) {
       showError(t("Voice transcription is falling behind; pause briefly before continuing."));
       return;
@@ -525,7 +581,7 @@ export function VoiceComposerControls({
     try {
       const context = decoderContext.current ?? new AudioContext();
       decoderContext.current = context;
-      const wav = await recordingToWAV(blob, context);
+      const wav = await recordingToWAV(blob, context, { normalize: true });
       const transcript = await recognize({ wav, sequence: captureStopSequence, manual: true }, session);
       if (transcript && mounted.current && session === captureSession.current) {
         await onTranscriptRef.current(transcript, captureStopSequence);
@@ -613,13 +669,18 @@ export function VoiceComposerControls({
       setMode(normalizeMode(saved.input_mode));
       setSensitivity(saved.input_sensitivity);
       setSilenceMillis(saved.input_silence_ms);
-      if (saved.input_noise_suppression !== noiseSuppression && !wantsCapture.current) releaseMicrophone();
+      const nextProcessing = normalizeAudioProcessing(saved.input_audio_processing ?? patch.input_audio_processing ?? audioProcessing);
+      if ((saved.input_noise_suppression !== noiseSuppression || nextProcessing !== audioProcessing) && !wantsCapture.current) releaseMicrophone();
       setNoiseSuppression(saved.input_noise_suppression);
+      setAudioProcessing(nextProcessing);
     } catch (error) {
+      if (!wantsCapture.current) releaseMicrophone();
       setMode(normalizeMode(preferences.input_mode));
       setSensitivity(preferences.input_sensitivity);
       setSilenceMillis(preferences.input_silence_ms);
       setNoiseSuppression(preferences.input_noise_suppression);
+      setAudioProcessing(normalizeAudioProcessing(preferences.input_audio_processing));
+      setDspVerification("pending");
       showError(error instanceof Error ? error.message : t("Voice input preference could not be saved."));
     } finally {
       setSavingPreferences(false);
@@ -630,6 +691,9 @@ export function VoiceComposerControls({
     if (active || deviceId === selectedDevice) return;
     releaseMicrophone();
     setSelectedDevice(deviceId);
+    setDspVerification("pending");
+    const label = audioInputs.find((entry) => entry.deviceId === deviceId)?.label;
+    setDetectedDenoiser(isExternalDenoiserMic(label) ? label ?? "" : "");
   }
 
   const label = arming
@@ -743,18 +807,50 @@ export function VoiceComposerControls({
           onPointerUp={() => void savePreference({ input_silence_ms: silenceMillis })}
           onKeyUp={() => void savePreference({ input_silence_ms: silenceMillis })}
         />
-        <label className="voice-menu-toggle">
-          <input
-            type="checkbox"
-            checked={noiseSuppression}
-            disabled={active || savingPreferences}
-            onChange={(event) => {
-              setNoiseSuppression(event.target.checked);
-              void savePreference({ input_noise_suppression: event.target.checked });
-            }}
-          />
-          <span>{t("Noise suppression")}</span>
-        </label>
+        <label className="field-label" htmlFor="voice-input-processing">{t("Mic processing")}</label>
+        <select
+          id="voice-input-processing"
+          value={audioProcessing}
+          disabled={active || savingPreferences}
+          onChange={(event) => {
+            const next = normalizeAudioProcessing(event.target.value);
+            if (!wantsCapture.current) releaseMicrophone();
+            setDspVerification("pending");
+            setAudioProcessing(next);
+            void savePreference({ input_audio_processing: next });
+          }}
+        >
+          <option value="auto">{t("Auto (recommended)")}</option>
+          <option value="browser">{t("Browser filtering")}</option>
+          <option value="raw">{t("Raw (external denoiser)")}</option>
+        </select>
+        {(audioProcessing === "raw" || (audioProcessing === "auto" && Boolean(detectedDenoiser))) ? (
+          <span className="voice-input-hint" role="status">
+            {dspVerification === "unconfirmed"
+              ? t("The browser could not confirm that filtering is off.")
+              : detectedDenoiser
+                ? (dspVerification === "bypassed"
+                  ? t("External noise cancellation detected ({device}); browser filtering is off.", { device: detectedDenoiser })
+                  : t("External noise cancellation detected ({device}); browser filtering will be disabled when recording starts.", { device: detectedDenoiser }))
+                : (dspVerification === "bypassed"
+                  ? t("Browser filtering is off for external denoiser input.")
+                  : t("Browser filtering will be disabled when recording starts."))}
+          </span>
+        ) : (
+          <label className="voice-menu-toggle">
+            <input
+              type="checkbox"
+              checked={noiseSuppression}
+              disabled={active || savingPreferences}
+              onChange={(event) => {
+                if (!wantsCapture.current) releaseMicrophone();
+                setNoiseSuppression(event.target.checked);
+                void savePreference({ input_noise_suppression: event.target.checked });
+              }}
+            />
+            <span>{t("Noise suppression")}</span>
+          </label>
+        )}
         <div className="voice-level" aria-label={t("Microphone level {percent} percent", { percent: Math.round(inputLevel * 100) })}>
           <span style={{ width: `${Math.round(inputLevel * 100)}%` }} />
         </div>

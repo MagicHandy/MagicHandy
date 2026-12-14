@@ -1,11 +1,40 @@
-# Parakeet ASR Worker
+# Local Speech Recognition Workers (`speech.cpp` and Legacy `parakeet.cpp`)
 
-MagicHandy's local speech-recognition path is a small, pure-Go worker
-(`cmd/voice-parakeet-worker`) around the existing
-[parakeet.cpp](https://github.com/mudler/parakeet.cpp) runner. The worker
-speaks the ADR 0003 protocol over stdio; the model stays in a separate
-`parakeet-server` process. No Python, CGo, ONNX Runtime, or model code enters
-the MagicHandy core.
+MagicHandy's local speech-recognition path runs through a small, pure-Go worker
+(`cmd/voice-parakeet-worker`) that speaks the ADR 0003 protocol over stdio while
+keeping the model in a separate loopback server process. No Python, CGo, ONNX
+Runtime, or model code enters the MagicHandy core.
+
+## Current Curated Local Path (`speech_local`, ADR 0079)
+
+New setups use **Local speech (managed)** (`speech_local`), powered by pinned
+[speech.cpp](https://github.com/nyosegawa/speech.cpp) `v0.18.0` (MIT, Vulkan +
+CPU) with bundled **Silero VAD v6.2** (`silero-vad-309K-v6.2-F32.gguf`,
+`threshold=0.25`, `min_speech_duration_ms=100`, `chunking_strategy=auto`):
+
+- **Cohere Transcribe 2.0 2.1B Q4_K** (`cohere_transcribe_2_q4`, `1.17 GiB`,
+  Apache-2.0) — default high-accuracy model covering all 5 MagicHandy locales
+  (`en`, `es`, `pt`, `ja`, `zh`).
+- **Parakeet TDT 0.6B v3 Q8_0** (`parakeet_v3_q8`, `670 MiB`, CC-BY-4.0) —
+  compact, fast fallback for constrained CPUs/RAM (European languages `en`,
+  `es`, `pt` only; Japanese/Chinese always require Cohere Transcribe 2.0).
+
+Setup automatically assesses spare GPU VRAM (after local chat LLM + TTS +
+desktop reserve), CPU threads, system RAM, and locale to recommend the optimal
+model and GPU/CPU device. Browser microphone capture also supports
+`input_audio_processing` (`auto` | `browser` | `raw`), automatically pausing
+Chromium's WebRTC noise suppression/AGC when an external virtual denoiser
+microphone (such as NVIDIA Broadcast, RTX Voice, Krisp, SteelSeries Sonar,
+VoiceMeeter, or RNNoise) is active, alongside soft post-capture RMS
+normalization before WAV upload. See
+[ADR 0079](decisions/0079-local-stt-speech-cpp-and-audio-dsp.md) for verified
+checksums, design rationale, and benchmark measurements.
+
+## Legacy Parakeet Runner (`parakeet_managed`)
+
+Existing `parakeet_managed` installations continue to work unchanged via
+[parakeet.cpp](https://github.com/mudler/parakeet.cpp). The sections below
+document the original `parakeet.cpp` path.
 
 ## Runner Choice
 

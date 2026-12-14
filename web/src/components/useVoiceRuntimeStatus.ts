@@ -115,6 +115,15 @@ export function useVoiceRuntimeStatus(): VoiceRuntimeStatus {
     }
   }, [refresh]);
 
+  const fastPollRef = useRef(false);
+  const asrUpgradeJob = snapshot?.modules?.speech_local?.upgrade?.job;
+  const ttsUpdateJob = snapshot?.modules?.tts?.update?.job;
+  fastPollRef.current =
+    asrUpgradeJob?.status === "queued" ||
+    asrUpgradeJob?.status === "running" ||
+    ttsUpdateJob?.status === "queued" ||
+    ttsUpdateJob?.status === "running";
+
   useEffect(() => {
     mounted.current = true;
     let canceled = false;
@@ -122,7 +131,10 @@ export function useVoiceRuntimeStatus(): VoiceRuntimeStatus {
     // A hidden document stops polling; returning refreshes immediately.
     const tick = async () => {
       if (!document.hidden) await join();
-      if (!canceled) timer = window.setTimeout(() => void tick(), VOICE_STATUS_POLL_MS);
+      if (!canceled) {
+        const delay = fastPollRef.current ? 1000 : VOICE_STATUS_POLL_MS;
+        timer = window.setTimeout(() => void tick(), delay);
+      }
     };
     const onVisibilityChange = () => {
       if (!document.hidden) void refresh();

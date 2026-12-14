@@ -1,10 +1,12 @@
 import { useId } from "react";
 import type { PublicSettings } from "../api/types";
 import { t, translateKnown, type MessageKey } from "../i18n";
+import { formatBytes } from "../util/format";
 import { RefreshIcon } from "../shell/icons";
 import { useAppState } from "../state/app-state";
 import { ElevenLabsVoiceSettings } from "./ElevenLabsVoiceSettings";
 import { HostPathField } from "./HostPathField";
+import { SpeechModelUpgrade } from "./SpeechModelUpgrade";
 import { TTSModuleUpdate } from "./TTSModuleUpdate";
 import { useParakeetRepair } from "./useParakeetRepair";
 import { useVoiceRuntimeStatus, type VoiceRuntimeStatus } from "./useVoiceRuntimeStatus";
@@ -16,6 +18,7 @@ const splitArgs = (value: string) => value.split(/\r?\n/).map((arg) => arg.trim(
 
 const PROVIDER_LABELS: Partial<Record<string, MessageKey>> = {
   none: "None",
+  speech_local: "Local speech (managed)",
   parakeet_managed: "Parakeet (managed, local)",
   openai_compatible: "OpenAI-compatible server",
   elevenlabs: "ElevenLabs (cloud)",
@@ -23,6 +26,32 @@ const PROVIDER_LABELS: Partial<Record<string, MessageKey>> = {
   chatterbox_tts: "Chatterbox Turbo (managed)",
   custom: "Custom worker",
 };
+
+const ASR_MODEL_LABELS: Partial<Record<string, MessageKey>> = {
+  cohere_transcribe_2_q4: "Cohere Transcribe 2.0",
+  parakeet_v3_q8: "Parakeet v3",
+};
+
+const ASR_MODEL_SUMMARIES: Partial<Record<string, MessageKey>> = {
+  cohere_transcribe_2_q4: "Best accuracy for conversation. Supports all five app languages.",
+  parakeet_v3_q8: "Smaller, faster model for English, Spanish, and Portuguese.",
+};
+
+const ASR_DEVICE_LABELS: Partial<Record<string, MessageKey>> = {
+  auto: "Auto (GPU when available)",
+  gpu: "GPU (Vulkan)",
+  cpu: "CPU (keeps GPU VRAM free)",
+};
+
+const ASR_LANGUAGE_OPTIONS: Array<{ value: string; label: MessageKey | string }> = [
+  { value: "", label: "Follow app language" },
+  { value: "auto", label: "Auto-detect" },
+  { value: "en", label: "English" },
+  { value: "es", label: "Español" },
+  { value: "pt", label: "Português (Brasil)" },
+  { value: "ja", label: "日本語" },
+  { value: "zh", label: "简体中文" },
+];
 
 const FALLBACK_TONE_PRESETS = ["natural", "warm", "playful", "tender", "commanding", "excited", "custom"];
 const TONE_LABELS: Partial<Record<string, MessageKey>> = {
@@ -46,6 +75,7 @@ interface Props {
   settings: PublicSettings;
   locked: boolean;
   dirty: boolean;
+  upgradeDirty?: boolean;
   patch: (next: Partial<PublicSettings["voice"]>) => void;
   newKey: string;
   setNewKey: (value: string) => void;
@@ -62,6 +92,7 @@ export function VoiceSettingsPanel({
   settings: s,
   locked,
   dirty,
+  upgradeDirty = dirty,
   patch,
   newKey,
   setNewKey,
@@ -99,12 +130,53 @@ export function VoiceSettingsPanel({
     : ["interrupt", "finish_current"];
   const tonePreset = voice.tts_tone_preset ?? "natural";
   const seedMode = voice.tts_seed_mode ?? "fixed";
+  const speechLocalModel = voice.asr_local_model || "cohere_transcribe_2_q4";
+  const speechLocalDevice = voice.asr_device || "auto";
+  const speechLocalLanguage = voice.asr_language ?? "";
+  const asrModels = s.options.asr_local_models?.length
+    ? s.options.asr_local_models
+    : ["cohere_transcribe_2_q4", "parakeet_v3_q8"];
+  const asrDevices = s.options.asr_devices?.length
+    ? s.options.asr_devices
+    : ["auto", "gpu", "cpu"];
+  const isSpeechLocal = voice.asr_provider === "speech_local";
+  const savedSpeechModel = savedVoice?.asr_local_model || "cohere_transcribe_2_q4";
+  const speechModelDiffersFromSaved = isSpeechLocal && savedASR === "speech_local" && dirty && speechLocalModel !== savedSpeechModel;
+  const draftSpeechModelStatus = runtime.modules.speech_local?.models?.[speechLocalModel];
   const parakeetRepair = useParakeetRepair(
-    voice.asr_provider === "parakeet_managed",
+    voice.asr_provider === "parakeet_managed" || isSpeechLocal,
     () => {
       void runtime.refresh();
       onRuntimeChanged();
     },
+    {
+      kind: isSpeechLocal ? "speech_local" : "parakeet",
+      model: speechLocalModel,
+      device: speechLocalDevice,
+    },
+  );
+  const draftRepairActive = parakeetRepair.job?.status === "queued" || parakeetRepair.job?.status === "running";
+  const asrUpgrade = runtime.modules.speech_local?.upgrade;
+  const asrUpgradeActive = asrUpgrade?.job?.status === "queued" || asrUpgrade?.job?.status === "running";
+  const asrUpgradeOwnsRepair = Boolean(
+    isSpeechLocal &&
+    savedASR === "speech_local" &&
+    !speechModelDiffersFromSaved &&
+    asrUpgrade?.available &&
+    asrUpgrade.action === "update",
+  );
+  const repairForCard = {
+    ...parakeetRepair,
+    setupBusy: parakeetRepair.setupBusy || Boolean(asrUpgrade?.busy),
+  };
+  const showUpgradeCard =
+    asrUpgradeActive ||
+    isSpeechLocal ||
+    (voice.asr_provider === "parakeet_managed" && parakeetSource === "app_managed");
+  const draftModelNeedsDownload = isSpeechLocal && (
+    draftSpeechModelStatus
+      ? !draftSpeechModelStatus.installed
+      : (savedASR !== "speech_local" || speechLocalModel !== savedSpeechModel)
   );
   const runtimeProps = {
     locked,
@@ -191,8 +263,101 @@ export function VoiceSettingsPanel({
 
       <div className="group">
         <h3 className="group-title">{t("Speech input")}</h3>
-        <VoiceWorkers role="asr" {...roleCard(voice.asr_provider, savedASR)} showParakeetModule={voice.asr_provider === "parakeet_managed" && parakeetSource === "app_managed"} parakeetRepair={parakeetRepair} {...runtimeProps} />
-        <label className="field"><span className="label">{t("Provider")}</span>{providerSelect(t("Speech input provider"), voice.asr_provider, s.options.asr_providers, (asr_provider) => patch(asr_provider === "parakeet_managed" ? { asr_provider, parakeet_source: "app_managed" } : { asr_provider }))}</label>
+        <VoiceWorkers
+          role="asr"
+          {...roleCard(voice.asr_provider, savedASR)}
+          savedProviderLabel={
+            speechModelDiffersFromSaved
+              ? translateKnown(ASR_MODEL_LABELS[savedSpeechModel] ?? savedSpeechModel)
+              : roleCard(voice.asr_provider, savedASR).savedProviderLabel
+          }
+          showParakeetModule={voice.asr_provider === "parakeet_managed" && parakeetSource === "app_managed"}
+          showSpeechLocalModule={isSpeechLocal && savedASR === "speech_local" && !speechModelDiffersFromSaved && !asrUpgradeOwnsRepair}
+          parakeetRepair={repairForCard}
+          {...runtimeProps}
+        />
+        {showUpgradeCard && (
+          <SpeechModelUpgrade
+            upgrade={asrUpgrade}
+            locked={locked}
+            dirty={upgradeDirty}
+            refresh={runtime.refresh}
+            onComplete={onRuntimeChanged}
+          />
+        )}
+        <label className="field"><span className="label">{t("Provider")}</span>{providerSelect(t("Speech input provider"), voice.asr_provider, s.options.asr_providers, (asr_provider) => patch(asr_provider === "parakeet_managed" ? { asr_provider, parakeet_source: "app_managed" } : asr_provider === "speech_local" ? { asr_provider, asr_local_model: speechLocalModel, asr_device: speechLocalDevice } : { asr_provider }))}</label>
+        {isSpeechLocal && <>
+          <label className="field">
+            <span className="label">{t("Speech model")}</span>
+            <select aria-label={t("Speech model")} value={speechLocalModel} disabled={locked} onChange={(event) => patch({ asr_local_model: event.target.value })}>
+              {asrModels.map((model) => (
+                <option key={model} value={model}>{translateKnown(ASR_MODEL_LABELS[model] ?? model)}</option>
+              ))}
+            </select>
+          </label>
+          <p className="hint-block">{translateKnown(ASR_MODEL_SUMMARIES[speechLocalModel] ?? "")}</p>
+          {(draftModelNeedsDownload || draftRepairActive) && (speechModelDiffersFromSaved || savedASR !== "speech_local") && (
+            <div className="voice-status" data-tone={draftRepairActive ? "working" : "warn"}>
+              <div className="voice-status-head">
+                <div className="voice-status-readout" role="status" aria-live="polite">
+                  <span className="voice-status-line">
+                    <span className="status-dot" data-state={draftRepairActive ? "working" : "warn"} aria-hidden="true" />
+                    <strong className="voice-status-label">{draftRepairActive ? t("Installing…") : t("Download required")}</strong>
+                  </span>
+                  <span className="voice-status-message">
+                    {draftRepairActive
+                      ? translateKnown(parakeetRepair.job?.message || "")
+                      : draftSpeechModelStatus?.download_bytes
+                        ? t("{model} needs a {size} download before it can run. Downloading keeps your saved settings until you press Save settings.", {
+                          model: translateKnown(ASR_MODEL_LABELS[speechLocalModel] ?? speechLocalModel),
+                          size: formatBytes(draftSpeechModelStatus.download_bytes),
+                        })
+                        : t("Download this model before saving and starting it. Downloading keeps your saved settings unchanged.")}
+                  </span>
+                </div>
+                <div className="row-actions voice-status-actions">
+                  {draftRepairActive ? (
+                    <button type="button" className="btn btn-secondary" disabled={locked} onClick={() => void parakeetRepair.cancel()}>{t("Cancel")}</button>
+                  ) : (
+                    <button type="button" className="btn btn-secondary" disabled={locked || repairForCard.setupBusy} onClick={() => void parakeetRepair.repair()}>{t("Install speech model")}</button>
+                  )}
+                </div>
+              </div>
+              {draftRepairActive && Boolean(parakeetRepair.job?.bytes_total) && (
+                <div className="voice-status-progress">
+                  <progress aria-label={t("Installation progress")} max={parakeetRepair.job?.bytes_total ?? 0} value={parakeetRepair.job?.bytes_completed ?? 0} />
+                </div>
+              )}
+              {parakeetRepair.error && <p className="voice-status-error" role="alert">{parakeetRepair.error}</p>}
+            </div>
+          )}
+          {speechLocalModel === "parakeet_v3_q8" && (speechLocalLanguage === "ja" || speechLocalLanguage === "zh" || (!speechLocalLanguage && (s.ui?.locale === "ja" || s.ui?.locale === "zh-Hans"))) && (
+            <p className="hint-block">{t("Parakeet v3 supports European languages only. Switch to Cohere Transcribe 2.0 for Japanese or Chinese.")}</p>
+          )}
+          <details className="advanced-fields">
+            <summary>{t("Advanced")}</summary>
+            <label className="field">
+              <span className="label">{t("Speech execution device")}</span>
+              <select aria-label={t("Speech execution device")} value={speechLocalDevice} disabled={locked} onChange={(event) => patch({ asr_device: event.target.value })}>
+                {asrDevices.map((device) => (
+                  <option key={device} value={device}>{translateKnown(ASR_DEVICE_LABELS[device] ?? device)}</option>
+                ))}
+              </select>
+            </label>
+            {speechLocalModel === "parakeet_v3_q8" ? (
+              <p className="hint-block">{t("Language is detected automatically. Parakeet v3 covers English, Spanish, and Portuguese among the app languages.")}</p>
+            ) : (
+              <label className="field">
+                <span className="label">{t("Speech language")}</span>
+                <select aria-label={t("Speech language")} value={speechLocalLanguage} disabled={locked} onChange={(event) => patch({ asr_language: event.target.value })}>
+                  {ASR_LANGUAGE_OPTIONS.map((option) => (
+                    <option key={option.value || "follow"} value={option.value}>{translateKnown(option.label)}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </details>
+        </>}
         {voice.asr_provider === "parakeet_managed" && <details className="advanced-fields"><summary>{t("Advanced")}</summary>
           <label className="toggle-line"><span className="toggle"><input type="checkbox" checked={parakeetSource === "custom_local"} disabled={locked} onChange={(event) => patch({ parakeet_source: event.target.checked ? "custom_local" : "app_managed" })} /><span className="track" aria-hidden="true" /></span><span>{t("Custom local server")}</span></label>
           {parakeetSource === "custom_local" && <>

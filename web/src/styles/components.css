@@ -865,6 +865,10 @@ summary::-webkit-details-marker {
   bottom: calc(100% + 10px);
   width: clamp(240px, 32vw, 300px);
   max-width: calc(100dvw - 40px);
+  max-block-size: min(32rem, 68dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 12px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);

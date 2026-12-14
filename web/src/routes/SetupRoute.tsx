@@ -24,6 +24,7 @@ import type { ModelConnection } from "../api/cloud-types";
 import { newModelConnection } from "../util/model-connections";
 import { setupRequiredBytes } from "../util/setup-space";
 import { setupCapabilityDefaults } from "../util/setup-model-capability";
+import { isASRDevice, isLocalASRModel, type ASRChoice, type ASRDevice } from "../api/setup-assessment-types";
 import {
   AccessStep,
   DeviceStep,
@@ -113,8 +114,14 @@ export function SetupRoute() {
   const [qwenWAV, setQwenWAV] = useState(state?.settings?.voice?.tts_reference_wav ?? "");
   const [qwenTranscript, setQwenTranscript] = useState(state?.settings?.voice?.tts_reference_text ?? "");
   const [qwenLater, setQwenLater] = useState(false);
-  const [parakeetSelected, setParakeetSelected] = useState(false);
-  const parakeetSelectionInitialized = useRef(false);
+  const [asrChoice, setASRChoice] = useState<ASRChoice>("none");
+  const [asrDevice, setASRDevice] = useState<ASRDevice>("auto");
+  const asrModelManual = useRef(false);
+  const asrDeviceManual = useRef(false);
+  const asrSelectionInitialized = useRef(false);
+  const assessmentEpoch = useRef(0);
+  const lastAssessmentKey = useRef("");
+  const voiceInputSelected = asrChoice !== "none";
   const [accessChoice, setAccessChoice] = useState<AccessChoice>(auth.status?.initialized ? "protected" : "local");
   const [administratorUsername, setAdministratorUsername] = useState("");
   const [administratorPassword, setAdministratorPassword] = useState("");
@@ -133,6 +140,7 @@ export function SetupRoute() {
   const [error, setError] = useState("");
   const [installJobID, setInstallJobID] = useState("");
   const [installSubmitted, setInstallSubmitted] = useState(false);
+  const [noInstallRequired, setNoInstallRequired] = useState(false);
   const mounted = useRef(true);
   const setupBody = useRef<HTMLDivElement>(null);
 
@@ -190,6 +198,40 @@ export function SetupRoute() {
     }
   }, []);
 
+  const refreshAssessment = useCallback(async (overrides?: { chat_mode?: string; chat_model_id?: string; local_backup?: boolean; voice_module?: string; voice_device?: string }) => {
+    const epoch = ++assessmentEpoch.current;
+    try {
+      const latest = await api.setupStatus(overrides);
+      if (!mounted.current || epoch !== assessmentEpoch.current) return;
+      setSetup((current) => current ? {
+        ...current,
+        hardware: latest.hardware,
+        assessment: latest.assessment,
+        asr_models: latest.asr_models,
+        helpers: latest.helpers,
+      } : latest);
+      const nextAssessment = latest.assessment;
+      if (nextAssessment) {
+        if (!asrModelManual.current) {
+          setASRChoice((current) => {
+            if (current === "none" || current === "parakeet_legacy") return current;
+            if (isLocalASRModel(nextAssessment.asr_model)) return nextAssessment.asr_model;
+            return current;
+          });
+        }
+        if (!asrDeviceManual.current) {
+          setASRChoice((currentChoice) => {
+            const matchedOpt = nextAssessment.asr_options?.find((item) => item.model === currentChoice);
+            const nextDev = matchedOpt?.device ?? nextAssessment.asr_device;
+            if (isASRDevice(nextDev)) setASRDevice(nextDev);
+            return currentChoice;
+          });
+        }
+      }
+    } catch {
+      // Keep the current assessment if a background refresh fails.
+    }
+  }, []);
   const loadOllama = useCallback(async () => {
     try {
       const response = await api.ollamaModels();
@@ -226,10 +268,26 @@ export function SetupRoute() {
   }, [setup?.hardware.nvidia]);
 
   useEffect(() => {
-    if (!setup || parakeetSelectionInitialized.current) return;
-    parakeetSelectionInitialized.current = true;
-    setParakeetSelected(setup.parakeet.preselected);
-  }, [setup]);
+    if (!setup || asrSelectionInitialized.current) return;
+    asrSelectionInitialized.current = true;
+    const hasCuratedASR = Boolean(setup.assessment?.asr_options?.length || setup.asr_models?.length);
+    if (hasCuratedASR) {
+      const savedSpeechModel = settings?.voice?.asr_provider === "speech_local" ? settings.voice.asr_local_model : "";
+      const installed = setup.assessment?.asr_options?.find((option) => option.installed);
+      const preferred = savedSpeechModel || installed?.model || "";
+      if (isLocalASRModel(preferred)) {
+        setASRChoice(preferred);
+      } else if (setup.parakeet.preselected) {
+        setASRChoice("parakeet_legacy");
+      } else {
+        setASRChoice("none");
+      }
+      const assessedDev = setup.assessment?.asr_device;
+      setASRDevice(isASRDevice(assessedDev) ? assessedDev : "auto");
+      return;
+    }
+    setASRChoice(setup.parakeet.preselected ? "parakeet_legacy" : "none");
+  }, [settings?.voice?.asr_local_model, settings?.voice?.asr_provider, setup]);
 
   // Pick the chat defaults once everything they depend on has loaded: keep a
   // model the user already has, otherwise offer the tested download when the
@@ -270,7 +328,10 @@ export function SetupRoute() {
     easyDefaultsApplied.current = true;
     setRuntimeBackend("auto");
     setVoiceChoice("none");
-    setParakeetSelected(false);
+    setASRChoice("none");
+    asrModelManual.current = false;
+    asrDeviceManual.current = false;
+    setASRDevice(isASRDevice(assessment.asr_device) ? assessment.asr_device : "auto");
     setVoiceDevice(assessment.voice_device === "cuda" ? "cuda" : "cpu");
     setVoiceAutoLaunch(true);
     setVoiceEnableAfterInstall(true);
@@ -404,6 +465,7 @@ export function SetupRoute() {
         ui_locale: settings.ui?.locale ?? "en",
         chat_locale: promptLocale(settings.llm.prompt_set, settings.ui?.locale ?? "en"),
       });
+      await refreshAssessment();
     } else if (currentStep === "access" && accessChoice === "protected" && !auth.status?.initialized && !createdAdministrator) {
       if (!passwordMeetsMinimum(administratorPassword)) {
         throw new Error(t("Use a password or passphrase of at least 15 characters."));
@@ -447,7 +509,7 @@ export function SetupRoute() {
     if (currentStep === "voice" || currentStep === "easy" || (currentStep === "backup" && mode === "easy")) {
       await beginInstall();
       const plan = installPlan();
-      if (mode === "easy" && !plan.llama && !plan.model && !plan.voice && !plan.parakeet) {
+      if (mode === "easy" && !plan.llama && !plan.model && !plan.voice && !plan.asr && !plan.parakeet) {
         setStep(steps.indexOf("finish"));
         return;
       }
@@ -468,9 +530,9 @@ export function SetupRoute() {
     }
     if (currentStep === "voice") {
       setVoiceChoice("none");
-      setParakeetSelected(false);
+      setASRChoice("none");
       void run("continue", async () => {
-        await beginInstall("none", false);
+        await beginInstall("none", "none");
         setStep(steps.indexOf("install"));
       });
       return;
@@ -487,7 +549,7 @@ export function SetupRoute() {
   };
 
   const cancelInstall = () => void run("cancel", async () => {
-    const response = await api.cancelSetupInstall();
+    const response = await api.cancelSetupInstall(installJob?.id);
     setSetup((current) => current ? { ...current, installation: response.installation } : current);
   });
 
@@ -509,6 +571,30 @@ export function SetupRoute() {
   };
 
   const selectedCatalogModel = localRuntime === "managed" ? catalogChoiceModel(modelChoice, catalog) : undefined;
+  const effectiveChatMode = mode === "easy"
+    ? (easyAIChoice === "local" ? "local" : "hosted")
+    : (hostedChat ? "hosted" : runtimeChoice === "skip" ? "skip" : "local");
+  const effectiveLocalBackup = mode === "easy" ? easyCombine : needsBackup;
+  const effectiveChatModelID = selectedCatalogModel?.id ?? "";
+
+  useEffect(() => {
+    if (!setup || installationActive) return;
+    const overrides = {
+      chat_mode: effectiveChatMode,
+      chat_model_id: effectiveChatModelID || undefined,
+      local_backup: effectiveLocalBackup || undefined,
+      voice_module: voiceChoice,
+      voice_device: voiceDevice,
+    };
+    const key = JSON.stringify(overrides);
+    if (!lastAssessmentKey.current) {
+      lastAssessmentKey.current = key;
+      return;
+    }
+    if (key === lastAssessmentKey.current) return;
+    lastAssessmentKey.current = key;
+    void refreshAssessment(overrides);
+  }, [effectiveChatMode, effectiveChatModelID, effectiveLocalBackup, installationActive, refreshAssessment, setup, voiceChoice, voiceDevice]);
 
   function selectEasyVoice(choice: VoiceChoice) {
     setVoiceChoice(choice);
@@ -516,8 +602,40 @@ export function SetupRoute() {
     if (option) setVoiceDevice(option.device);
   }
 
-  function installPlan(nextVoiceChoice = voiceChoice, nextParakeet = parakeetSelected): SetupInstallPlan {
-    const plan: SetupInstallPlan = { parakeet: nextParakeet };
+  function selectEasyASR(choice: ASRChoice, manual = true) {
+    if (manual) asrModelManual.current = true;
+    asrDeviceManual.current = false;
+    setASRChoice(choice);
+    const option = setup?.assessment?.asr_options?.find((item) => item.model === choice);
+    if (option && isASRDevice(option.device)) {
+      setASRDevice(option.device);
+    }
+  }
+
+  function toggleEasyVoiceInput(enabled: boolean) {
+    if (!enabled) {
+      asrModelManual.current = false;
+      asrDeviceManual.current = false;
+      setASRChoice("none");
+      return;
+    }
+    const hasCuratedASR = Boolean(setup?.assessment?.asr_options?.length || setup?.asr_models?.length);
+    if (hasCuratedASR) {
+      const recommended: ASRChoice = isLocalASRModel(setup?.assessment?.asr_model)
+        ? setup.assessment.asr_model
+        : "cohere_transcribe_2_q4";
+      selectEasyASR(recommended, false);
+    } else {
+      selectEasyASR("parakeet_legacy", false);
+    }
+  }
+
+  function installPlan(nextVoiceChoice = voiceChoice, nextASR: ASRChoice = asrChoice): SetupInstallPlan {
+    const selectedOption = setup?.assessment?.asr_options?.find((item) => item.model === nextASR);
+    const curatedAvailable = !selectedOption || selectedOption.requirement.status !== "unmet";
+    const useCuratedASR = isLocalASRModel(nextASR) && curatedAvailable;
+    const useLegacyParakeet = nextASR === "parakeet_legacy";
+    const plan: SetupInstallPlan = { parakeet: useLegacyParakeet };
     if (localRuntime === "managed" && !(models?.runtime.installed && models.runtime.current)) {
       plan.llama = { backend: runtimeBackend };
     }
@@ -533,17 +651,22 @@ export function SetupRoute() {
         ...(module.id === "faster-qwen3-tts" && !qwenLater ? { reference: { wav: qwenWAV.trim(), transcript: qwenTranscript.trim() } } : {}),
       };
     }
-    if (voiceEnableAfterInstall && (module?.ready_after_install || plan.voice?.reference || nextParakeet)) plan.enable_voice = true;
+    if (useCuratedASR) {
+      plan.asr = { model: nextASR, device: asrDevice };
+    }
+    if (voiceEnableAfterInstall && (module?.ready_after_install || plan.voice?.reference || useCuratedASR || useLegacyParakeet)) plan.enable_voice = true;
     return plan;
   }
 
-  async function beginInstall(nextVoiceChoice = voiceChoice, nextParakeet = parakeetSelected) {
-    const plan = installPlan(nextVoiceChoice, nextParakeet);
+  async function beginInstall(nextVoiceChoice = voiceChoice, nextASR: ASRChoice = asrChoice) {
+    const plan = installPlan(nextVoiceChoice, nextASR);
     setInstallSubmitted(true);
-    if (!plan.llama && !plan.model && !plan.voice && !plan.parakeet) {
+    if (!plan.llama && !plan.model && !plan.voice && !plan.asr && !plan.parakeet) {
       setInstallJobID("");
+      setNoInstallRequired(true);
       return;
     }
+    setNoInstallRequired(false);
     const response = await api.installSetupPlan(plan);
     setInstallJobID(response.installation.id);
     setSetup((current) => current ? { ...current, installation: response.installation } : current);
@@ -574,7 +697,7 @@ export function SetupRoute() {
     || (runtimeChoice === "hosted" && Boolean(settings?.llm.connections?.some(connection => connection.id === settings.llm.conversation_connection_id && connection.model.trim())))
     || (runtimeChoice === "managed" && (modelChoice === "later" || Boolean(selectedCatalogModel) || managedModelReady))
     || ((runtimeChoice === "ollama" || runtimeChoice === "external") && Boolean(settings?.llm.model.trim()));
-  const installationReady = installSubmitted && (!installJob || installJob.status === "complete");
+  const installationReady = installSubmitted && (installJobID === "" ? noInstallRequired : installJob?.status === "complete");
   const accessReady = accessChoice === "local" || createdAdministrator || Boolean(auth.status?.initialized) || (
     Boolean(administratorUsername.trim()) &&
     passwordMeetsMinimum(administratorPassword) &&
@@ -584,10 +707,10 @@ export function SetupRoute() {
   const easyAIReady = easyAIChoice === "local" || easyHostedReady;
   const existingLocal = Boolean(settings?.llm.model && (settings.llm.provider === "ollama" || settings.llm.llama_cpp_mode === "external"));
   const localAvailable = existingLocal || Boolean(setup?.assessment && setup.assessment.chat.status !== "unmet");
-  const easyBytes = setup?.assessment ? setupRequiredBytes(setup.assessment, runtimeChoice === "managed", voiceChoice, parakeetSelected) : 0;
+  const easyBytes = setup?.assessment ? setupRequiredBytes(setup.assessment, runtimeChoice === "managed", voiceChoice, asrChoice !== "none" ? asrChoice : false) : 0;
   const easySpaceReady = !setup?.assessment?.free_disk_bytes || easyBytes <= setup.assessment.free_disk_bytes;
   const easyPlan = installPlan();
-  const easyNeedsInstall = Boolean(easyPlan.llama || easyPlan.model || easyPlan.voice || easyPlan.parakeet);
+  const easyNeedsInstall = Boolean(easyPlan.llama || easyPlan.model || easyPlan.voice || easyPlan.asr || easyPlan.parakeet);
   const backupModelReady = backupRuntime === "managed" ? Boolean(selectedCatalogModel) || managedModelReady : backupRuntime === "ollama" ? ollamaModels.some(model => model.name === settings?.llm.model) : Boolean(settings?.llm.model.trim());
   const backupBytes = easyBytes + (backupRuntime === "managed" && selectedCatalogModel && !selectedCatalogModel.installed_model_id ? Math.max(selectedCatalogModel.size_bytes + 512 * 2 ** 20, setup?.assessment?.chat.bytes ?? 0) : 0);
   const backupSpaceReady = !setup?.assessment?.free_disk_bytes || backupBytes <= setup.assessment.free_disk_bytes;
@@ -671,7 +794,8 @@ export function SetupRoute() {
             settings={settings}
             catalog={catalog}
             voiceChoice={voiceChoice}
-            voiceInput={parakeetSelected}
+            voiceInput={voiceInputSelected}
+            asrChoice={asrChoice}
             connectionKey={connectionKey}
             locked={locked || installationActive}
             qwenReference={{ wav: qwenWAV, transcript: qwenTranscript, later: qwenLater, locked: locked || installationActive, setWAV: setQwenWAV, setTranscript: setQwenTranscript, setLater: setQwenLater }}
@@ -688,7 +812,8 @@ export function SetupRoute() {
             setChatVoice={(chat_voice) => patchLLM({ chat_voice })}
             setVoiceOutput={(enabled) => selectEasyVoice(enabled ? (setup.assessment?.voice_module ?? "chatterbox") as VoiceChoice : "none")}
             setVoiceChoice={selectEasyVoice}
-            setVoiceInput={setParakeetSelected}
+            setVoiceInput={toggleEasyVoiceInput}
+            setASRChoice={selectEasyASR}
             setConnectionKey={setConnectionKey}
           />}
           {currentStep === "access" && <AccessStep
@@ -768,21 +893,32 @@ export function SetupRoute() {
             device={voiceDevice}
             autoLaunch={voiceAutoLaunch}
             enableAfterInstall={voiceEnableAfterInstall}
-            parakeetSelected={parakeetSelected}
+            parakeetSelected={voiceInputSelected}
+            asrChoice={asrChoice}
+            asrDevice={asrDevice}
             locked={locked || installationActive}
             qwenReference={{ wav: qwenWAV, transcript: qwenTranscript, later: qwenLater, locked: locked || installationActive, setWAV: setQwenWAV, setTranscript: setQwenTranscript, setLater: setQwenLater }}
             setChoice={setVoiceChoice}
             setDevice={setVoiceDevice}
             setAutoLaunch={setVoiceAutoLaunch}
             setEnableAfterInstall={setVoiceEnableAfterInstall}
-            setParakeetSelected={setParakeetSelected}
+            setParakeetSelected={(selected) => setASRChoice(selected ? "parakeet_legacy" : "none")}
+            setASRChoice={(next) => {
+              asrModelManual.current = true;
+              asrDeviceManual.current = false;
+              setASRChoice(next);
+              const matched = setup?.assessment?.asr_options?.find((item) => item.model === next);
+              if (matched && isASRDevice(matched.device)) setASRDevice(matched.device);
+            }}
+            setASRDevice={(next) => { asrDeviceManual.current = true; setASRDevice(next); }}
           />}
           {currentStep === "install" && <InstallStep
             job={installJob}
             submitted={installSubmitted}
             runtimeChoice={runtimeChoice}
             voiceChoice={voiceChoice}
-            parakeetSelected={parakeetSelected}
+            parakeetSelected={voiceInputSelected}
+            asrChoice={asrChoice}
             cancel={cancelInstall}
             retry={retryInstall}
           />}
@@ -800,7 +936,9 @@ export function SetupRoute() {
             runtimeChoice={runtimeChoice}
             modelPending={managedModelPending}
             voiceChoice={voiceChoice}
-            parakeetSelected={parakeetSelected}
+            parakeetSelected={voiceInputSelected}
+            asrChoice={asrChoice}
+            installJob={installJob}
             requiresSignIn={requiresSignInAfterSetup}
           />}
 
