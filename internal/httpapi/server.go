@@ -871,7 +871,7 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hashedBrowserAsset.MatchString(name) {
-		if data, err := s.assets.representation(s.static, name, acceptsGzip(r.Header.Values("Accept-Encoding"))); err == nil {
+		if data, err := s.assets.representation(s.static, name, compressibleAsset(name) && acceptsGzip(r.Header.Values("Accept-Encoding"))); err == nil {
 			w.Header().Add("Vary", "Accept-Encoding")
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			w.Header().Set("ETag", data.etag)

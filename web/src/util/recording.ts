@@ -1,4 +1,4 @@
-const ASR_SAMPLE_RATE = 16000;
+export const ASR_SAMPLE_RATE = 16000;
 
 export async function recordingToWAV(recording: Blob, decoder?: AudioContext): Promise<Blob> {
   const context = decoder ?? new AudioContext();
@@ -13,10 +13,7 @@ export async function recordingToWAV(recording: Blob, decoder?: AudioContext): P
     source.connect(resampler.destination);
     source.start();
     const rendered = await resampler.startRendering();
-    const wav = encodePCM16WAV([rendered.getChannelData(0)], ASR_SAMPLE_RATE);
-    const payload = new ArrayBuffer(wav.byteLength);
-    new Uint8Array(payload).set(wav);
-    return new Blob([payload], { type: "audio/wav" });
+    return new Blob([encodePCM16WAV([rendered.getChannelData(0)], ASR_SAMPLE_RATE)], { type: "audio/wav" });
   } catch (error) {
     const detail = error instanceof Error ? `: ${error.message}` : "";
     throw new Error(`The browser could not convert the microphone recording to WAV${detail}`);
@@ -25,7 +22,7 @@ export async function recordingToWAV(recording: Blob, decoder?: AudioContext): P
   }
 }
 
-export function encodePCM16WAV(channels: Float32Array[], sourceSampleRate: number): Uint8Array {
+export function encodePCM16WAV(channels: Float32Array[], sourceSampleRate: number): Uint8Array<ArrayBuffer> {
   if (!channels.length || !channels[0]?.length || !Number.isFinite(sourceSampleRate) || sourceSampleRate <= 0) {
     throw new Error("Recorded audio contains no samples.");
   }
@@ -48,20 +45,72 @@ export function encodePCM16WAV(channels: Float32Array[], sourceSampleRate: numbe
   writeASCII(bytes, 36, "data");
   view.setUint32(40, outputFrames * 2, true);
 
-  const sourceStep = sourceSampleRate / ASR_SAMPLE_RATE;
-  for (let frame = 0; frame < outputFrames; frame += 1) {
-    const position = Math.min(frame * sourceStep, sourceFrames - 1);
-    const before = Math.floor(position);
-    const after = Math.min(before + 1, sourceFrames - 1);
-    const fraction = position - before;
-    let sample = 0;
-    for (const channel of channels) {
-      sample += channel[before] + (channel[after] - channel[before]) * fraction;
+  if (sourceSampleRate === ASR_SAMPLE_RATE && channels.length === 1) {
+    const mono = channels[0];
+    for (let frame = 0; frame < outputFrames; frame++) {
+      view.setInt16(44 + frame * 2, pcm16(mono[frame]), true);
     }
-    sample = Math.max(-1, Math.min(1, sample / channels.length));
-    view.setInt16(44 + frame * 2, sample < 0 ? Math.round(sample * 32768) : Math.round(sample * 32767), true);
+    return bytes;
+  }
+
+  const mono = channels.length === 1 ? channels[0] : new Float32Array(sourceFrames);
+  if (channels.length > 1) {
+    for (let frame = 0; frame < sourceFrames; frame++) {
+      let sum = 0;
+      for (const channel of channels) sum += channel[frame];
+      mono[frame] = sum / channels.length;
+    }
+  }
+  const sampleAt = filteredSampler(mono, sourceSampleRate / ASR_SAMPLE_RATE);
+  for (let frame = 0; frame < outputFrames; frame++) {
+    view.setInt16(44 + frame * 2, pcm16(sampleAt(frame)), true);
   }
   return bytes;
+}
+
+// The worklet normally runs in a 16 kHz context. On browsers that require
+// the device rate, suppress energy above the output Nyquist limit instead
+// of simply taking every third sample. Reuse each fractional-delay kernel
+// for the rest of the phrase (one kernel for the common 48 kHz fallback).
+// Kernels depend only on the rate ratio and phase. Keep them across calls:
+// hands-free detection resamples every 20 ms block at native capture rates.
+const samplerKernels = new Map<number, Float32Array[]>();
+
+export function filteredSampler(input: Float32Array, step: number) {
+  if (step === 1) return (i: number) => input[i];
+  const radius = Math.min(128, Math.ceil(14 * Math.max(step, 1)));
+  const cutoff = 0.875 / Math.max(step, 1);
+  let kernels = samplerKernels.get(step);
+  if (!kernels) samplerKernels.set(step, kernels = []);
+  function kernel(phase: number) {
+    const weights = new Float32Array(radius * 2);
+    let sum = 0;
+    for (let k = 0; k < weights.length; k++) {
+      const x = Math.PI * (k - radius + 1 - phase / 128);
+      const sinc = x === 0 ? cutoff : Math.sin(cutoff * x) / x;
+      weights[k] = sinc * (0.5 + 0.5 * Math.cos(x / radius));
+      sum += weights[k];
+    }
+    for (let k = 0; k < weights.length; k++) weights[k] /= sum;
+    return weights;
+  }
+  return (i: number) => {
+    const at = i * step;
+    const center = Math.floor(at);
+    const phase = Math.round((at - center) * 128);
+    const weights = kernels[phase] ??= kernel(phase);
+    const start = center - radius + 1;
+    let sample = 0;
+    for (let k = 0; k < weights.length; k++) {
+      sample += weights[k] * input[Math.max(0, Math.min(input.length - 1, start + k))];
+    }
+    return sample;
+  };
+}
+
+function pcm16(sample: number) {
+  const value = Math.max(-1, Math.min(1, sample));
+  return Math.round(value * (value < 0 ? 32768 : 32767));
 }
 
 function writeASCII(target: Uint8Array, offset: number, value: string) {

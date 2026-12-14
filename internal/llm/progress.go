@@ -3,6 +3,9 @@ package llm
 // ProviderProgress carries timing and counters only. Hidden reasoning and
 // prompt contents are deliberately excluded from diagnostics and callbacks.
 type ProviderProgress struct {
+	// OutputBytes counts uncommitted output text in this event. It is
+	// timing evidence only. A terminal success is still required.
+	OutputBytes        int
 	Activity           bool
 	LoadMillis         int64
 	PromptEvalMillis   int64
@@ -17,6 +20,11 @@ type ProviderProgress struct {
 	// provider reports it, for a tokens-per-second figure.
 	DecodeMillis int64
 	DecodeTokens int
+	// OutputWhitespaceBytes counts ASCII whitespace within OutputBytes.
+	// LongestWhitespaceRun is the longest consecutive run so far in this
+	// response. Both describe a draft's shape, never its content.
+	OutputWhitespaceBytes int
+	LongestWhitespaceRun  int
 }
 
 func reportProgress(callbacks []func(ProviderProgress), progress ProviderProgress) {

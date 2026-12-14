@@ -26,9 +26,10 @@ const managedServerStopTimeout = 2 * time.Second
 // reaches into an existing server, which keeps external and managed modes
 // distinct and prevents unload from stopping a user-managed service.
 type managedServer struct {
-	path  string
-	model string
-	port  int
+	path    string
+	model   string
+	port    int
+	threads int
 
 	mu      sync.Mutex
 	command *exec.Cmd
@@ -37,15 +38,16 @@ type managedServer struct {
 	tree    *processtree.Handle
 }
 
-func newManagedServer(path, model string, port int) *managedServer {
+func newManagedServer(path, model string, port, threads int) *managedServer {
 	if port == 0 {
 		port = DefaultServerPort
 	}
 	return &managedServer{
-		path:   strings.TrimSpace(path),
-		model:  strings.TrimSpace(model),
-		port:   port,
-		stderr: newServerTail(managedServerStderrBytes),
+		path:    strings.TrimSpace(path),
+		model:   strings.TrimSpace(model),
+		port:    port,
+		threads: threads,
+		stderr:  newServerTail(managedServerStderrBytes),
 	}
 }
 
@@ -81,6 +83,9 @@ func (s *managedServer) Start() error {
 		"--model", s.model,
 		"--host", "127.0.0.1",
 		"--port", strconv.Itoa(s.port),
+	}
+	if s.threads > 0 {
+		args = append(args, "--threads", strconv.Itoa(s.threads))
 	}
 	// #nosec G204 -- runner and model paths are explicit local user settings.
 	// Arguments are passed directly, never through a shell.

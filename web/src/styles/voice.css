@@ -1,3 +1,10 @@
+.voice-input-hint {
+  display: block;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
 .voice-input-menu select {
   margin-bottom: 12px;
 }

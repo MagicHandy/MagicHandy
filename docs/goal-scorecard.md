@@ -1,5 +1,62 @@
 # Goal Scorecard
 
+## 2026-12-13 — v1.2.0 release build
+
+On Go 1.26.12, with `CGO_ENABLED=0`, `-buildvcs=false -trimpath` and
+`-ldflags "-s -w"`, v1.2.0 builds a 27,070,464-byte Windows amd64
+executable, 10,495,040 bytes at gzip level 9. That is 732,672 bytes above
+the v1.1.0 release build on the same toolchain, including the
+643,854-byte speech model. The [motion smoothness fixes](motion-smoothness-review-2026-12-13.md)
+account for 23,552 bytes of it and add no browser code. The [review fixes](autopilot-follow-up-2026-12-13.md#continuation-after-an-independent-review)
+add 2,168 bytes of shipped JavaScript (2,880,192 in all) and 864 bytes
+gzipped per file (873,207), measured against the same sources without them. The detector chunk is now 4,587 bytes. No
+dependency is added. No startup or memory change is claimed.
+
+## 2026-12-13 — Linked Autopilot follow-up
+
+The [follow-up](autopilot-follow-up-2026-12-13.md) increases the Windows
+amd64 stripped binary by 20,480 bytes (26,985,984 to 27,006,464) and gzip
+level 9 by 8,698 bytes (10,460,501 to 10,469,199). There is no additional
+runtime dependency or web payload. [Paired launches](perf-baseline.md)
+gave 517.5 ms and 28,585,984 bytes of initial working set. Private memory
+was about 60 MB. Do not interpret the smaller resident sample under
+concurrent testing as a durable memory improvement. Startup remains above
+the 500 ms target.
+
+## 2026-12-13 — Autopilot
+
+The [Autopilot changes](autopilot-execution-2026-12-13.md) added 7,168
+bytes to the stripped Windows amd64 binary (26,978,816 to 26,985,984).
+Gzip level 9 grew by 2,828 bytes (10,457,673 to 10,460,501). The web
+bundle and runtime dependencies were unchanged. [Paired launches](perf-baseline.md)
+gave 518.7 ms and 44,601,344 bytes of initial working set. Startup and
+memory remain above the 500 ms and 40 MB targets.
+
+## 2026-12-13 — Hands-free detector
+
+The stripped Windows amd64 binary with the [Silero evaluator](speech-detectors-2026-12-13.md)
+grew from 26,322,944 to 26,978,816 bytes (+655,872), including one
+643,854-byte model. Gzip level 9 grew from 9,941,656 to 10,457,673 bytes.
+All shipped JavaScript grew from 2,868,542 to 2,878,010 bytes (+9,468),
+or 868,430 to 872,334 bytes (+3,904) gzipped per file. The neural
+evaluator is a lazy 3,338-byte JS chunk. No new runtime dependency ships.
+[Paired launches](perf-baseline.md) measured 522.2 ms and 45,256,704 bytes
+initial working set. Both budgets remain above target.
+
+## 2026-12-13 — Speech input
+
+The [speech input revision](speech-input-review-2026-12-13.md) adds
+6,656 bytes to the stripped Windows amd64 executable, taking it from
+26,316,288 to 26,322,944 bytes. Gzip level 9 grew from 9,938,596 to
+9,941,656 bytes. All shipped JavaScript grew from 2,864,878 to
+2,868,542 bytes (+3,664), or 867,106 to 868,430 bytes (+1,324) when
+gzipped per asset. No new runtime, model or package was added.
+The [paired launch test](perf-baseline.md) measured 520.1 ms to ready
+and 44,158,976 bytes initial working set. Both exceed the 500 ms and
+40 MB targets. A repeat after tests finished measured 521.3 ms and
+44,478,464 bytes. A separate Windows process counter check localized
+the increase to shareable resident pages. The cause remains open.
+
 ## 2026-12-13 — Go 1.26.12 security update
 
 Both columns were built here with `CGO_ENABLED=0`, `-buildvcs=false -trimpath`

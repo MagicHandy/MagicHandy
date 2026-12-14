@@ -32,7 +32,7 @@ func checkBufferedVelocityRefinement(t *testing.T, rate int) {
 		t.Fatal(err)
 	}
 	engine := &Engine{plan: NewMotionPlan("slow-phrase", target, settings, 0, 0, time.Unix(0, 0)), settings: settings, preservePlanKnots: true}
-	baseline, _, err := engine.fitMotionWindowLocked(0, 3000, bufferedProbeIntervalMillis, 128, 1)
+	baseline, _, err := engine.fitMotionWindowLocked(0, 3000, math.MaxInt64, bufferedProbeIntervalMillis, 128, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

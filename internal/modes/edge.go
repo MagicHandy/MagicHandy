@@ -237,6 +237,9 @@ func (m *Manager) holdingEntry(ctx context.Context, before motion.ActiveMotionSt
 			in.HoldingSpeed = holding.SpeedPercent
 			if holding.TempoOnly {
 				in.HoldingSpeed = holding.Tempo.LevelPercent
+			} else if holding.Flow != nil {
+				// A quicker entry can choose a wider band.
+				in.RangeMin, in.RangeMax = holding.Flow.MinPercent, holding.Flow.MaxPercent
 			}
 		}
 	}

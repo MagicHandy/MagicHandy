@@ -219,7 +219,7 @@ func (s *Server) autopilotModelTurn(
 		temperature = 0.98
 	}
 	service := chat.AutopilotService{
-		Provider:                    provider,
+		Provider:                    s.observePlanningStream(provider, kind, settings.LLM.Provider, input.SegmentIndex),
 		Prompt:                      prompt,
 		Model:                       settings.LLM.Model,
 		MaxTokens:                   max(settings.LLM.MaxOutputTokens, settings.LLM.ConnectionOutputFloor()),

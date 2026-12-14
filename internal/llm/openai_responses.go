@@ -168,7 +168,11 @@ func (p *OpenAIResponsesProvider) StreamChat(ctx context.Context, request ChatRe
 		return "", err
 	}
 	defer func() { _ = response.Body.Close() }()
-	raw, err := consumeResponsesStream(response.Body, request.OnProgress)
+	limit := 0
+	if p.options.PlanUsage && len(request.JSONSchema) > 0 {
+		limit = request.StructuredOutputByteLimit
+	}
+	raw, err := consumeResponsesStream(response.Body, request.OnProgress, limit)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
@@ -251,11 +255,59 @@ type responsesEvent struct {
 	} `json:"response"`
 }
 
-func consumeResponsesStream(reader io.Reader, progress func(ProviderProgress)) (string, error) {
+func (event *responsesEvent) activity(shape *draftShape) ProviderProgress {
+	update := ProviderProgress{Activity: true}
+	if event.Type == "response.output_text.delta" {
+		update.OutputBytes = len(event.Delta)
+		update.OutputWhitespaceBytes = shape.observe(event.Delta)
+		update.LongestWhitespaceRun = shape.longest
+	}
+	return update
+}
+
+// maxPlanWhitespaceRun bounds insignificant whitespace in a bounded plan.
+// Compact or indented motion JSON needs a few bytes between tokens. A
+// structured decoder can instead loop on whitespace until the deadline,
+// and plan sign-in cannot send an output token limit.
+const maxPlanWhitespaceRun = 256
+
+// draftShape tracks whitespace across streamed deltas without keeping text.
+type draftShape struct{ run, longest int }
+
+func (s *draftShape) observe(delta string) (whitespace int) {
+	for i := 0; i < len(delta); i++ {
+		switch delta[i] {
+		case ' ', '\t', '\n', '\r':
+			whitespace++
+			s.run++
+			s.longest = max(s.longest, s.run)
+		default:
+			s.run = 0
+		}
+	}
+	return whitespace
+}
+
+// appendResponseDelta applies the bounded-plan checks only when limit is set.
+func appendResponseDelta(output *strings.Builder, delta string, limit int, shape draftShape) error {
+	if limit > 0 && shape.longest > maxPlanWhitespaceRun {
+		return &CloudError{Kind: "plan_padding"}
+	}
+	if limit > 0 && len(delta) > limit-output.Len() {
+		return &CloudError{Kind: "plan_too_large"}
+	}
+	if err := appendStreamDelta(output, delta, nil); err != nil {
+		return &CloudError{Kind: "incomplete"}
+	}
+	return nil
+}
+
+func consumeResponsesStream(reader io.Reader, progress func(ProviderProgress), limit int) (string, error) {
 	scanner := bufio.NewScanner(io.LimitReader(reader, 4*maxStreamResponseBytes))
 	scanner.Buffer(make([]byte, 4096), maxStreamResponseBytes)
 	var output strings.Builder
 	var data []string
+	var shape draftShape
 	for scanner.Scan() {
 		line := scanner.Text()
 		if strings.HasPrefix(line, "data:") {
@@ -270,13 +322,14 @@ func consumeResponsesStream(reader io.Reader, progress func(ProviderProgress)) (
 			return "", &CloudError{Kind: "incomplete"}
 		}
 		data = nil
+		update := event.activity(&shape)
 		if progress != nil {
-			progress(ProviderProgress{Activity: true})
+			progress(update)
 		}
 		switch event.Type {
 		case "response.output_text.delta":
-			if err := appendStreamDelta(&output, event.Delta, nil); err != nil {
-				return "", &CloudError{Kind: "incomplete"}
+			if err := appendResponseDelta(&output, event.Delta, limit, shape); err != nil {
+				return "", err
 			}
 		case "response.refusal.delta", "response.refusal.done":
 			return "", &CloudError{Kind: "refusal"}

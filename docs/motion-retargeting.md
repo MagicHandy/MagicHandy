@@ -306,6 +306,19 @@ generated loop clock proportionally and updates its effective pace estimate.
 A first turn too close to the submitted tail can instead join later. The
 sampler continues to reject unrepresentable commands.
 
+An edit, or an Edge press, can arrive while an earlier join is still queued
+or playing.
+- If that join has not begun, none of it or its target was sent, so the new
+  join starts from the motion still playing. This also applies through a
+  chain of queued joins.
+- If it has begun, the earlier join finishes and the new one starts from its
+  target.
+
+In either case the handoff time is unchanged. Only when neither fits does the
+crossfade below apply. Crossfading out of an unfinished join could oppose two
+oscillators and briefly exceed both plans' peak speed. Edge is acknowledged
+only by a frame that reaches its first stroke.
+
 The [stroker review](stroker-flow-review-2026-12-12.md) records observed
 timing tradeoffs, pace calibration, wire checks and remaining limitations.
 
@@ -316,7 +329,10 @@ for 750 ms with a smootherstep weight. The weight has zero first derivative at
 both boundaries, so the handoff does not introduce a position or velocity snap.
 Because two moving curves can crossfade into a small extra turn, the final
 transition frame removes rapid reversals at or below 2% prominence while
-protecting its start and end. A phase-preserving tempo-only update whose
+protecting its start and end. The start is the first unsent millisecond. If
+the old path crosses a whole percent within that millisecond, no command can
+reach it. The sampler then releases that one point, because the sent tail
+already marks the old path at the handoff. A phase-preserving tempo-only update whose
 authored curve, spatial projection, and travel direction are unchanged switches
 pace directly at an already-continuous handoff (within 0.05%). Crossfading two
 differently paced copies of the same moving curve can cancel their velocities

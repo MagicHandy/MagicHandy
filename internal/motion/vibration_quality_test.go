@@ -52,7 +52,11 @@ func TestIndependentVibrationResolution(t *testing.T) {
 
 func reviewVibrationSteps(t *testing.T, spec VibrationSpec, ceiling, offset int) vibrationReview {
 	t.Helper()
-	const motorSteps = 20
+	return reviewMotorResolution(t, spec, ceiling, offset, 20, 20000)
+}
+
+func reviewMotorResolution(t *testing.T, spec VibrationSpec, ceiling, offset, motorSteps, duration int) vibrationReview {
+	t.Helper()
 	row := vibrationReview{Spec: spec, Ceiling: ceiling, PhaseMS: offset}
 	e := &Engine{}
 	e.setVibrationLocked(spec, 0)
@@ -62,8 +66,9 @@ func reviewVibrationSteps(t *testing.T, spec VibrationSpec, ceiling, offset int)
 	limit := float64(ceiling) / 100
 	last := -1
 	distinct := map[int]bool{}
-	for ms := 0; ms < 20000; ms += 100 {
+	for ms := 0; ms < duration; ms += 100 {
 		if ms%1000 == 0 {
+			timeline.Prune(int64(ms) - 2000)
 			frame := e.vibrationFrameLocked(int64(ms))
 			points := make([]companion.Point, len(frame.Points))
 			for i, p := range frame.Points {

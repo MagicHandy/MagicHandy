@@ -4,6 +4,12 @@ The [Autopilot optimization and test plan](docs/autopilot-optimization-plan.md)
 tracks the next experiments on effective pace, motor output, planner
 reliability and latency across devices. It includes the current control
 measurements and the criteria for adopting or rejecting a change.
+The [execution report](docs/autopilot-execution-2026-12-13.md) records
+the repeatable fixtures, shipped-path corrections, simulated Stop trials
+and the remaining constraints on local and ChatGPT / Terra planning.
+The [follow-up](docs/autopilot-follow-up-2026-12-13.md) covers the
+vibration schema fix, linked startup tests, bounded hosted drafts, settled
+motor feedback and the same-weight runner comparison.
 
 ElevenLabs speech works again with current accounts and restricted keys. The
 default voice and model are now Jessica and Eleven v4 Turbo. Settings checks
@@ -980,10 +986,14 @@ editable prompt sets, memory, and reset-to-defaults — Phase 10.)
    backend still cannot deliver Browser Bluetooth Stop, and current Cloud REST /
    Browser Bluetooth retry evidence remains open. No document may claim physical
    delivery after communication fails. Tracked as risk R23.
-6. **Voice end-to-end acceptance**: hold-to-talk decodes MediaRecorder output,
-   while hands-free capture remains active until the user stops it and uses
-   browser VAD to submit each phrase as PCM WAV to the managed parakeet.cpp
-   path; compressed/fake-WAV payloads fail at the API boundary.
+6. **Voice end-to-end acceptance** covers the [shared PCM capture and
+   transcription path](docs/speech-input-review-2026-12-13.md). Hold-to-talk
+   keeps a MediaRecorder fallback. Hands-free capture remains active until
+   the user stops it and uses browser VAD to submit each phrase as PCM WAV
+   to managed parakeet.cpp. The [detector evaluation](docs/speech-detectors-2026-12-13.md)
+   covers local Silero, the energy fallback, bounded short-phrase priority,
+   playback overlap review and accelerated replay. Acoustic echo-rejection
+   testing remains planned. Compressed or invalid WAVs fail at admission.
    Provider adapters, source-installer asset discovery, app-managed/custom
    separation, explicit enable/save/Start UI, and guarded Windows host-path
    browsing are implemented. A real Chrome/Edge transcription run remains R24

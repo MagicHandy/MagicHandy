@@ -230,13 +230,20 @@ func (v *IntifaceVibrator) silenceWithoutFailure(ctx context.Context, selection 
 		levels = append(levels, scalarLevel{index: motor.Index})
 	}
 	zeroCtx, cancel := context.WithTimeout(ctx, vibratorStopTimeout)
-	if v.session.requestOK(zeroCtx, buttplugScalarCmd, encodeScalarCmd(selection.deviceIndex, vibratorActuatorType, levels)) == nil {
+	zeroConfirmed := v.session.requestOK(zeroCtx, buttplugScalarCmd, encodeScalarCmd(selection.deviceIndex, vibratorActuatorType, levels)) == nil
+	if zeroConfirmed {
 		v.markSilent(selection.deviceIndex)
 	}
 	cancel()
 	stopCtx, cancel := context.WithTimeout(ctx, vibratorStopTimeout)
 	defer cancel()
-	return v.session.requestOK(stopCtx, "StopDeviceCmd", map[string]any{"DeviceIndex": selection.deviceIndex})
+	err := v.session.requestOK(stopCtx, "StopDeviceCmd", map[string]any{"DeviceIndex": selection.deviceIndex})
+	// The emergency barrier can reject ScalarCmd while still admitting
+	// StopDeviceCmd. Its acknowledgement also confirms silence.
+	if err == nil && !zeroConfirmed {
+		v.markSilent(selection.deviceIndex)
+	}
+	return err
 }
 
 // markSilent records a confirmed zero, so the pacer does not repeat it. An
@@ -244,9 +251,18 @@ func (v *IntifaceVibrator) silenceWithoutFailure(ctx context.Context, selection 
 func (v *IntifaceVibrator) markSilent(deviceIndex uint32) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if !v.selection.selected || v.selection.deviceIndex != deviceIndex {
+	// A run or test that began after this Stop keeps its own output.
+	if !v.selection.selected || v.selection.deviceIndex != deviceIndex || v.stream.playing || !v.testUntil.IsZero() {
 		return
 	}
+	// As after a confirmed emergency Stop, retire a zero the pacer prepared
+	// while silence was pending. It must not reach the wire after Stop, and
+	// its rejection must not mark the motors unknown again.
+	v.invalidateOutputLocked()
+	v.markSilentLocked()
+}
+
+func (v *IntifaceVibrator) markSilentLocked() {
 	for index := range v.selection.motors {
 		v.selection.motors[index].last = 0
 		v.selection.motors[index].written = 0

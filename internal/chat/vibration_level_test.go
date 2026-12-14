@@ -194,7 +194,17 @@ func TestStartingMovementRequiresTheModelToChooseALevel(t *testing.T) {
 			}
 			for _, branch := range schema.OneOf {
 				field := branch.Properties[tc.field]
-				nullable := field["anyOf"] != nil || field["type"] == "null"
+				if field == nil {
+					t.Fatalf("missing field %s", tc.field)
+				}
+				// A union of mode-specific objects can still require an
+				// explicit choice. Only a null alternative permits omission.
+				nullable := field["type"] == "null"
+				options, _ := field["anyOf"].([]any)
+				for _, option := range options {
+					choice := option.(map[string]any)
+					nullable = nullable || choice["type"] == "null"
+				}
 				if start := branch.Properties["action"]["const"] == MotionActionStart; start == nullable {
 					t.Fatalf("action %v: %s nullable=%t", branch.Properties["action"]["const"], tc.field, nullable)
 				}

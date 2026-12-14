@@ -100,3 +100,112 @@ func TestUnavailableVibrationStrictSchemaUsesTypedOffOrNull(t *testing.T) {
 		}
 	}
 }
+
+func TestVibrationSchemaMatchesAdmittedModes(t *testing.T) {
+	v := &VibrationContext{Independent: true, Ready: true}
+	choices := vibrationChoiceSchema(v, false)
+	for index, field := range []any{choices, startValue(choices)} {
+		schema, err := json.Marshal(map[string]any{"type": "object", "properties": map[string]any{"vibration": field}, "required": []string{"vibration"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		strict, err := llm.OpenAISchema(schema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var root map[string]any
+		if err = json.Unmarshal(strict, &root); err != nil {
+			t.Fatal(err)
+		}
+		branches := root["properties"].(map[string]any)["vibration"].(map[string]any)["anyOf"].([]any)
+		seen := map[string]bool{}
+		for _, branch := range branches {
+			object := branch.(map[string]any)
+			if object["type"] == "null" {
+				seen["null"] = true
+				continue
+			}
+			fields := object["properties"].(map[string]any)
+			for _, mode := range fields["mode"].(map[string]any)["enum"].([]any) {
+				name := mode.(string)
+				if seen[name] {
+					t.Fatalf("ambiguous %s branch", name)
+				}
+				seen[name] = true
+				for _, key := range []string{"beats", "rise_percent", "rest_percent", "accent", "restart"} {
+					if (fields[key] != nil) != (name == "wave" || name == "pulse") {
+						t.Fatalf("wrong field %s for %s", key, name)
+					}
+				}
+			}
+		}
+		for _, mode := range []string{"wave", "pulse", "off", "steady", "follow"} {
+			if !seen[mode] {
+				t.Fatalf("missing %s", mode)
+			}
+		}
+		if seen["null"] != (index == 0) {
+			t.Fatal("unexpected nullability")
+		}
+		raw, err := llm.DomainOutput(`{"vibration":{"mode":"wave","min_percent":20,"max_percent":60,"period_seconds":2,"beats":null,"accent":null,"restart":null,"rise_percent":null,"rest_percent":null}}`, schema)
+		if err != nil || strings.Contains(raw, "null") {
+			t.Fatalf("failed to restore omitted fields: %s %v", raw, err)
+		}
+	}
+	if _, err := parseVibrationSpec([]byte(`{"mode":"follow","min_percent":10,"max_percent":60,"period_seconds":0,"restart":false}`)); err == nil {
+		t.Fatal("invalid follow reached the engine")
+	}
+}
+
+func TestSteadyVibrationHasOneAuthoritativeLevel(t *testing.T) {
+	for _, input := range []string{
+		`{"mode":"steady","level_percent":37}`,
+		`{"mode":"steady","min_percent":37,"max_percent":37,"period_seconds":0}`,
+	} {
+		v, err := parseVibrationSpec([]byte(input))
+		if err != nil || v.MinPercent != 37 || v.MaxPercent != 37 || v.PeriodSeconds != 0 {
+			t.Fatalf("%v %v", v, err)
+		}
+	}
+	for _, input := range []string{
+		`{"mode":"steady","min_percent":15,"max_percent":70,"period_seconds":0}`,
+		`{"mode":"steady","level_percent":37,"min_percent":12}`,
+		`{"mode":"steady","level_percent":37,"level_percent":50}`,
+		`{"mode":"steady","level_percent":null}`,
+		`{"mode":"steady","level_percent":101}`,
+		`{"mode":"wave","level_percent":50}`,
+		`{"mode":"steady","level_percent":25.5}`,
+	} {
+		if _, err := parseVibrationSpec([]byte(input)); err == nil {
+			t.Fatal("accepted ambiguous strength")
+		}
+	}
+}
+
+func TestVibrationBranchesNameTheModeFirst(t *testing.T) {
+	caps := Capabilities{Motion: true, AdvancedMotion: true, MotionMode: MotionModeCreativeV2}
+	for _, v := range []*VibrationContext{{Independent: true, Ready: true}, {Independent: true, Ready: true, Stopped: true}} {
+		// The full response schema as a local decoder receives it.
+		state := MotionContext{Outputs: &OutputContext{Strokers: 1, Vibrator: v}}
+		encoded := withVibrationSchema(json.RawMessage(`{"type":"object","properties":{"reply":{"type":"string"}},"required":["reply"]}`), caps, &state)
+		vibration := string(encoded[strings.Index(string(encoded), `"vibration"`):])
+		branches := strings.Split(vibration, `"properties":{`)[1:]
+		if len(branches) == 0 {
+			t.Fatal("no object branches")
+		}
+		for _, branch := range branches {
+			if !strings.HasPrefix(branch, `"mode":`) {
+				t.Fatalf("mode is not the first property: %.60s", branch)
+			}
+		}
+	}
+	// An escaped discriminator decodes like a plain one.
+	for _, raw := range []string{
+		`{"mode":"steady","level_percent":40}`,
+		`{"mode":"wave","min_percent":10,"max_percent":60,"period_seconds":2,"beats":2}`,
+	} {
+		if _, err := parseVibrationSpec([]byte(raw)); err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+	}
+}

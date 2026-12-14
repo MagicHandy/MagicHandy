@@ -160,3 +160,59 @@ func BenchmarkVibrationRetarget(b *testing.B) {
 		r.entryPhase(old, next, 5300)
 	}
 }
+
+func TestVibrationPhrasePreviewWarnsWhenAccentsMerge(t *testing.T) {
+	for _, accent := range []string{"build", "fade", "first", "even"} {
+		spec := VibrationSpec{Mode: "pulse", MinPercent: 10, MaxPercent: 80, PeriodSeconds: 6, Beats: 6, Accent: accent}
+		for _, steps := range []int{20, 100} {
+			for _, phase := range []int64{0, 73, 1150, 5800} {
+				p := vibrationPlan{spec: spec, phaseMillis: phase}
+				res := VibrationResolution{Steps: steps, MaxPercent: 20}
+				row := res.summarize(&p, 2000)
+				if row.PreviewLevels < 2 || row.AccentMerged != (steps == 20 && (accent == "build" || accent == "fade")) {
+					t.Fatalf("steps %d phase %d preview %+v", steps, phase, row)
+				}
+				if p.spec != spec || p.phaseMillis != phase {
+					t.Fatal("preview changed applied envelope")
+				}
+			}
+		}
+	}
+}
+
+func TestVibrationPlateauExcludesRestsAndSilence(t *testing.T) {
+	r := VibrationResolution{Steps: 20, MaxPercent: 20}
+	for _, tc := range []struct {
+		mode                        string
+		floor, peak, rest, expected int
+	}{
+		{"wave", 15, 18, 0, 8000}, {"wave", 15, 18, 75, 2000}, {"wave", 0, 0, 0, 0},
+		{"steady", 70, 70, 0, 0}, {"off", 0, 0, 0, 0},
+	} {
+		s := VibrationSpec{Mode: tc.mode, MinPercent: tc.floor, MaxPercent: tc.peak, RestPercent: tc.rest}
+		if s.cyclic() {
+			s.PeriodSeconds = 8
+		}
+		if err := s.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		got := r.summarize(&vibrationPlan{spec: s, fromMillis: 125, phaseMillis: 3000}, 8125)
+		if got.PositivePlateauMS != tc.expected || got.PlateauMS != 8000 {
+			t.Errorf("%v produced %+v", s, got)
+		}
+	}
+}
+
+func TestVibrationPreviewSettlesAcrossCycles(t *testing.T) {
+	for _, period := range []float64{2, 4, 6, 8, 12} {
+		wave := VibrationSpec{Mode: "wave", PeriodSeconds: period, MinPercent: 35, MaxPercent: 50}
+		resolution := VibrationResolution{Steps: 20, MaxPercent: 20}
+		for _, tc := range []struct{ floor, want int }{{35, 1}, {25, 2}} {
+			wave.MinPercent = tc.floor
+			row := resolution.summarize(&vibrationPlan{spec: wave}, 30000)
+			if row.PreviewLevels != tc.want || row.Spec != wave {
+				t.Errorf("expected %d settled steps, got %+v", tc.want, row)
+			}
+		}
+	}
+}

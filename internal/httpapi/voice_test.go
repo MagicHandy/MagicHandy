@@ -666,6 +666,13 @@ func TestVoiceManagerConfigUsesAppManagedParakeetAssets(t *testing.T) {
 
 	got := voiceManagerConfig(settings, "", dataDir)
 	wantArgs := strings.Join([]string{"-server-path", serverPath, "-server-model", modelPath, "-server-port", "8990"}, "|")
+	wantThreads := ""
+	if runtime.GOMAXPROCS(0) >= 24 {
+		wantThreads = "12"
+	}
+	if got.ASR.Env["MAGICHANDY_PARAKEET_THREADS"] != wantThreads {
+		t.Fatalf("app runner thread hint = %q, want %q", got.ASR.Env["MAGICHANDY_PARAKEET_THREADS"], wantThreads)
+	}
 	if got.ASR.Command != "app-worker" || strings.Join(got.ASR.Args, "|") != wantArgs {
 		t.Fatalf("app-managed Parakeet composition = %+v, want args %q", got.ASR, wantArgs)
 	}
@@ -1084,7 +1091,13 @@ func TestVoiceTranscriptionUsesASRQueueAndReturnsTranscript(t *testing.T) {
 		t.Fatalf("ASR request ID = %q, want role-prefixed ID", accepted.Request.ID)
 	}
 
-	snapshot := waitForVoiceRequestDone(t, server, accepted.Request.ID)
+	result := httptest.NewRecorder()
+	server.Handler().ServeHTTP(result, withController(httptest.NewRequest(http.MethodGet, "/api/voice/requests/"+accepted.Request.ID+"?wait=1", nil)))
+	var completed struct{ Request voice.RequestSnapshot }
+	if err := json.Unmarshal(result.Body.Bytes(), &completed); err != nil || result.Code != http.StatusOK || completed.Request.State != voice.RequestStateDone {
+		t.Fatalf("transcription wait code=%d state=%s err=%v", result.Code, completed.Request.State, err)
+	}
+	snapshot := completed.Request
 	if len(snapshot.Transcript) != 1 || snapshot.Transcript[0].Text != "stub transcript" {
 		t.Fatalf("transcript = %+v", snapshot)
 	}

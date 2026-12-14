@@ -1,5 +1,85 @@
 # Performance Baseline
 
+## 2026-12-13 — Linked Autopilot follow-up
+
+Three interleaved launches per stripped Windows amd64 binary repeated
+the fresh simulated-state procedure below while Go tests were running.
+
+| Median | Earlier Autopilot | Linked follow-up |
+| --- | ---: | ---: |
+| Ready | 522.2 ms | 517.5 ms |
+| Initial working set | 44,896,256 B | 28,585,984 B |
+| Later working set | 44,896,256 B | 28,585,984 B |
+| Later private bytes | 59,461,632 B | 60,047,360 B |
+
+Working set varied sharply across comparison builds despite similar
+private memory. Repeat without concurrent test load for a release score.
+See [the scorecard](goal-scorecard.md) for binary size.
+
+## 2026-12-13 — Autopilot
+
+Three interleaved launches per stripped Windows amd64 build used fresh
+simulation data on loopback and health polling without loaded workers.
+The first working set averages three samples after four state requests.
+The later reading follows a further 4.5 seconds of idle time.
+
+| Median | Previous detector build | Autopilot build |
+| --- | ---: | ---: |
+| Ready | 521.6 ms | 518.7 ms |
+| Initial working set | 44,900,352 B | 44,601,344 B |
+| Later working set | 44,900,352 B | 44,601,344 B |
+| Later private bytes | 59,518,976 B | 58,675,200 B |
+
+The small startup difference is within the spread of trial times.
+See the [scorecard](goal-scorecard.md) for binary weight.
+
+## 2026-12-13 — Hands-free detector
+
+The [neural detector](speech-detectors-2026-12-13.md) comparison used
+three interleaved fresh launches per build on the same Windows host,
+simulated motion, loopback health polling and no loaded workers. The
+previous build had a 564.7 ms high reading. Use medians for this small sample.
+
+| Median | Previous speech build | Silero build |
+| --- | ---: | ---: |
+| Ready | 521.3 ms | 522.2 ms |
+| Initial working set | 44,711,936 B | 45,256,704 B |
+| Later working set | 44,711,936 B | 45,256,704 B |
+| Private bytes | 59,334,656 B | 60,162,048 B |
+
+The 500 ms and 40 MB targets remain open. These launches measure the
+embedded server. The browser loads the 643,854-byte model only when
+starting hands-free input. The separate replay records browser detector
+compute and Node heap without a live microphone.
+
+## 2026-12-13 — Speech input
+
+Six interleaved launches compared the compact Autopilot build with
+the [speech input build](speech-input-review-2026-12-13.md) on Windows
+amd64. Both were stripped and path-trimmed with CGO disabled, fresh
+data, simulated motion and no model or speech worker in the measured
+process. Other tests ran concurrently.
+
+| Median of three launches | Compact Autopilot | Speech input |
+| --- | ---: | ---: |
+| Ready (ms) | 523.3 | 520.1 |
+| Initial working set (bytes) | 27,742,208 | 44,158,976 |
+| Working set after 4.5 s more (bytes) | 27,742,208 | 44,158,976 |
+| Private bytes | 59,498,496 | 60,112,896 |
+
+After the test suites finished, a second pass in reverse order measured
+518.1 versus 521.3 ms to ready and 28,004,352 versus 44,478,464 bytes
+resident. A simultaneous pair using Windows process counters measured
+28,475,392 versus 44,634,112 bytes resident, of which 12,795,904 versus
+12,550,144 were private. The difference was in shareable pages. The
+cause of the extra residency is unresolved. Both builds still miss the
+startup target and the speech build exceeds 40 MB total working set.
+
+The ASR buffer benchmark for a 960,044-byte upload measured 2,146,109
+bytes and 25 allocations per read with the former generic reader versus
+966,705 bytes and two allocations with the known-length reader. That
+benchmark excludes staging, inference and browser memory.
+
 ## 2026-12-13 — Compact Autopilot planning
 
 The [planner review](autopilot-compact-review.md) used the preceding

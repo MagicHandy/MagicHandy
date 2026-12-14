@@ -32,14 +32,14 @@ func (p *MotionPlan) fitStrokeInterval(floor int64) {
 // already sent to the device.
 func (e *Engine) fitStrokeTransition(previous MotionPlan, history *planTransition, next *MotionPlan, start int64) *planTransition {
 	candidate := *next
-	join := layeredTurnTransition(previous, history, &candidate, start)
+	join := joinStrokePlans(previous, history, &candidate, start)
 	if join == nil {
 		return nil
 	}
 	if e.minimumPointIntervalMillis > 0 && e.lastSample != nil {
 		earliest := e.lastSample.TimeMillis + e.minimumPointIntervalMillis
 		if join.endMillis < earliest && len(candidate.knotTimesBetween(join.endMillis, earliest)) > 0 {
-			if later := layeredTurnTransition(previous, history, next, earliest); later != nil {
+			if later := joinStrokePlans(previous, history, next, earliest); later != nil {
 				later.startMillis = start
 				return later
 			}
@@ -47,6 +47,42 @@ func (e *Engine) fitStrokeTransition(previous MotionPlan, history *planTransitio
 	}
 	*next = candidate
 	return join
+}
+
+// joinStrokePlans also handles an edit that arrives during an earlier join.
+// Crossfading from that unfinished join can oppose two oscillators and
+// surge. If the earlier join has not begun, nothing of it or of its target
+// was sent, so join directly from the motion still playing. Otherwise let it
+// finish and join from its target. The handoff itself never moves.
+func joinStrokePlans(previous MotionPlan, history *planTransition, next *MotionPlan, start int64) *planTransition {
+	join := func(from MotionPlan, path *planTransition, at int64) *planTransition {
+		candidate := *next
+		bridge := layeredTurnTransition(from, path, &candidate, at)
+		if bridge != nil {
+			*next = candidate
+		}
+		return bridge
+	}
+	if bridge := join(previous, history, start); bridge != nil {
+		return bridge
+	}
+	active := history
+	if active == nil || start >= active.endMillis {
+		return nil
+	}
+	if active.stroke != nil && start < active.strokeStartMillis {
+		// The queued join may itself wait for an earlier one.
+		candidate := *next
+		if bridge := joinStrokePlans(active.previousPlan, active.previousTransition, &candidate, start); bridge != nil {
+			*next = candidate
+			return bridge
+		}
+	}
+	later := join(previous, history, active.endMillis)
+	if later != nil {
+		later.startMillis = start
+	}
+	return later
 }
 
 // A fractional turn can round to the previous append's final millisecond.

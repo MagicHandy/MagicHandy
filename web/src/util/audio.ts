@@ -4,6 +4,9 @@
 import type { PCMChunk } from "./pcm-stream";
 import { SpeechBuffer } from "./speech-buffer";
 const activePlayback = new Map<AudioBufferSourceNode, () => void>();
+// Both blob and streaming playback register their scheduled sources here.
+export function hasSpeechPlayback() { return activePlayback.size > 0; }
+
 let playbackContext: AudioContext | null = null;
 let playbackGeneration = 0;
 

@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/mapledaemon/MagicHandy/internal/voice"
 	"github.com/mapledaemon/MagicHandy/internal/voice/parakeetworker"
@@ -19,6 +20,8 @@ func main() {
 	serverPath := flag.String("server-path", "", "parakeet-server executable to manage locally")
 	serverModel := flag.String("server-model", "", "local GGUF model file for a managed parakeet-server")
 	serverPort := flag.Int("server-port", parakeetworker.DefaultServerPort, "loopback port for a managed parakeet-server")
+	threads, _ := strconv.Atoi(os.Getenv("MAGICHANDY_PARAKEET_THREADS"))
+	serverThreads := flag.Int("server-threads", threads, "managed CPU thread count (0 uses runner defaults)")
 	flag.Parse()
 
 	mode := "external server " + *baseURL
@@ -31,11 +34,12 @@ func main() {
 	}
 
 	err := parakeetworker.Run(os.Stdin, os.Stdout, parakeetworker.Options{
-		BaseURL:     *baseURL,
-		Model:       *model,
-		ServerPath:  *serverPath,
-		ServerModel: *serverModel,
-		ServerPort:  *serverPort,
+		BaseURL:       *baseURL,
+		Model:         *model,
+		ServerPath:    *serverPath,
+		ServerModel:   *serverModel,
+		ServerPort:    *serverPort,
+		ServerThreads: *serverThreads,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "voice-parakeet-worker: %v\n", err)

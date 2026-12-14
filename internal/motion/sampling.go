@@ -95,18 +95,47 @@ func motionProbeTimes(
 		}
 	}
 	if transitionInChunk {
-		for _, at := range transitionBoundaryTimes(transition, chunkStart, chunkEnd) {
-			times = append(times, at)
-			// Probe every boundary, but a C2 splice can join mid-stroke.
-			// Pinning such a point one millisecond past the submitted tail can
-			// force an impossible whole-percent step. True turns are pinned above.
-			if transition.stroke == nil || !preservePlanKnots {
-				mandatory[at] = struct{}{}
+		// Probe every boundary. Each transition in the chain decides its own
+		// pins: a crossfade keeps the exact handoffs, but a C2 splice can join
+		// mid-stroke, and pinning such a point one millisecond past the
+		// submitted tail can force an impossible whole-percent step. True
+		// turns are pinned above.
+		for node := transition; node != nil; node = node.previousTransition {
+			single := *node
+			single.previousTransition = nil
+			for _, at := range transitionBoundaryTimes(&single, chunkStart, chunkEnd) {
+				times = append(times, at)
+				if node.stroke == nil || !preservePlanKnots {
+					mandatory[at] = struct{}{}
+				}
 			}
 		}
 	}
 	sort.Slice(times, func(left, right int) bool { return times[left] < times[right] })
 	return uniqueMillis(times), mandatory, transitionInChunk
+}
+
+// releaseUnreachableHandoff unpins a transition boundary, normally a
+// crossfade start, that falls on the first unsent millisecond when the path
+// crosses a whole percent in that millisecond. No command can make that
+// step, and the sent tail already marks the old path at the handoff. A true
+// turn stays pinned. As in motionProbeTimes, a knot inside a blend is not
+// one: the incoming plan has no weight where a crossfade starts.
+func (e *Engine) releaseUnreachableHandoff(times []int64, mandatory map[int64]struct{}, chunkStart int64, resolution float64) []int64 {
+	tail := e.lastSample
+	if tail == nil || resolution <= 0 || tail.TimeMillis != chunkStart-1 || len(times) == 0 || times[0] != chunkStart {
+		return times
+	}
+	if _, pinned := mandatory[chunkStart]; !pinned ||
+		(!motionPathBlendsAt(e.transition, chunkStart) && len(motionPathKnotTimes(e.plan, e.transition, chunkStart, chunkStart+1)) > 0) {
+		return times
+	}
+	at := sampleMotionPath(e.plan, e.transition, chunkStart)
+	if quantizedMotionPosition(at.PositionPercent, resolution) == quantizedMotionPosition(tail.PositionPercent, resolution) {
+		return times
+	}
+	delete(mandatory, chunkStart)
+	return times[1:]
 }
 
 func (e *Engine) nextMotionSamplesLocked() ([]MotionSample, error) {
@@ -130,11 +159,18 @@ func (e *Engine) nextMotionSamplesLocked() ([]MotionSample, error) {
 	if maximumPoints < 2 {
 		maximumPoints = maximumAdaptiveChunkPoints
 	}
+	// Only a lookahead window has an optional final probe that the next
+	// append can fit again. A fixed-length window must reach its tail.
+	requiredThrough := int64(math.MaxInt64)
+	if useNaturalCutoff {
+		requiredThrough = targetTail
+	}
 
 	for {
 		samples, mandatory, err := e.fitMotionWindowLocked(
 			chunkStart,
 			windowEnd,
+			requiredThrough,
 			probeIntervalMillis,
 			maximumPoints,
 			positionResolution,
@@ -173,6 +209,7 @@ func (e *Engine) nextMotionSamplesLocked() ([]MotionSample, error) {
 func (e *Engine) fitMotionWindowLocked(
 	chunkStart int64,
 	windowEnd int64,
+	requiredThrough int64,
 	probeIntervalMillis int64,
 	maximumPoints int,
 	positionResolution float64,
@@ -186,6 +223,9 @@ func (e *Engine) fitMotionWindowLocked(
 		e.plan, e.transition, e.preservePlanKnots,
 		chunkStart, windowEnd, selectedProbeInterval, maximumPoints,
 	)
+	if transitionInChunk && e.minimumPointIntervalMillis == 0 {
+		times = e.releaseUnreachableHandoff(times, mandatory, chunkStart, positionResolution)
+	}
 
 	samples := make([]MotionSample, 0, len(times)+1)
 	hasPreviousAnchor := e.lastSample != nil && (len(times) == 0 || e.lastSample.TimeMillis < times[0])
@@ -205,19 +245,24 @@ func (e *Engine) fitMotionWindowLocked(
 		}
 		return e.fitImmediateMotionSamples(referenceSamples, positionResolution, hasPreviousAnchor)
 	}
-	positionTolerance := e.generatedPositionTolerance(transitionInChunk)
-	samples = simplifyMotionSamples(samples, positionTolerance, mandatory)
+	var anchor *MotionSample
+	if hasPreviousAnchor {
+		anchor = e.lastSample
+	}
+	// Each run of strokes keeps its own position allowance (see
+	// positionToleranceSpans). Removing chatter still looks at the whole
+	// window: a span's end is not a reversal.
+	spans := e.positionToleranceSpans(referenceSamples, mandatory, transitionInChunk)
+	samples = spans.each(samples, func(part []MotionSample, tolerance float64) []MotionSample {
+		return simplifyMotionSamples(part, tolerance, mandatory)
+	})
 	if transitionInChunk {
 		samples = stabilizeTransitionSamples(samples, mandatory)
 	}
 	if positionResolution > 0 {
-		samples = simplifyQuantizedMotionSamples(
-			samples,
-			positionResolution,
-			positionTolerance+positionResolution/2,
-			mandatory,
-			e.plan.Target.continuousCurve(),
-		)
+		samples = spans.each(samples, func(part []MotionSample, tolerance float64) []MotionSample {
+			return simplifyQuantizedMotionSamples(part, positionResolution, tolerance+positionResolution/2, mandatory, e.plan.Target.continuousCurve())
+		})
 		if transitionInChunk {
 			samples = stabilizeTransitionSamples(samples, mandatory)
 		}
@@ -225,17 +270,44 @@ func (e *Engine) fitMotionWindowLocked(
 	if hasPreviousAnchor {
 		samples = samples[1:]
 	}
-	if positionResolution > 0 && e.plan.Target.continuousCurve() {
-		samples = e.refineContinuousSamples(samples, referenceSamples, mandatory, positionResolution, positionTolerance, hasPreviousAnchor, transitionInChunk)
+	if positionResolution <= 0 || !e.plan.Target.continuousCurve() {
+		return samples, mandatory, nil
 	}
-	if positionResolution > 0 && e.plan.Target.continuousCurve() {
-		var err error
-		samples, err = e.retimeBufferedSamples(samples, referenceSamples, mandatory, positionResolution, positionTolerance, hasPreviousAnchor)
-		if err != nil {
-			return nil, nil, err
-		}
+	samples = e.refineContinuousSamples(samples, referenceSamples, mandatory, positionResolution, spans.between, anchor, transitionInChunk)
+	samples, err := e.retimeToleranceSpans(samples, referenceSamples, mandatory, positionResolution, spans, anchor, requiredThrough)
+	if err != nil {
+		return nil, nil, err
 	}
 	return samples, mandatory, nil
+}
+
+// retimeToleranceSpans retimes each span at its own allowance. Spans meet at
+// mandatory points, whose times never move, so this matches one pass over
+// the window. Only the last span can end at an unsent lookahead probe.
+func (e *Engine) retimeToleranceSpans(samples, reference []MotionSample, mandatory map[int64]struct{}, resolution float64, spans toleranceSpans, anchor *MotionSample, requiredThrough int64) ([]MotionSample, error) {
+	var fitted []MotionSample
+	first := 0
+	for index, tolerance := range spans.tolerances {
+		last, through := len(samples)-1, requiredThrough
+		if index < len(spans.tolerances)-1 {
+			if boundary, ok := sampleAt(samples, first, spans.bounds[index+1]); ok {
+				last, through = boundary, math.MaxInt64
+			} else {
+				tolerance = spans.minimumFrom(index)
+			}
+		}
+		part, err := e.retimeBufferedSpan(samples[first:last+1], reference, mandatory, resolution, tolerance, anchor, through)
+		if err != nil {
+			return nil, err
+		}
+		fitted = append(fitted, part...)
+		if last == len(samples)-1 || len(fitted) == 0 {
+			break
+		}
+		tail := fitted[len(fitted)-1]
+		anchor, first = &tail, last+1
+	}
+	return fitted, nil
 }
 
 func (e *Engine) fitImmediateMotionSamples(reference []MotionSample, resolution float64, hasPrevious bool) ([]MotionSample, map[int64]struct{}, error) {
@@ -262,11 +334,20 @@ func (e *Engine) fitImmediateMotionSamples(reference []MotionSample, resolution 
 }
 
 func (e *Engine) retimeBufferedSamples(samples, reference []MotionSample, mandatory map[int64]struct{}, resolution, positionTolerance float64, hasPrevious bool) ([]MotionSample, error) {
+	var anchor *MotionSample
 	if hasPrevious {
-		samples = append([]MotionSample{*e.lastSample}, samples...)
+		anchor = e.lastSample
+	}
+	return e.retimeBufferedSpan(samples, reference, mandatory, resolution, positionTolerance, anchor, math.MaxInt64)
+}
+
+func (e *Engine) retimeBufferedSpan(samples, reference []MotionSample, mandatory map[int64]struct{}, resolution, positionTolerance float64, anchor *MotionSample, requiredThrough int64) ([]MotionSample, error) {
+	hasPrevious := anchor != nil
+	if hasPrevious {
+		samples = append([]MotionSample{*anchor}, samples...)
 	}
 	if e.transition == nil {
-		fitted, err := fitQuantizedMotionTiming(samples, reference, mandatory, resolution, referenceTravelRateForSpeed(100, e.settings.HandyModel), e.samplingTolerance(positionTolerance), 1)
+		fitted, err := fitQuantizedMotionTimingThrough(samples, reference, mandatory, resolution, referenceTravelRateForSpeed(100, e.settings.HandyModel), e.samplingTolerance(positionTolerance), 1, requiredThrough)
 		if err != nil {
 			return nil, err
 		}
@@ -295,8 +376,12 @@ func (e *Engine) retimeBufferedSamples(samples, reference []MotionSample, mandat
 		for end < len(samples)-1 && !blendedEdge(end) {
 			end++
 		}
-		section, err := fitQuantizedMotionTiming(samples[start:end+1], reference, mandatory, resolution,
-			referenceTravelRateForSpeed(100, e.settings.HandyModel), e.samplingTolerance(positionTolerance), 1)
+		through := int64(math.MaxInt64)
+		if end == len(samples)-1 {
+			through = requiredThrough
+		}
+		section, err := fitQuantizedMotionTimingThrough(samples[start:end+1], reference, mandatory, resolution,
+			referenceTravelRateForSpeed(100, e.settings.HandyModel), e.samplingTolerance(positionTolerance), 1, through)
 		if err != nil {
 			return nil, err
 		}

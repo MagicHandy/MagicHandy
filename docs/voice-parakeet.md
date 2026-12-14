@@ -119,6 +119,16 @@ lists are exposed only by the **Custom worker** provider. The load response
 names missing paths, model files, unreachable servers, and port conflicts
 directly.
 
+## Runner tuning
+
+On hosts with at least 24 logical processors available to Go, the app
+suggests 12 threads for the pinned CPU runner through the worker's
+`MAGICHANDY_PARAKEET_THREADS` environment variable. The worker accepts
+`-server-threads N` for explicit managed launches. Zero leaves the server
+default intact. Custom runner paths get no automatic hint. The review
+host also tested GPU runners through the existing custom local option.
+See the [runtime comparison](speech-detectors-2026-12-13.md).
+
 ## Worker Behavior
 
 - Load starts a managed runner, then waits for `GET /health`. External servers
@@ -135,9 +145,12 @@ directly.
   decode path without inserting spoken content into chat or motion.
 - A failed automatic load fails Start and stops the just-started adapter; the UI
   never treats a running but unloaded worker as microphone-ready.
-- Browser MediaRecorder output is decoded in the browser, then downmixed,
-  resampled to 16 kHz, and encoded as PCM16 WAV in one output-rate pass. The
-  raw-WAV HTTP upload avoids browser base64/JSON expansion. The core validates
+- Both capture modes prefer mono PCM from an AudioWorklet. A 16 kHz context
+  lets Web Audio filter and resample before sending 20 ms blocks to the
+  page. If only a native-rate context works, the encoder uses a windowed
+  sinc filter before downsampling. Hold-to-talk can also fall back to
+  MediaRecorder with filtered Web Audio conversion. The raw PCM16 WAV
+  upload avoids browser base64/JSON expansion. The core validates
   the bytes and stages a private, process-session `audio_ref` that is removed on
   completion, cancellation, failure, or clean shutdown; stale crashed sessions
   older than the bounded request window are reaped at startup. The managed API
@@ -146,12 +159,24 @@ directly.
 
 Browser microphone capture is implemented on localhost. The Chat control
 defaults to a user-started hands-free session that transcribes successive
-silence-delimited phrases until the user stops it. An AudioWorklet supplies mono
-PCM to a bounded browser VAD; sensitivity, end-of-speech delay, noise
-suppression, input selection, level, and queue status are available in the
-microphone menu and persisted by the backend. Hold-to-talk remains available
-and capped at 30 seconds. This does not claim background auto-start or recording
-without a visible user-owned session.
+silence-delimited phrases until the user stops it. Hands-free mode uses
+local Silero inference with an energy fallback. Confident phrases can
+end sooner at settings up to 900 ms. Longer waits remain fixed. Speech
+overlapping local app playback goes to the message draft for review.
+Hold-to-talk does not use VAD or this playback rule.
+The backend stores sensitivity, end-of-speech delay, noise suppression
+and input mode. The microphone menu also offers device selection, level
+and queue status. Hold-to-talk bypasses the detector and caps audio at
+30 seconds. An ordinary release drains the last partial block. Emergency
+Stop discards it immediately.
+
+Three ordinary phrases can wait as 16 kHz PCM16 WAVs. One extra slot
+is available for a brief candidate. Controls require a complete transcript.
+Ordinary transcripts retain their capture order. Each phrase is
+uploaded once. An unfinished upload receipt is followed by a bounded
+status wait that wakes on completion, failure or cancellation. See the
+[speech input evaluation](speech-input-review-2026-12-13.md).
+
 Recognized speech uses the same chat and motion safety path as typed chat; it
 never bypasses limits, smoothing, controller ownership, or Emergency Stop. The
 Stop path also discards browser capture, invalidates voice results, cancels

@@ -77,6 +77,27 @@ func TestManualChatResumesVibrationAfterStop(t *testing.T) {
 }
 
 // An admitted human request does not survive a later Stop or a changed output.
+func TestVibrationProposalIndependentOfMotionAction(t *testing.T) {
+	s := independentVibrationServer(t)
+	s.llm.provider = &scriptedLLMProvider{responses: []string{vibrationResumeResponse}}
+	body := postChatStream(t, s, `{"message":"Play a wave on the vibrator."}`)
+	if strings.Contains(body, "event: error") || !strings.Contains(body, `"proposed_outputs":{"vibration":true}`) {
+		t.Fatalf("missing vibration proposal in stream: %s", body)
+	}
+	session, err := s.chatLog.ActiveSessionIDContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.chatLog.RecentSession(session, 2)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("history size=%d error=%v", len(rows), err)
+	}
+	info := rows[1].Diagnostics
+	if info.MotionAction != chat.MotionActionNone || info.ProposedOutputs == nil || !info.ProposedOutputs.Vibration {
+		t.Fatalf("independent edit missing from history: %+v", info)
+	}
+}
+
 func TestManualVibrationResumeRejectsChangedAuthority(t *testing.T) {
 	for _, change := range []string{"stop", "resume now", "manual control", "disconnect", "off", "cancel"} {
 		t.Run(change, func(t *testing.T) {

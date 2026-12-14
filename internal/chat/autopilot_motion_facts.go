@@ -148,7 +148,13 @@ func writeVibrationVarietyFacts(b *strings.Builder, v *VibrationContext) {
 		return
 	}
 	if current.PreviewLevels == 1 {
-		b.WriteString("This cycle projects to one motor level. If variation is wanted, find more contrast within the requested limits or use distinct spacing. ")
+		b.WriteString("This cycle projects to one motor level after settling. Timing edits alone may still feel steady. When variation is wanted and the floor is free, lower the floor within the request while retaining the peak. Preserve fixed levels, holds and rests. ")
+	}
+	if current.AccentMerged && current.PreviewLevels > 1 {
+		b.WriteString("The motor may round distinct beat peaks together. If grouping is free, try fewer accented beats or change the spacing. Keep requested counts, direction, floor and peak. ")
+	}
+	if current.PositivePlateauMS > 2000 && current.PreviewLevels > 1 {
+		fmt.Fprintf(b, "Estimated steady positive step lasted %.1fs outside rests. If a moving rhythm is wanted and timing is free, shorten the swell or redistribute beats. Keep requested holds, rests, counts and strength. ", float64(current.PositivePlateauMS)/1000)
 	}
 	writeRecentAccents(b, recent)
 	if len(recent) < 3 {

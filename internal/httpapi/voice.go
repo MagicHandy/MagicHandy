@@ -92,6 +92,11 @@ func voiceManagerConfig(settings config.VoiceSettings, executablePath, dataDir s
 		command := resolveWorkerBinary(settings.ASRWorkerPath, executablePath, dataDir, "voice-parakeet-worker")
 		if command != "" && serverPath != "" && modelPath != "" {
 			asr.Command = command
+			// A hint keeps older worker binaries compatible. Only tune the
+			// pinned CPU runner, leaving custom and GPU builds untouched.
+			if settings.ParakeetSource == config.ParakeetSourceApp && runtime.GOMAXPROCS(0) >= 24 {
+				asr.Env = map[string]string{"MAGICHANDY_PARAKEET_THREADS": "12"}
+			}
 			asr.Args = []string{"-server-path", serverPath, "-server-model", modelPath, "-server-port", strconv.Itoa(settings.ParakeetServerPort)}
 		}
 	case config.VoiceASRProviderOpenAICompat:
@@ -1133,6 +1138,16 @@ func (s *Server) handleVoiceRequestGet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("unknown voice request"))
 		return
 	}
+	// Ordinary status reads and streaming TTS remain immediate. ASR
+	// consumers can wait for the terminal frame without a polling timer.
+	if pending.Role == voice.RoleASR && r.URL.Query().Get("wait") == "1" {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		pending.Wait(ctx)
+		cancel()
+		if r.Context().Err() != nil {
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"request": s.clientVoiceRequest(r, pending.Snapshot())})
 }
 
@@ -1239,133 +1254,6 @@ func (s *Server) applyVoiceSettingsTransition(previous, next config.Settings) {
 	s.stopVoiceAutoload()
 	s.voice.Configure(nextConfig)
 	s.startVoiceAutoload(next.Voice)
-}
-
-func (s *Server) handleVoiceTranscription(w http.ResponseWriter, r *http.Request) {
-	if !s.requireController(w, r) {
-		return
-	}
-	stopSequence, err := s.requestStopSequence(r)
-	if err != nil {
-		writeError(w, http.StatusConflict, err)
-		return
-	}
-
-	var audio []byte
-	var format string
-	contentType := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]))
-	if strings.HasPrefix(contentType, "audio/") {
-		format = strings.TrimPrefix(contentType, "audio/")
-		r.Body = http.MaxBytesReader(w, r.Body, maxVoiceAudioBytes)
-		var err error
-		audio, err = io.ReadAll(r.Body)
-		_ = r.Body.Close()
-		if err != nil {
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
-				writeError(w, http.StatusRequestEntityTooLarge, errors.New("recorded audio exceeds 32 MiB"))
-				return
-			}
-			writeError(w, http.StatusBadRequest, fmt.Errorf("read recorded audio: %w", err))
-			return
-		}
-	} else {
-		var body struct {
-			AudioB64    string `json:"audio_b64"`
-			AudioFormat string `json:"audio_format"`
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxVoiceRequestBytes)
-		if err := decodeVoiceTranscriptionJSON(r, &body); err != nil {
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
-				writeError(w, http.StatusRequestEntityTooLarge, errors.New("recorded audio exceeds 32 MiB"))
-				return
-			}
-			writeError(w, http.StatusBadRequest, err)
-			return
-		}
-		if len(body.AudioB64) > maxVoiceAudioBase64Bytes {
-			writeError(w, http.StatusRequestEntityTooLarge, errors.New("recorded audio exceeds 32 MiB"))
-			return
-		}
-		var err error
-		audio, err = base64.StdEncoding.DecodeString(body.AudioB64)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, errors.New("recorded audio is not valid base64"))
-			return
-		}
-		if len(audio) > maxVoiceAudioBytes {
-			writeError(w, http.StatusRequestEntityTooLarge, errors.New("recorded audio exceeds 32 MiB"))
-			return
-		}
-		format = strings.ToLower(strings.TrimSpace(body.AudioFormat))
-	}
-	if len(audio) == 0 {
-		writeError(w, http.StatusBadRequest, errors.New("recorded audio is required"))
-		return
-	}
-	switch format {
-	case "webm", "ogg", "wav":
-		// Supported by MediaRecorder or the silent worker test.
-	default:
-		writeError(w, http.StatusBadRequest, errors.New("recorded audio format must be webm, ogg, or wav"))
-		return
-	}
-	settings, _ := s.store.Snapshot()
-	if settings.Voice.ASRProvider == config.VoiceASRProviderParakeet {
-		if format != "wav" || !hasCanonicalASRWAV(audio) {
-			writeError(w, http.StatusBadRequest, errors.New("managed Parakeet requires a WAV recording; refresh the MagicHandy page and record again"))
-			return
-		}
-	}
-	if s.stopSequence.Load() != stopSequence {
-		writeError(w, http.StatusConflict, errors.New("recorded audio was invalidated by Emergency Stop"))
-		return
-	}
-	pending, err := s.voice.SubmitTranscription(audio, format, s.voiceDataDir)
-	if err != nil {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": s.clientRuntimeError(r, err)})
-		return
-	}
-	if s.stopSequence.Load() != stopSequence {
-		s.voice.Worker(voice.RoleASR).Cancel(pending)
-		writeError(w, http.StatusConflict, errors.New("recorded audio was invalidated by Emergency Stop"))
-		return
-	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"request": s.clientVoiceRequest(r, pending.Snapshot())})
-}
-
-func hasCanonicalASRWAV(audio []byte) bool {
-	decodedSize := len(audio)
-	if decodedSize <= 44 || (decodedSize-44)%2 != 0 || uint64(decodedSize) > uint64(^uint32(0)) {
-		return false
-	}
-	return string(audio[0:4]) == "RIFF" &&
-		binary.LittleEndian.Uint32(audio[4:8]) == uint32(decodedSize-8) &&
-		string(audio[8:12]) == "WAVE" && string(audio[12:16]) == "fmt " &&
-		binary.LittleEndian.Uint32(audio[16:20]) == 16 &&
-		binary.LittleEndian.Uint16(audio[20:22]) == 1 &&
-		binary.LittleEndian.Uint16(audio[22:24]) == 1 &&
-		binary.LittleEndian.Uint32(audio[24:28]) == 16000 &&
-		binary.LittleEndian.Uint32(audio[28:32]) == 32000 &&
-		binary.LittleEndian.Uint16(audio[32:34]) == 2 &&
-		binary.LittleEndian.Uint16(audio[34:36]) == 16 &&
-		string(audio[36:40]) == "data" &&
-		binary.LittleEndian.Uint32(audio[40:44]) == uint32(decodedSize-44)
-}
-
-func decodeVoiceTranscriptionJSON(r *http.Request, target any) error {
-	defer func() { _ = r.Body.Close() }()
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		return fmt.Errorf("decode JSON request: %w", err)
-	}
-	var extra struct{}
-	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		return errors.New("decode JSON request: multiple JSON values are not allowed")
-	}
-	return nil
 }
 
 func (s *Server) handleVoicePreferences(w http.ResponseWriter, r *http.Request) {

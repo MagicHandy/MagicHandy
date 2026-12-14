@@ -1070,7 +1070,7 @@ func (s *Server) motionEngineForStart() (*motion.Engine, uint64, error) {
 			settings, _ := s.store.Snapshot()
 			if settings.Device.Plays(config.DeviceVibrator) {
 				if v, err := s.currentVibrator(); err == nil {
-					setVibrationResolution(engine, v.Status(), settings.Vibration.TimingOffsetMillis)
+					setVibrationResolution(engine, v.Status(), settings)
 				}
 			}
 		}

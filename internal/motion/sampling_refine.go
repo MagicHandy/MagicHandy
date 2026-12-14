@@ -5,15 +5,27 @@ import (
 	"sort"
 )
 
-func (e *Engine) refineContinuousSamples(samples, reference []MotionSample, mandatory map[int64]struct{}, resolution, positionTolerance float64, hasPrevious, inTransition bool) []MotionSample {
+// refineContinuousSamples takes the position allowance of each segment's
+// span, so ordinary strokes beside a join keep their sparse fit.
+func (e *Engine) refineContinuousSamples(samples, reference []MotionSample, mandatory map[int64]struct{}, resolution float64, allowance func(start, end int64) float64, anchor *MotionSample, inTransition bool) []MotionSample {
 	samples = removeRedundantQuantizedSamples(samples, resolution, mandatory)
+	hasPrevious := anchor != nil
 	if hasPrevious {
-		samples = removeLeadingQuantizedDuplicates(samples, *e.lastSample, resolution, mandatory)
-		samples = append([]MotionSample{*e.lastSample}, samples...)
+		samples = removeLeadingQuantizedDuplicates(samples, *anchor, resolution, mandatory)
+		samples = append([]MotionSample{*anchor}, samples...)
 	}
 	// Removing duplicate positions can erase easing near a reversal. Restore
 	// distinct points against the path, including the immutable append tail.
-	samples = refineQuantizedMotionSamples(samples, reference, resolution, e.samplingTolerance(positionTolerance))
+	tolerances := map[float64]float64{}
+	samples = refineQuantizedMotionSamples(samples, reference, resolution, func(left, right MotionSample) float64 {
+		position := allowance(left.TimeMillis, right.TimeMillis)
+		tolerance, ok := tolerances[position]
+		if !ok {
+			tolerance = e.samplingTolerance(position).probeTolerance(reference, resolution)
+			tolerances[position] = tolerance
+		}
+		return tolerance
+	})
 	if inTransition {
 		samples = stabilizeTransitionSamples(samples, mandatory)
 	}
@@ -28,11 +40,12 @@ func (e *Engine) refineContinuousSamples(samples, reference []MotionSample, mand
 // must round differently from both segment ends. Mandatory reversals, prior
 // append tails and intentional holds stay intact. The usual chunk point cap
 // still rejects content that cannot be represented within transport capacity.
-func refineQuantizedMotionSamples(samples, probes []MotionSample, resolution float64, budget samplingTolerance) []MotionSample {
+// Each original segment, and any split of it, uses that segment's tolerance.
+func refineQuantizedMotionSamples(samples, probes []MotionSample, resolution float64, toleranceFor func(left, right MotionSample) float64) []MotionSample {
 	if len(samples) < 2 || len(probes) < 3 {
 		return samples
 	}
-	tolerance := budget.probeTolerance(probes, resolution)
+	tolerance := 0.0
 	result := []MotionSample{samples[0]}
 	var split func(MotionSample, MotionSample)
 	split = func(left, right MotionSample) {
@@ -59,6 +72,7 @@ func refineQuantizedMotionSamples(samples, probes []MotionSample, resolution flo
 		result = append(result, right)
 	}
 	for index := 1; index < len(samples); index++ {
+		tolerance = toleranceFor(samples[index-1], samples[index])
 		split(samples[index-1], samples[index])
 	}
 	return result

@@ -123,6 +123,9 @@ func parseContinuousReply(raw string, current motion.FlowSpec, state MotionConte
 	}
 	if err == nil && recalled {
 		changed = labChangedControls(current, next)
+		// Recall explicitly selects the entire saved character, including
+		// any accent that happens to equal the active score.
+		response.creativeAccents.recall = true
 	}
 	// The prompt shows an unset widest stroke as the band's width. A model that
 	// copies it back has not narrowed anything: it is the same geometry, so it
@@ -206,6 +209,11 @@ func (s Service) completeLayered(ctx context.Context, request Request, emit func
 		MaxTokens: maxTokens, ReasoningMode: s.ReasoningMode,
 		ReasoningBudgetTokens: s.ReasoningBudgetTokens, JSONSchema: schema}
 	input = s.guideContinuousRequest(input, request, prompt, state, capabilities)
+	if s.autonomousMotion && !capabilities.LocalInference {
+		// A runaway structured draft emitted 38 KiB over 45 s. Only the
+		// ChatGPT plan adapter uses this bound, before publishing text.
+		input.StructuredOutputByteLimit = autonomousPlanByteLimit
+	}
 	raw, lookup, err := s.streamInitial(ctx, input, request, emit)
 	if lookup != nil {
 		return *lookup, err
@@ -372,6 +380,9 @@ func (s Service) parseLayeredProposal(capabilities Capabilities, raw string, cur
 	}
 	response, next, changed, err := parseContinuousReply(raw, current, state, limits, parser)
 	if err == nil {
+		err = s.checkAutonomousRebounds(capabilities, state, response.creativeAccents, next)
+	}
+	if err == nil {
 		err = s.authorizeLayeredReply(&response, next, changed, state)
 	}
 	if err == nil {
@@ -379,6 +390,22 @@ func (s Service) parseLayeredProposal(capabilities Capabilities, raw string, cur
 	}
 	response.nextCheckSeconds = nextCheck
 	return response, err
+}
+
+// autonomousPlanByteLimit bounds one hosted autonomous motion draft at every
+// tier and for native tempo. Successful drafts have stayed under 4.1 KiB.
+const autonomousPlanByteLimit = 8192
+
+// Run this on the validated score before granting any part of the edit.
+// Existing accents can remain dormant after reach changes or an exact recall.
+func (s Service) checkAutonomousRebounds(c Capabilities, state MotionContext, selected selectedAccents, next motion.FlowSpec) error {
+	if !s.autonomousMotion || !c.LocalInference || c.AdvancedMotion || !state.Running || state.Paused || !selected.rebounds {
+		return nil
+	}
+	if next.Gesture != nil && next.Gesture.ReboundCount > 0 && !next.ReboundsAffectTravel() {
+		return errNoReboundTravel
+	}
+	return nil
 }
 
 func (s AutopilotService) completeLayeredAutopilot(ctx context.Context, kind AutopilotKind, request Request, localPlan bool) (AutopilotResponse, error) {
@@ -417,7 +444,7 @@ func (s AutopilotService) completeLayeredAutopilot(ctx context.Context, kind Aut
 	// for is honored by the model's judgment of recent requests, not by a
 	// word-matched lock here.
 	if kind == AutopilotKindMotion && command != nil && s.MotionContext != nil {
-		relaxUnchosenAccents(s.MotionContext.Layered, command.Layered)
+		relaxUnchosenAccents(s.MotionContext.Layered, command.Layered, result.Response.creativeAccents)
 	}
 	if command != nil && command.Layered != nil {
 		command.Action = MotionActionUpdate

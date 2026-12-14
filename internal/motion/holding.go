@@ -105,24 +105,84 @@ func HoldingTarget(state ActiveMotionState, settings config.MotionSettings) (Mot
 	// Pace controls travel per second. Halving the sweep at the saved pace
 	// floor doubles the number of turns.
 	speed := max(settings.SpeedMinPercent, min(settings.SpeedMaxPercent, min(20, int(math.Round(float64(state.Target.SpeedPercent)*0.4)))))
+	gesture := state.Target.Flow != nil && state.Target.Flow.Gesture != nil
+	return holdingAtPace(lo, hi, speed, settings, state.Perceptual, gesture)
+}
+
+// holdingAtPace chooses the band for a hold at this pace inside lo..hi.
+func holdingAtPace(lo, hi, speed int, limits config.MotionSettings, prior PerceptualSummary, gesture bool) (MotionTarget, error) {
 	width := hi - lo
 	narrow := min(width, max(20, width/2))
-	prior := state.Perceptual
 	// Keep the closer braking destination when it still turns less often.
 	// A gesture keeps its span because changing both grammars and widths can
 	// add a reversal near a fast turn.
-	if prior.MeanStrokePercent > 0 && prior.CommandedMeanTravelPerSecond > 0 &&
-		(state.Target.Flow == nil || state.Target.Flow.Gesture == nil) &&
-		referenceTravelRateForSpeed(speed, settings.HandyModel)*prior.MeanStrokePercent < prior.CommandedMeanTravelPerSecond*float64(narrow) {
+	estimated := prior.MeanStrokePercent > 0 && prior.CommandedMeanTravelPerSecond > 0 && !gesture
+	if estimated &&
+		referenceTravelRateForSpeed(speed, limits.HandyModel)*prior.MeanStrokePercent < prior.CommandedMeanTravelPerSecond*float64(narrow) {
 		width = narrow
+	} else if estimated && prior.CommandedPeakVelocityPerSecond > 0 {
+		if target, ok := cadenceHoldingTarget(lo, hi, narrow, speed, limits, prior); ok {
+			return target, nil
+		}
 	}
+	return fitHoldingPace(holdingFlow(lo, hi, width, speed), limits, prior)
+}
+
+// holdingRange is the working region HoldingTarget holds within.
+func holdingRange(prior PerceptualSummary) (int, int, bool) {
+	if prior.PositionMaxPercent <= prior.PositionMinPercent {
+		return 0, 0, false
+	}
+	lo := max(0, int(math.Floor(prior.PositionMinPercent)))
+	hi := min(100, int(math.Ceil(prior.PositionMaxPercent)))
+	return lo, hi, hi-lo >= 10
+}
+
+func holdingFlow(lo, hi, width, speed int) FlowSpec {
 	start := lo + (hi-lo-width)/2
 	flow := DefaultFlowSpec()
 	flow.MinPercent, flow.MaxPercent = start, start+width
 	flow.RangeFloorPercent, flow.RangeCeilingPercent = width, width
 	flow.SpeedPercent, flow.PaceVariationPercent = speed, 0
 	flow.AnchorPercent = 50
-	return fitHoldingPace(flow, settings, prior)
+	return flow
+}
+
+// When the narrow band would turn faster than the motion being relieved, a
+// band between it and the full span can keep that cadence at the gentle pace.
+// Jumping straight to the full span roughly doubled the time between turns
+// and the dwell at each end. Accept the narrowest band that neither turns
+// more often nor moves faster, and is gentler in one of the two. MagicHandy
+// Mobile 0.1.10 made the same correction (HoldFit).
+func cadenceHoldingTarget(lo, hi, narrow, speed int, limits config.MotionSettings, prior PerceptualSummary) (MotionTarget, bool) {
+	full := hi - lo
+	cadence := int(math.Ceil(referenceTravelRateForSpeed(speed, limits.HandyModel) * prior.MeanStrokePercent /
+		(prior.CommandedMeanTravelPerSecond * holdingFitTolerance)))
+	tried := narrow
+	for _, width := range []int{min(cadence, (narrow+full)/2), max(cadence, (narrow+full)/2)} {
+		if width <= tried || width >= full {
+			continue
+		}
+		tried = width
+		target, err := flowTarget(holdingFlow(lo, hi, width, speed), limits, "edge")
+		if err != nil {
+			continue
+		}
+		target.Label = "Gentle hold"
+		turns, peak := holdingRatios(NewMotionPlan("edge-fit", target, limits, 0, 0, time.Time{}).Perceptual, prior)
+		if turns <= holdingFitTolerance && peak <= holdingFitTolerance && (turns < .995 || peak < .995) {
+			return target, true
+		}
+	}
+	return MotionTarget{}, false
+}
+
+// Allow fitting and millisecond quantization at equal pace.
+const holdingFitTolerance = 1.005
+
+func holdingRatios(actual, prior PerceptualSummary) (turns, peak float64) {
+	turns = actual.CommandedMeanTravelPerSecond * prior.MeanStrokePercent / (actual.MeanStrokePercent * prior.CommandedMeanTravelPerSecond)
+	return turns, actual.CommandedPeakVelocityPerSecond / prior.CommandedPeakVelocityPerSecond
 }
 
 func fitHoldingPace(flow FlowSpec, limits config.MotionSettings, prior PerceptualSummary) (MotionTarget, error) {
@@ -135,11 +195,9 @@ func fitHoldingPace(flow FlowSpec, limits config.MotionSettings, prior Perceptua
 		if prior.MeanStrokePercent <= 0 || prior.CommandedMeanTravelPerSecond <= 0 || prior.CommandedPeakVelocityPerSecond <= 0 {
 			return target, nil
 		}
-		actual := NewMotionPlan("edge-fit", target, limits, 0, 0, time.Time{}).Perceptual
-		turnRatio := actual.CommandedMeanTravelPerSecond * prior.MeanStrokePercent / (actual.MeanStrokePercent * prior.CommandedMeanTravelPerSecond)
-		ratio := max(turnRatio, actual.CommandedPeakVelocityPerSecond/prior.CommandedPeakVelocityPerSecond)
-		// Allow fitting and millisecond quantization at equal pace.
-		if ratio <= 1.005 {
+		turnRatio, peakRatio := holdingRatios(NewMotionPlan("edge-fit", target, limits, 0, 0, time.Time{}).Perceptual, prior)
+		ratio := max(turnRatio, peakRatio)
+		if ratio <= holdingFitTolerance {
 			return target, nil
 		}
 		if flow.SpeedPercent <= limits.SpeedMinPercent {
@@ -177,6 +235,16 @@ func FitHoldingEntry(hold MotionTarget, pace int, limits config.MotionSettings, 
 	target, err := TuneHoldingPace(hold, pace, limits)
 	if err != nil || target.TempoOnly {
 		return target, err
+	}
+	// A narrowed band suits the pace it was chosen for. Choose again for a
+	// quicker entry: a wider band can keep the relieved cadence, where the
+	// same band would be slowed back to its original pace. A full-span hold,
+	// including a gesture's, keeps its span.
+	if lo, hi, ok := holdingRange(prior); ok && pace > hold.SpeedPercent && hold.Flow.MaxPercent-hold.Flow.MinPercent < hi-lo {
+		if refit, err := holdingAtPace(lo, hi, pace, limits, prior, false); err == nil {
+			refit.Label = hold.Label
+			return refit, nil
+		}
 	}
 	return fitHoldingPace(*target.Flow, limits, prior)
 }

@@ -1,6 +1,24 @@
 package motion
 
-import "math"
+import (
+	"math"
+	"slices"
+)
+
+// ReboundsAffectTravel checks a validated gesture against the very same
+// seeded field without its rebound group. A requested decay can disappear
+// completely at the ten-point excursion floor even with positive local mix.
+// This is a diagnostic for a new edit, never a change to a saved score.
+func (s FlowSpec) ReboundsAffectTravel() bool {
+	if s.Gesture == nil || s.Gesture.ReboundCount <= 0 || s.Gesture.FocusMixPercent <= 0 || s.LoopCycles < 0 || s.LoopCycles > 64 {
+		return false
+	}
+	with := gestureBands(s)
+	plain := *s.Gesture
+	plain.ReboundCount = 0
+	s.Gesture = &plain
+	return !slices.Equal(with, gestureBands(s))
+}
 
 type gestureBand struct {
 	low, high, pace float64

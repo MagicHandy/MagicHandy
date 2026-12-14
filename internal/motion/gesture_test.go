@@ -205,3 +205,27 @@ func TestCreativeFreshnessPreservesMeaningAndReplay(t *testing.T) {
 		t.Fatal("fresh realization changed semantic request")
 	}
 }
+
+func TestReboundFloorMatchesSeededTravel(t *testing.T) {
+	for _, seed := range []uint32{2315174745, 1491743315} {
+		s := gestureFixture()
+		s.Seed = seed
+		s.Gesture.FocusMixPercent = 40
+		s.Gesture.FocusWidthPercent = 25
+		s.Gesture.ReboundDecayPercent = 40
+		s.Gesture.ReboundCount = 2
+		s.Gesture.VariationPercent = 50
+		original := *s.Gesture
+		if s.ReboundsAffectTravel() || *s.Gesture != original {
+			t.Fatal("invisible return accepted or score mutated")
+		}
+		s.Gesture.ReboundDecayPercent = 80
+		if !s.ReboundsAffectTravel() {
+			t.Fatal("missed an available rebound")
+		}
+		s.Gesture.FocusMixPercent = 0
+		if s.ReboundsAffectTravel() {
+			t.Fatal("dormant rebound changed output")
+		}
+	}
+}

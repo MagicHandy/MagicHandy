@@ -77,6 +77,9 @@ type AssistantResponse struct {
 	// continuousAction is the model's live-chat decision before state checks.
 	// Only the validated Motion command is exposed to the rest of the app.
 	continuousAction string
+	// Presence matters independently of value. Restating an accent while
+	// editing another control keeps that accent on autonomous turns.
+	creativeAccents selectedAccents
 	// nextCheckSeconds is an auto-timing Autopilot turn's horizon, taken out of
 	// the reply before the mode parser runs.
 	nextCheckSeconds int

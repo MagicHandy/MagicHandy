@@ -1,6 +1,14 @@
 # Autopilot optimization and test plan
 
-**Working plan · 13 December 2026 · First experiment — pace after an exact hold**
+**Working plan · 13 December 2026 · Confirm pace after an exact hold**
+
+The [follow-up trials](autopilot-follow-up-2026-12-13.md) isolate a
+linked startup rejection, measure stream overruns, compare identical
+Gemma weights and test the settled motor level across repeated waves.
+The [execution report](autopilot-execution-2026-12-13.md) covers the
+implemented runner, simulated motor and Stop fixes, managed and Ollama
+comparisons, and the hosted ChatGPT / Terra results. The remaining
+experiments below are conditional on those results.
 
 The next decision is whether the planner can change rhythm while preserving
 a requested pace. Keep the current compact planner as the control. Start
@@ -18,10 +26,10 @@ plan authorizes a hardware connection or automatically tunes a live session.
 
 | Checkpoint | Current status | Next action |
 | --- | --- | --- |
-| Planner reliability | 66/66 in the last run and 10/10 corrected twice in replay | Run the existing conflict tests and expand the live replay |
-| Effective pace | **Open** | Freeze the three cases below and separate pace requests from free variation |
-| Vibrator output | Passed in simulation with a mode-specific exception | Repeat under coarse resolution and longer sessions |
-| Autopilot latency | 42.7% lower median than the prior packaged planner | Run the same task against Ollama before claiming parity |
+| Planner reliability | 66/66 on both matched local paths. Linked starts 4/9 to 9/9 on Terra. Byte and whitespace bounds on every hosted tier | Confirm longer runs and capture the shape of a slow stream |
+| Effective pace | Frozen, independent intent checks implemented | Confirm the conditional estimate without losing direction or free choices |
+| Vibrator output | 240 merged groups and 20 flat cycles detected across 2,320 simulations. A linked Creative v2 follow held one level for 24.8 s. Follow now has a level preview | Check whether the follow preview shortens linked plateaus |
+| Autopilot latency | With matching weights, managed 1,879 ms vs Ollama 2,204 ms median | Counterbalance runner order and repeat with the 512 fallback |
 | Physical feel | Unverified | Keep physical acceptance separate from simulated results |
 
 ## Evidence and open questions
@@ -356,13 +364,12 @@ Deferred findings from the same review, for a follow-up change:
 
 ### Establish the control
 
-**First engineering task.** Turn the local 66-turn comparison, injected
-failure replay and timed motor captures into opt-in Go fixtures alongside
-the existing live evaluation tests. The December harness used temporary
-Go overlays. The commands below cover parts of the workflow. A clean
-checkout cannot yet recreate the entire 66-turn report with one command.
-Exercise production provider selection, catalog recognition and fallback,
-without forcing private eligibility flags. Use only fake transports.
+Run `python scripts/evaluate-autopilot-plan.py --suite offline` for the
+local engine and regression checks. The [live commands and provider setup](autopilot-execution-2026-12-13.md#reproduction-and-remaining-gates)
+run the 66 decisions, injected failures, pace comparisons, preference grid
+and timed motor captures from versioned fixtures. They exercise provider
+selection, catalog recognition and fallback with fake output devices.
+No temporary Go overlays are needed.
 
 Recreate the reference trial with the b11533 CUDA runner, Gemma 4 12B
 Heretic Q4_K_M, 32K context, 512 output tokens, Intermediate, extra

@@ -37,6 +37,19 @@ dispatch owner are persisted normally.
 
 ## Behavior And Safety
 
+During linked playback the planner can observe the age of the last
+positive written scalar command. This internal timing value excludes
+idle, testing, suspension and silent outputs. It conveys no device identity
+or physical feedback and never triggers a motor write. The [follow-up
+study](autopilot-follow-up-2026-12-13.md) distinguishes steady linked
+commands from independent waves that settle onto one motor step.
+
+A confirmed emergency Stop retires any prepared zero for the same
+suspended motor binding. A blocked or failed write alone cannot establish
+silence. A late acknowledgement from an older binding cannot affect a new
+run. The [simulated Stop and Resume trials](autopilot-execution-2026-12-13.md#motor-output-and-stop)
+include a cancellation during hosted planning.
+
 - The linear owner drives one `LinearCmd` actuator. Vibration has its own
   owner (see [Vibrator](#vibrator)); rotation, oscillation and other actuator
   types are not mapped.

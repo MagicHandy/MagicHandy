@@ -63,6 +63,7 @@ type PendingRequest struct {
 	failure        *WorkerError
 	firstAudioAt   time.Time
 	completedAt    time.Time
+	finished       chan struct{}
 }
 
 // RequestSnapshot is the JSON view of one request's progress.
@@ -187,6 +188,37 @@ func (p *PendingRequest) releaseInput() {
 	}
 }
 
+// Wait returns when the request ends or the caller stops waiting. A
+// disconnected observer does not own the job. Cancellation is explicit.
+func (p *PendingRequest) Wait(ctx context.Context) {
+	p.mu.Lock()
+	if p.terminalLocked() {
+		p.mu.Unlock()
+		return
+	}
+	if p.finished == nil {
+		p.finished = make(chan struct{})
+	}
+	done := p.finished
+	p.mu.Unlock()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// Called with p.mu held. Stop can invalidate an already completed request.
+func (p *PendingRequest) finishLocked(state string) {
+	p.state = state
+	if p.completedAt.IsZero() {
+		p.completedAt = time.Now()
+	}
+	if p.finished != nil {
+		close(p.finished)
+		p.finished = nil
+	}
+}
+
 func (p *PendingRequest) markCanceled() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -194,10 +226,7 @@ func (p *PendingRequest) markCanceled() bool {
 		return false
 	}
 	p.canceled = true
-	p.state = RequestStateCanceled
-	if p.completedAt.IsZero() {
-		p.completedAt = time.Now()
-	}
+	p.finishLocked(RequestStateCanceled)
 	p.audio = nil
 	if p.writeCancel != nil {
 		p.writeCancel()
@@ -208,10 +237,8 @@ func (p *PendingRequest) markCanceled() bool {
 func (p *PendingRequest) invalidate() {
 	p.mu.Lock()
 	p.canceled = true
-	p.state = RequestStateCanceled
-	if p.completedAt.IsZero() {
-		p.completedAt = time.Now()
-	}
+	p.finishLocked(RequestStateCanceled)
+	p.transcript = nil
 	if p.writeCancel != nil {
 		p.writeCancel()
 	}
@@ -241,8 +268,7 @@ func (p *PendingRequest) fail(err *WorkerError) {
 		p.mu.Unlock()
 		return
 	}
-	p.state = RequestStateFailed
-	p.completedAt = time.Now()
+	p.finishLocked(RequestStateFailed)
 	p.failure = err
 	p.mu.Unlock()
 }
@@ -253,8 +279,7 @@ func (p *PendingRequest) failAndCancel(err *WorkerError) *conn {
 	if p.terminalLocked() {
 		return nil
 	}
-	p.state = RequestStateFailed
-	p.completedAt = time.Now()
+	p.finishLocked(RequestStateFailed)
 	p.failure = err
 	if p.wire != nil && !p.cancelSent {
 		p.cancelSent = true
@@ -299,8 +324,7 @@ func (p *PendingRequest) timeOut(err *WorkerError) *conn {
 		return nil
 	}
 	p.canceled = true
-	p.state = RequestStateFailed
-	p.completedAt = time.Now()
+	p.finishLocked(RequestStateFailed)
 	p.failure = err
 	if p.wire != nil && !p.cancelSent {
 		p.cancelSent = true
