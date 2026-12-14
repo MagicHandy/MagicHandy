@@ -3905,6 +3905,7 @@
   "The connection was too slow to keep the device supplied with motion.": "接続が遅すぎて、デバイスへの動作の供給が追いつきませんでした。",
   "The device paused playback itself, for example from its button or another app.": "デバイス自身が再生を一時停止しました（本体のボタンや別のアプリなど）。",
   "The device stopped playback itself.": "デバイス自身が再生を停止しました。",
+  "The vibrator disconnected from Intiface. Reconnect and select it again, or remove it from playback.": "バイブレーターと Intiface の接続が切れました。再接続してもう一度選択するか、再生対象から外してください。",
   "The device stopped accepting motion.": "デバイスが動作を受け付けなくなりました。",
   "A motion update could not be delivered to the device.": "動作の更新をデバイスに届けられませんでした。",
   "The motion plan could not continue.": "動作プランを続行できませんでした。",

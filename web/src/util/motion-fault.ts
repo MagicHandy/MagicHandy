@@ -12,6 +12,7 @@ export function motionFaultReason(kind: string): string {
     case "starved": return t("The connection was too slow to keep the device supplied with motion.");
     case "device_paused": return t("The device paused playback itself, for example from its button or another app.");
     case "device_stopped": return t("The device stopped playback itself.");
+    case "vibrator_disconnected": return t("The vibrator disconnected from Intiface. Reconnect and select it again, or remove it from playback.");
     case "device_unavailable": return t("The device stopped accepting motion.");
     case "dispatch_failed": return t("A motion update could not be delivered to the device.");
     case "frame_rejected": return t("The motion plan could not continue.");

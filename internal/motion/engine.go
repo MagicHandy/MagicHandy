@@ -1116,7 +1116,11 @@ func (e *Engine) ensurePlaybackHealthy(ctx context.Context, runEpoch uint64, rea
 	if diagnostics.LastError != "" && diagnostics.LastError != "redacted" {
 		message += ": " + diagnostics.LastError
 	}
-	return e.stopForRecovery(ctx, runEpoch, "recovery_"+reason, playbackFaultKind(state), message)
+	kind := playbackFaultKind(state)
+	if diagnostics.VibratorDisconnected {
+		kind = FaultVibratorDisconnected
+	}
+	return e.stopForRecovery(ctx, runEpoch, "recovery_"+reason, kind, message)
 }
 
 // stopForRecovery halts the active stream when playback goes unhealthy. It is

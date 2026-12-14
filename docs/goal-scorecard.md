@@ -1,5 +1,16 @@
 # Goal Scorecard
 
+## 2026-12-14 — Linked vibrator disconnection
+
+Relative to v1.3.1 the stripped Windows amd64 binary increased by 6,656 B
+(27,371,520 to 27,378,176 B), or 2,675 B at gzip level 9 (10,590,400 to
+10,593,075 B). Shipped JavaScript increased by 1,393 B across all locales
+(2,961,209 to 2,962,602 B), or 422 B gzipped per file (894,727 to 895,149 B).
+CSS increased by 69 B (233,284 to 233,353 B) for the accent link in the fault
+note. No new dependency. [Launch measurements](perf-baseline.md)
+put readiness at 516.6 ms and working set at 45,780,992 B, both above
+target on the final pair. Earlier working set readings differed substantially.
+
 ## 2026-12-14 — v1.3.0 release build (managed speech.cpp local STT and browser mic DSP)
 
 On Go 1.26.12, with `CGO_ENABLED=0`, `-buildvcs=false -trimpath` and

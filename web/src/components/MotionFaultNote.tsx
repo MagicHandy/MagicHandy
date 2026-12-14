@@ -13,7 +13,9 @@ export function MotionFaultNote() {
   return (
     <aside className="motion-fault-note" role="status">
       <strong>{time ? t("Motion stopped at {time}", { time }) : t("Motion stopped")}</strong>
-      <span>{motionFaultReason(fault.kind)}</span>
+      <span>{motionFaultReason(fault.kind)}{fault.kind === "vibrator_disconnected" && (
+        <> <a href="#/settings/devices">{t("Device settings")}</a></>
+      )}</span>
     </aside>
   );
 }

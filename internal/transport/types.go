@@ -18,6 +18,10 @@ type TempoOutput interface {
 	TakesTempo() bool
 }
 
+// ErrVibratorDisconnected means the selected vibrator was removed while
+// bound to this run. A deliberate reselection is a different condition.
+var ErrVibratorDisconnected = errors.New("the vibrator disconnected during playback")
+
 // ErrVibrationUnavailable means no active scalar recipient remains in this run.
 // It is not a failure of the healthy linear participants.
 var ErrVibrationUnavailable = errors.New("no active vibrator remains in this run")
@@ -301,14 +305,17 @@ func (r CommandResult) ConfirmsStop() bool { return r.Confirms(CommandKindStop) 
 //
 //revive:disable-next-line:exported -- Phase 3 explicitly names this contract.
 type TransportDiagnostics struct {
-	Name              string         `json:"name"`
-	Connected         bool           `json:"connected"`
-	PlaybackState     string         `json:"playback_state"`
-	CommandCount      int            `json:"command_count"`
-	LastLatencyMillis int64          `json:"last_latency_ms"`
-	LastCommand       *Command       `json:"last_command,omitempty"`
-	LastResult        *CommandResult `json:"last_result,omitempty"`
-	LastError         string         `json:"last_error,omitempty"`
+	// VibratorDisconnected identifies a confirmed device removal
+	// for this binding. A generic stale session is insufficient.
+	VibratorDisconnected bool           `json:"-"`
+	Name                 string         `json:"name"`
+	Connected            bool           `json:"connected"`
+	PlaybackState        string         `json:"playback_state"`
+	CommandCount         int            `json:"command_count"`
+	LastLatencyMillis    int64          `json:"last_latency_ms"`
+	LastCommand          *Command       `json:"last_command,omitempty"`
+	LastResult           *CommandResult `json:"last_result,omitempty"`
+	LastError            string         `json:"last_error,omitempty"`
 }
 
 // SafeCommand returns a diagnostics-safe copy of command.

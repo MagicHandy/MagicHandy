@@ -59,7 +59,17 @@ func (s *Server) engineOwnerKey(device config.DeviceSettings) string {
 		owner += fmt.Sprintf("/native-ble-%d", s.nativeBluetooth.owner.SessionID())
 	}
 	if device.Plays(config.DeviceVibrator) {
-		owner += s.vibratorEngineSuffix()
+		// A missing vibrator must not replace the healthy participants on
+		// the next edit. Only preserve an established linked run. A fresh
+		// start still requires all requested outputs to be ready.
+		keepRun := false
+		if device.LinkedFailurePolicy == config.LinkedFailureContinueHealthy && len(device.PlaybackSet()) > 1 {
+			if engine := s.currentMotionEngine(); engine != nil {
+				state := engine.Snapshot()
+				keepRun = state.Running && state.LinkedSession != nil && state.LinkedSession.ContinueHealthy
+			}
+		}
+		owner += s.vibratorEngineSuffix(keepRun)
 	}
 	return owner + s.autoblowEngineSuffix(device) + s.namedHandyOwnerSuffix(device)
 }

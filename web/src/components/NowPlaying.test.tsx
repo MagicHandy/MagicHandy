@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { engineStateLabel } from "./diagnostics-report";
 import type { AppState } from "../api/types";
+import { MotionFaultNote } from "./MotionFaultNote";
 import { NowPlayingCard, NowPlayingPill } from "./NowPlaying";
 
 const app = vi.hoisted(() => ({
@@ -95,6 +96,17 @@ describe("Now playing", () => {
     expect(screen.getByRole("status", { name: "Motion stopped on its own: The connection was too slow to keep the device supplied with motion." })).toBeInTheDocument();
     expect(screen.queryByRole("meter")).not.toBeInTheDocument();
     expect(document.querySelector(".now-dot")).toHaveAttribute("data-state", "fault");
+  });
+
+  it("reports a removed vibrator and offers a settings path without starting playback", () => {
+    app.motion = { available: false,
+      fault: { id: 8, kind: "vibrator_disconnected", at: "2026-12-14T20:43:52Z", run_ms: 52153, active: true } };
+    const view = render(<><NowPlayingCard /><MotionFaultNote /></>);
+    expect(screen.getAllByText(/vibrator disconnected from Intiface/)).toHaveLength(2);
+    expect(screen.getByRole("link", { name: "Device settings" })).toHaveAttribute("href", "#/settings/devices");
+    app.motion = { available: false };
+    view.rerender(<MotionFaultNote />);
+    expect(screen.queryByText(/vibrator disconnected/)).not.toBeInTheDocument();
   });
 
   it("explains an unsettled fault while motion is unavailable, and keeps the state honest", () => {

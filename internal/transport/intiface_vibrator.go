@@ -148,6 +148,8 @@ type IntifaceVibrator struct {
 	resumeRevision uint64
 	selection      vibratorSelection
 	epoch          uint64
+	removedEpoch   uint64 // previous binding lost to DeviceRemoved, never an admission token
+	lostEpoch      uint64 // previous binding lost to DeviceRemoved or session failure, for LinkedRunEpoch only
 	// control changes with every Stop, selection and session change: a raise
 	// or test prepared before one of them is refused.
 	runGeneration uint64
@@ -425,6 +427,7 @@ func (v *IntifaceVibrator) Select(ctx context.Context, deviceIndex uint32) error
 	v.selection = selection
 	v.lastSent = time.Time{}
 	v.testUntil = time.Time{}
+	v.lostEpoch = 0
 	v.epoch++
 	v.control++
 	v.suspended = false
@@ -490,6 +493,7 @@ func (v *IntifaceVibrator) Release(ctx context.Context) error {
 	v.invalidateLocked("idle")
 	selection := v.selectionSnapshotLocked()
 	v.selection = vibratorSelection{}
+	v.lostEpoch = 0
 	v.epoch++
 	v.suspended = false
 	v.mu.Unlock()
@@ -505,6 +509,19 @@ func (v *IntifaceVibrator) Release(ctx context.Context) error {
 func (v *IntifaceVibrator) SelectionEpoch() uint64 {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	return v.epoch
+}
+
+// LinkedRunEpoch preserves the identity of an existing linked run when
+// the selected device disappears or the Intiface session fails. The binding
+// itself is fenced by epoch. Reselection, release and a new session still
+// change the owner key.
+func (v *IntifaceVibrator) LinkedRunEpoch() uint64 {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.lostEpoch != 0 && !v.selection.selected {
+		return v.lostEpoch
+	}
 	return v.epoch
 }
 
@@ -642,10 +659,14 @@ func (v *IntifaceVibrator) sessionReady(sessionCtx context.Context) {
 
 func (v *IntifaceVibrator) sessionFailedLocked(err error) func() {
 	v.mu.Lock()
+	if v.selection.selected {
+		v.lostEpoch = v.epoch
+	}
 	v.invalidateLocked("stale")
 	v.selection = vibratorSelection{}
 	v.epoch++
 	v.stats.lastError = err.Error()
+	v.addEventLocked("session_failed", 0, nil)
 	v.diag.Connected = false
 	v.mu.Unlock()
 	return nil
@@ -657,9 +678,12 @@ func (v *IntifaceVibrator) deviceRemovedLocked(deviceIndex uint32) func() {
 	if !v.selection.selected || v.selection.deviceIndex != deviceIndex {
 		return nil
 	}
+	v.removedEpoch = v.epoch
+	v.lostEpoch = v.epoch
 	v.invalidateLocked("stale")
 	v.selection = vibratorSelection{}
 	v.epoch++
+	v.addEventLocked("device_removed", 0, nil)
 	return nil
 }
 

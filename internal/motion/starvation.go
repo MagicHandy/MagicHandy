@@ -34,14 +34,15 @@ const (
 // Fault kinds name why the engine ended a run on its own. They are stable
 // identifiers for the UI and never carry device or transport text.
 const (
-	FaultStarved           = "starved"
-	FaultDevicePaused      = "device_paused"
-	FaultDeviceStopped     = "device_stopped"
-	FaultDeviceUnavailable = "device_unavailable"
-	FaultDispatchFailed    = "dispatch_failed"
-	FaultFrameRejected     = "frame_rejected"
-	FaultStrokeWindow      = "stroke_window_failed"
-	FaultOutputFailed      = "output_failed"
+	FaultStarved              = "starved"
+	FaultDevicePaused         = "device_paused"
+	FaultDeviceStopped        = "device_stopped"
+	FaultDeviceUnavailable    = "device_unavailable"
+	FaultVibratorDisconnected = "vibrator_disconnected"
+	FaultDispatchFailed       = "dispatch_failed"
+	FaultFrameRejected        = "frame_rejected"
+	FaultStrokeWindow         = "stroke_window_failed"
+	FaultOutputFailed         = "output_failed"
 )
 
 // Fault records the engine ending a run on its own.

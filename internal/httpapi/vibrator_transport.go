@@ -244,11 +244,15 @@ func setVibrationResolution(engine *motion.Engine, state transport.IntifaceVibra
 }
 
 // vibratorEngineSuffix names the vibrator binding an engine was built for.
-func (s *Server) vibratorEngineSuffix() string {
+func (s *Server) vibratorEngineSuffix(keepRun bool) string {
 	s.intiface.mu.Lock()
 	defer s.intiface.mu.Unlock()
 	if s.intiface.hub == nil {
 		return "/vibrator-none"
 	}
-	return fmt.Sprintf("/vibrator-%d.%d", s.intiface.generation, s.intiface.hub.Vibrator().SelectionEpoch())
+	v := s.intiface.hub.Vibrator()
+	if keepRun {
+		return fmt.Sprintf("/vibrator-%d.%d", s.intiface.generation, v.LinkedRunEpoch())
+	}
+	return fmt.Sprintf("/vibrator-%d.%d", s.intiface.generation, v.SelectionEpoch())
 }

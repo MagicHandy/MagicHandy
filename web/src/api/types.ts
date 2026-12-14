@@ -174,7 +174,7 @@ export interface MotionInfo {
 /** Why the engine ended a run without being asked. Kind is a stable identifier. */
 export interface MotionFault {
   id: number;
-  kind: "starved" | "device_paused" | "device_stopped" | "device_unavailable" | "dispatch_failed"
+  kind: "starved" | "device_paused" | "device_stopped" | "device_unavailable" | "vibrator_disconnected" | "dispatch_failed"
     | "frame_rejected" | "stroke_window_failed" | "output_failed" | string;
   at: string;
   run_ms: number;
