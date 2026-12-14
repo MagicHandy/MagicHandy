@@ -25,6 +25,7 @@ vi.mock("../components/VoiceSettingsPanel", () => ({
     patch: (next: Partial<PublicSettings["voice"]>) => void;
     onRuntimeChanged: () => void;
   }) => <>
+    <span data-testid="asr-provider-fixture">{settings.voice.asr_provider}/{settings.voice.asr_local_model || ""}</span>
     <input aria-label="Reference transcript fixture" value={settings.voice.tts_reference_text || ""} onChange={(event) => patch({ tts_reference_text: event.target.value })} />
     <button onClick={onRuntimeChanged}>Complete module update fixture</button>
   </>,
@@ -664,5 +665,82 @@ describe("SettingsRoute", () => {
       auto_scan_on_startup: true,
       remove_missing_on_scan: false,
     });
+  });
+
+  it("reconciles an ASR upgrade that completes while viewing another Settings section", async () => {
+    app.hash = "#/settings/voice";
+    const before = settings("normal");
+    before.voice.asr_provider = "parakeet_managed";
+    before.voice.asr_local_model = "";
+    const after = {
+      ...before,
+      voice: {
+        ...before.voice,
+        asr_provider: "speech_local",
+        asr_local_model: "cohere_transcribe_2_q4",
+        asr_device: "gpu",
+      },
+    };
+    app.settings = before;
+    getSettings.mockResolvedValueOnce({ settings: before }).mockResolvedValue({ settings: after });
+
+    const view = render(<SettingsRoute />);
+    expect(await screen.findByTestId("asr-provider-fixture")).toHaveTextContent("parakeet_managed/");
+    fireEvent.change(screen.getByLabelText("Reference transcript fixture"), { target: { value: "keep my edit" } });
+
+    // Navigate away from Voice (unmounting SpeechModelUpgrade), then receive the
+    // backend snapshot update after activation completes.
+    app.hash = "#/settings/general";
+    view.rerender(<SettingsRoute />);
+    app.settings = after;
+    view.rerender(<SettingsRoute />);
+
+    await waitFor(() => expect(getSettings).toHaveBeenCalledTimes(2));
+
+    app.hash = "#/settings/voice";
+    view.rerender(<SettingsRoute />);
+    expect(await screen.findByTestId("asr-provider-fixture")).toHaveTextContent("speech_local/cohere_transcribe_2_q4");
+    expect(screen.getByLabelText("Reference transcript fixture")).toHaveValue("keep my edit");
+    expect(screen.getByRole("button", { name: "Save settings" })).toBeEnabled();
+  });
+
+  it("recovers loading and Save enabled if navigating to Access interrupts an in-flight load(true)", async () => {
+    app.hash = "#/settings/voice";
+    const before = settings("normal");
+    before.voice.asr_provider = "parakeet_managed";
+    const after = {
+      ...before,
+      voice: {
+        ...before.voice,
+        asr_provider: "speech_local",
+        asr_local_model: "cohere_transcribe_2_q4",
+        asr_device: "gpu",
+      },
+    };
+    let resolveInterrupted: ((value: { settings: PublicSettings }) => void) | undefined;
+    getSettings
+      .mockResolvedValueOnce({ settings: before })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveInterrupted = resolve; }))
+      .mockResolvedValue({ settings: after });
+
+    const view = render(<SettingsRoute />);
+    expect(await screen.findByTestId("asr-provider-fixture")).toHaveTextContent("parakeet_managed/");
+
+    // Start load(true), then immediately leave for Access before it resolves.
+    fireEvent.click(screen.getByRole("button", { name: "Complete module update fixture" }));
+    await waitFor(() => expect(getSettings).toHaveBeenCalledTimes(2));
+
+    app.hash = "#/settings/access/security";
+    view.rerender(<SettingsRoute />);
+    expect(screen.getByText("Own sign-ins fixture")).toBeInTheDocument();
+
+    // Settle the invalidated in-flight request while away, then return to Voice.
+    resolveInterrupted?.({ settings: after });
+    app.hash = "#/settings/voice";
+    view.rerender(<SettingsRoute />);
+
+    await waitFor(() => expect(getSettings).toHaveBeenCalledTimes(3));
+    expect(await screen.findByTestId("asr-provider-fixture")).toHaveTextContent("speech_local/cohere_transcribe_2_q4");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save settings" })).toBeEnabled());
   });
 });

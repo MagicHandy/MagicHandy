@@ -161,8 +161,16 @@ func (m *setupManager) downloadVerifiedParakeetAsset(ctx context.Context, id str
 		}
 		lastErr = m.verifyDownloadAttempt(ctx, id, asset, partial)
 		if lastErr == nil {
-			if err := replaceVerifiedAsset(partial, asset.destination); err != nil {
+			retried, err := replaceVerifiedAsset(ctx, partial, asset.destination)
+			if err != nil {
+				speechAssets.invalidateFile(asset.destination)
 				return fmt.Errorf("activate verified %s: %w", strings.ToLower(asset.label), err)
+			}
+			if retried {
+				if err := revalidateActivatedAsset(ctx, asset); err != nil {
+					speechAssets.invalidateFile(asset.destination)
+					return fmt.Errorf("revalidate activated %s after retry: %w", strings.ToLower(asset.label), err)
+				}
 			}
 			m.updateJob(id, setupJobRunning, asset.label+" downloaded and verified.", "")
 			return nil
@@ -197,15 +205,62 @@ func (m *setupManager) tryActivateCompletePartial(ctx context.Context, id string
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	if hashErr == nil && match {
-		if err := replaceVerifiedAsset(partial, asset.destination); err != nil {
+	if hashErr != nil {
+		return false, fmt.Errorf("verify saved %s download: %w", strings.ToLower(asset.label), hashErr)
+	}
+	if match {
+		retried, err := replaceVerifiedAsset(ctx, partial, asset.destination)
+		if err != nil {
+			speechAssets.invalidateFile(asset.destination)
 			return false, fmt.Errorf("activate verified %s: %w", strings.ToLower(asset.label), err)
+		}
+		if retried {
+			if err := revalidateActivatedAsset(ctx, asset); err != nil {
+				speechAssets.invalidateFile(asset.destination)
+				return false, fmt.Errorf("revalidate activated %s after retry: %w", strings.ToLower(asset.label), err)
+			}
 		}
 		m.updateJob(id, setupJobRunning, asset.label+" verified from saved download.", "")
 		return true, nil
 	}
-	_ = os.Remove(partial)
+	if rmErr := os.Remove(partial); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		return false, fmt.Errorf("remove corrupt %s partial: %w", strings.ToLower(asset.label), rmErr)
+	}
+	if spaceErr := checkReplacementFreeSpace(asset); spaceErr != nil {
+		return false, spaceErr
+	}
 	return false, nil
+}
+
+func revalidateActivatedAsset(ctx context.Context, asset parakeetDownloadAsset) error {
+	match, err := fileMatchesSHA256Context(ctx, asset.destination, asset.sha256)
+	if err != nil {
+		return err
+	}
+	if !match {
+		return errors.New("SHA-256 verification failed after rename retry")
+	}
+	return nil
+}
+
+var checkFreeDiskSpace = setupAvailableBytes
+
+func checkReplacementFreeSpace(asset parakeetDownloadAsset) error {
+	if asset.expectedBytes <= 0 {
+		return nil
+	}
+	available, err := checkFreeDiskSpace(filepath.Dir(asset.destination))
+	if err != nil {
+		return fmt.Errorf("check free space before replacing corrupt %s: %w", strings.ToLower(asset.label), err)
+	}
+	required := uint64(asset.expectedBytes) + parakeetInstallSpaceSlack
+	if available < required {
+		return fmt.Errorf(
+			"not enough free space to re-download %s after discarding corrupt partial: %d MiB available, about %d MiB required",
+			strings.ToLower(asset.label), available/(1<<20), required/(1<<20),
+		)
+	}
+	return nil
 }
 
 func (m *setupManager) verifyDownloadAttempt(ctx context.Context, id string, asset parakeetDownloadAsset, partial string) error {
@@ -242,8 +297,47 @@ func (m *setupManager) waitDownloadRetry(ctx context.Context, id, label string, 
 	}
 }
 
-func replaceVerifiedAsset(partial, destination string) error {
-	return os.Rename(partial, destination)
+var verifiedAssetRenameBackoff = []time.Duration{
+	100 * time.Millisecond,
+	250 * time.Millisecond,
+	500 * time.Millisecond,
+	time.Second,
+	time.Second,
+	time.Second,
+}
+
+func replaceVerifiedAsset(ctx context.Context, partial, destination string) (bool, error) {
+	return renameWithRetry(ctx, partial, destination)
+}
+
+func renameWithRetry(ctx context.Context, src, dst string) (bool, error) {
+	return renameFileWithRetry(ctx, src, dst, os.Rename, isRetryableRenameError, verifiedAssetRenameBackoff)
+}
+
+func renameFileWithRetry(
+	ctx context.Context,
+	src, dst string,
+	renameFn func(string, string) error,
+	retryable func(error) bool,
+	backoff []time.Duration,
+) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	err := renameFn(src, dst)
+	retried := false
+	for attempt := 0; err != nil && retryable != nil && retryable(err) && attempt < len(backoff); attempt++ {
+		retried = true
+		timer := time.NewTimer(backoff[attempt])
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return retried, ctx.Err()
+		case <-timer.C:
+		}
+		err = renameFn(src, dst)
+	}
+	return retried, err
 }
 
 func (m *setupManager) downloadParakeetAssetAttempt(

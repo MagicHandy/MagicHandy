@@ -149,6 +149,7 @@ export interface VoiceASRUpgrade {
   runner_version?: string;
   budget?: VoiceASRBudget;
   busy?: boolean;
+  last_activated_job_id?: string;
   job?: SetupJob;
 }
 
@@ -161,6 +162,7 @@ export interface SetupJob {
   status: "queued" | "running" | "complete" | "failed" | "cancelled" | string;
   phase?: string;
   upgrade_id?: string;
+  committed?: boolean;
   message: string;
   output?: string;
   output_truncated?: boolean;

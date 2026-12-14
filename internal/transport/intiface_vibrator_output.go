@@ -75,16 +75,8 @@ func (v *IntifaceVibrator) targetLocked(now time.Time) float64 {
 	if v.stream.independent && !v.config.FollowOnly {
 		drive, covered = v.stream.renderer.DriveEnvelope(&v.stream.vibration, at)
 	}
-	previous := v.stream.state
-	v.stream.state = v.stream.coverage.Observe(now, covered)
-	if v.stream.state != previous {
-		v.addEventLocked("coverage", 0, nil)
-	}
 	v.stream.timeline.Prune(int64(at) - vibration.SpeedWindowMillis - vibratorPruneMillis)
-	if v.stream.state == companion.StateStarved {
-		// Stop and report: the engine reads the state and recovers.
-		v.stream.playing = false
-		v.playingFlag.Store(false)
+	if v.observeCoverageLocked(now, covered) == companion.StateStarved {
 		return 0
 	}
 	switch {

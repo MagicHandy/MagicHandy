@@ -259,21 +259,36 @@ func (m *setupManager) stageAndActivateSpeechRunner(
 	}
 
 	if needsRunnerReplace {
-		if m.extractSpeechRunner != nil {
-			if err := m.extractSpeechRunner(zipPath, runnerDir); err != nil {
-				return wasRunning, err
-			}
-		} else if err := activateStagedSpeechRunner(stagedDir, runnerDir, speechRunnerArchiveExpected); err != nil {
+		if err := m.replaceSpeechRunnerFiles(zipPath, stagedDir, runnerDir, spec); err != nil {
 			return wasRunning, err
 		}
-		speechAssets.invalidate()
-		root := speechASRRoot(m.dataDir)
-		speechAssets.recordVerified(root, exe, speechExeSHA, speechExeBytes)
-		speechAssets.recordVerified(root, dll, speechDllSHA, speechDllBytes)
-		speechAssets.recordVerified(root, vad, speechSileroSHA, speechSileroBytes)
-		speechAssets.recordVerified(root, modelPath, spec.SHA256, spec.SizeBytes)
 	}
 	return wasRunning, verifyRegularFiles(exe, dll, vad, modelPath)
+}
+
+func (m *setupManager) replaceSpeechRunnerFiles(zipPath, stagedDir, runnerDir string, spec localASRModelSpec) error {
+	speechAssets.invalidate()
+	if m.extractSpeechRunner != nil {
+		if err := m.extractSpeechRunner(zipPath, runnerDir); err != nil {
+			return err
+		}
+	} else {
+		retried, err := activateStagedSpeechRunner(m.ctx, stagedDir, runnerDir, speechRunnerArchiveExpected)
+		if err != nil {
+			return err
+		}
+		if retried && !allRunnerFilesMatch(m.ctx, runnerDir, speechRunnerArchiveExpected) {
+			return errors.New("speech.cpp runtime SHA-256 verification failed after rename retry")
+		}
+	}
+	exe, dll, vad := speechRunnerPaths(m.dataDir)
+	modelPath := speechModelFilePath(m.dataDir, spec)
+	root := speechASRRoot(m.dataDir)
+	speechAssets.recordVerified(root, exe, speechExeSHA, speechExeBytes)
+	speechAssets.recordVerified(root, dll, speechDllSHA, speechDllBytes)
+	speechAssets.recordVerified(root, vad, speechSileroSHA, speechSileroBytes)
+	speechAssets.recordVerified(root, modelPath, spec.SHA256, spec.SizeBytes)
+	return nil
 }
 
 func (m *setupManager) preflightSpeechASRInstall(spec localASRModelSpec) error {
@@ -342,7 +357,8 @@ func extractVerifiedSpeechZipWithExpected(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return activateStagedSpeechRunner(stagedDir, runnerDir, expected)
+	_, err = activateStagedSpeechRunner(ctx, stagedDir, runnerDir, expected)
+	return err
 }
 
 func allRunnerFilesMatch(ctx context.Context, runnerDir string, expected map[string]speechArchiveExpectation) bool {
@@ -410,7 +426,16 @@ func stageVerifiedSpeechZip(
 	return stagedDir, nil
 }
 
-func activateStagedSpeechRunner(stagedDir, runnerDir string, expected map[string]speechArchiveExpectation) error {
+func activateStagedSpeechRunner(ctx context.Context, stagedDir, runnerDir string, expected map[string]speechArchiveExpectation) (bool, error) {
+	return activateStagedSpeechRunnerWithRename(ctx, stagedDir, runnerDir, expected, renameWithRetry)
+}
+
+func activateStagedSpeechRunnerWithRename(
+	ctx context.Context,
+	stagedDir, runnerDir string,
+	expected map[string]speechArchiveExpectation,
+	renameFn func(context.Context, string, string) (bool, error),
+) (bool, error) {
 	names := make([]string, 0, len(expected))
 	for name := range expected {
 		names = append(names, name)
@@ -418,50 +443,73 @@ func activateStagedSpeechRunner(stagedDir, runnerDir string, expected map[string
 	slices.Sort(names)
 
 	type swappedEntry struct {
+		name   string
 		dst    string
 		backup string
 		hadOld bool
 	}
 	swapped := make([]swappedEntry, 0, len(names))
-	rollback := func() {
+	rollback := func() error {
+		var rollbackErrs []error
+		restoreCtx := context.WithoutCancel(ctx)
 		for i := len(swapped) - 1; i >= 0; i-- {
 			entry := swapped[i]
 			if entry.hadOld {
-				_ = os.Rename(entry.backup, entry.dst)
-			} else {
-				_ = os.Remove(entry.dst)
+				if _, err := renameFn(restoreCtx, entry.backup, entry.dst); err != nil {
+					rollbackErrs = append(rollbackErrs, fmt.Errorf("restore %s backup: %w", entry.name, err))
+				}
+			} else if err := os.Remove(entry.dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+				rollbackErrs = append(rollbackErrs, fmt.Errorf("remove partial %s: %w", entry.name, err))
 			}
 		}
+		return errors.Join(rollbackErrs...)
 	}
 
+	anyRetried := false
 	for _, name := range names {
 		src := filepath.Join(stagedDir, name)
 		dst := filepath.Join(runnerDir, name)
 		backup := dst + ".rollback.bak"
-		_ = os.Remove(backup)
 		hadOld := false
-		if _, err := os.Lstat(dst); err == nil {
-			if err := os.Rename(dst, backup); err != nil {
-				rollback()
-				return fmt.Errorf("backup existing %s: %w", name, err)
+		_, statErr := os.Lstat(dst)
+		switch {
+		case statErr == nil:
+			retried, err := renameFn(ctx, dst, backup)
+			anyRetried = anyRetried || retried
+			if err != nil {
+				return anyRetried, errors.Join(fmt.Errorf("backup existing %s: %w", name, err), rollback())
 			}
 			hadOld = true
-		}
-		if err := os.Rename(src, dst); err != nil {
-			if hadOld {
-				_ = os.Rename(backup, dst)
+		case errors.Is(statErr, os.ErrNotExist):
+			// Preserve an existing .rollback.bak from a prior interrupted swap so
+			// rollback can restore it if activating the new binary fails.
+			if _, bakErr := os.Lstat(backup); bakErr == nil {
+				hadOld = true
+			} else if !errors.Is(bakErr, os.ErrNotExist) {
+				return anyRetried, errors.Join(fmt.Errorf("inspect %s backup: %w", name, bakErr), rollback())
 			}
-			rollback()
-			return fmt.Errorf("activate %s: %w", name, err)
+		default:
+			return anyRetried, errors.Join(fmt.Errorf("inspect existing %s: %w", name, statErr), rollback())
 		}
-		swapped = append(swapped, swappedEntry{dst: dst, backup: backup, hadOld: hadOld})
+		retried, err := renameFn(ctx, src, dst)
+		anyRetried = anyRetried || retried
+		if err != nil {
+			var restoreErr error
+			if hadOld {
+				if _, rErr := renameFn(context.WithoutCancel(ctx), backup, dst); rErr != nil {
+					restoreErr = fmt.Errorf("restore %s backup: %w", name, rErr)
+				}
+			}
+			return anyRetried, errors.Join(fmt.Errorf("activate %s: %w", name, err), restoreErr, rollback())
+		}
+		swapped = append(swapped, swappedEntry{name: name, dst: dst, backup: backup, hadOld: hadOld})
 	}
 	for _, entry := range swapped {
 		if entry.hadOld {
 			_ = os.Remove(entry.backup)
 		}
 	}
-	return nil
+	return anyRetried, nil
 }
 
 func extractVerifiedZipEntry(ctx context.Context, entry *zip.File, destination, expectedSHA string, maxBytes int64) error {
@@ -499,10 +547,21 @@ func extractVerifiedZipEntry(ctx context.Context, entry *zip.File, destination, 
 	if !match {
 		return errors.New("SHA-256 verification failed after extraction")
 	}
-	if err := os.Rename(tmp, destination); err != nil {
+	retried, err := renameWithRetry(ctx, tmp, destination)
+	if err != nil {
 		return err
 	}
 	keepTmp = true
+	if retried {
+		match, hashErr := fileMatchesSHA256Context(ctx, destination, expectedSHA)
+		if hashErr != nil {
+			return hashErr
+		}
+		if !match {
+			_ = os.Remove(destination)
+			return errors.New("SHA-256 verification failed after extraction rename retry")
+		}
+	}
 	return nil
 }
 

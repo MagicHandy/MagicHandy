@@ -123,6 +123,7 @@ export function SpeechModelUpgrade({ upgrade, locked, dirty = false, refresh, on
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const completed = useRef("");
+  const watchedJob = useRef("");
   const completeCallback = useRef(onComplete);
   completeCallback.current = onComplete;
 
@@ -130,17 +131,49 @@ export function SpeechModelUpgrade({ upgrade, locked, dirty = false, refresh, on
   const active = job?.status === "queued" || job?.status === "running";
 
   useEffect(() => {
-    if (job?.status === "complete" && completed.current !== job.id) {
-      completed.current = job.id;
-      completeCallback.current();
+    if (active && job?.id) {
+      watchedJob.current = job.id;
+      return;
     }
-  }, [job?.id, job?.status]);
+    if (job?.status === "complete" || (job?.status === "failed" && job.committed)) {
+      watchedJob.current = "";
+      if (completed.current !== job.id) {
+        completed.current = job.id;
+        completeCallback.current();
+      }
+      return;
+    }
+    if (!watchedJob.current || pending) {
+      return;
+    }
+    const watched = watchedJob.current;
+    if (job?.id === watched && (job.status === "failed" || job.status === "cancelled")) {
+      watchedJob.current = "";
+      return;
+    }
+    // The backend strips completed asr_upgrade jobs once upgrade.available
+    // flips false, but keeps last_activated_job_id as an authoritative receipt
+    // for the committed job.
+    if (upgrade?.last_activated_job_id === watched) {
+      watchedJob.current = "";
+      if (completed.current !== watched) {
+        completed.current = watched;
+        completeCallback.current();
+      }
+    }
+  }, [active, job?.committed, job?.id, job?.status, pending, upgrade?.last_activated_job_id]);
 
-  async function run(action: () => Promise<unknown>) {
+  async function run(action: () => Promise<unknown>, trackUpgrade = false) {
     setPending(true);
     setError("");
     try {
-      await action();
+      const response = await action();
+      if (trackUpgrade && response && typeof response === "object" && "installation" in response) {
+        const started = (response as { installation?: SetupJob }).installation;
+        if (started?.id) {
+          watchedJob.current = started.id;
+        }
+      }
     } catch (reason) {
       setError(reason instanceof Error ? translateKnown(reason.message) : t("Request failed"));
     } finally {
@@ -267,7 +300,7 @@ export function SpeechModelUpgrade({ upgrade, locked, dirty = false, refresh, on
               type="button"
               className={upgrade.action === "switch_lighter" ? "btn btn-secondary" : "btn btn-primary"}
               disabled={buttonDisabled}
-              onClick={() => void run(() => api.upgradeASRModel(upgrade.id!))}
+              onClick={() => void run(() => api.upgradeASRModel(upgrade.id!), true)}
             >
               {pending ? t("Starting…") : actionLabel(upgrade, targetModel)}
             </button>

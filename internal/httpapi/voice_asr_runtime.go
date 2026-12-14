@@ -83,6 +83,33 @@ func statVerifiedRegularFile(path string, expectedBytes int64) (int64, int64, bo
 	return info.Size(), info.ModTime().UnixNano(), true
 }
 
+func (v *speechAssetVerifier) invalidateFile(path string) {
+	if strings.TrimSpace(path) == "" {
+		return
+	}
+	key := filepath.Clean(path)
+	v.mu.Lock()
+	delete(v.entries, key)
+	v.mu.Unlock()
+}
+
+// isVerifiedCached checks only the in-memory verification cache against file
+// metadata (os.Lstat) without opening or hashing the file.
+func (v *speechAssetVerifier) isVerifiedCached(root, path, expectedSHA string, expectedBytes int64) bool {
+	if strings.TrimSpace(root) == "" || strings.TrimSpace(path) == "" || !isRegularFileWithoutLinks(root, path) {
+		return false
+	}
+	size, modNano, ok := statVerifiedRegularFile(path, expectedBytes)
+	if !ok {
+		return false
+	}
+	key := filepath.Clean(path)
+	v.mu.Lock()
+	cached, hit := v.entries[key]
+	v.mu.Unlock()
+	return hit && cached.ok && cached.sha == expectedSHA && cached.size == size && cached.modNano == modNano
+}
+
 func (v *speechAssetVerifier) verifyFile(root, path, expectedSHA string, expectedBytes int64) bool {
 	if strings.TrimSpace(root) == "" || strings.TrimSpace(path) == "" || !isRegularFileWithoutLinks(root, path) {
 		return false
@@ -206,8 +233,14 @@ func remainingPartialBytes(destination, sha string, expectedBytes int64) uint64 
 		return uint64(expectedBytes)
 	}
 	if info.Size() == expectedBytes {
-		// Complete partial: if verified, zero network bytes are needed.
-		if speechAssets.verifyFile(filepath.Dir(partial), partial, sha, expectedBytes) {
+		// Never open or SHA-256 hash a .partial file from read-only status or
+		// planning paths: an active download may finish and rename it
+		// concurrently, and holding a read handle on Windows causes
+		// ERROR_SHARING_VIOLATION. Only treat a full-length partial as zero
+		// remaining bytes if it already has a metadata-matched cache hit;
+		// otherwise budget conservatively until tryActivateCompletePartial
+		// verifies it during installation.
+		if speechAssets.isVerifiedCached(filepath.Dir(partial), partial, sha, expectedBytes) {
 			return 0
 		}
 		return uint64(expectedBytes)

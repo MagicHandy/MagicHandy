@@ -130,6 +130,7 @@ type setupJob struct {
 	Status          string         `json:"status"`
 	Phase           string         `json:"phase,omitempty"`
 	UpgradeID       string         `json:"upgrade_id,omitempty"`
+	Committed       bool           `json:"committed,omitempty"`
 	Message         string         `json:"message"`
 	Output          string         `json:"output,omitempty"`
 	OutputTruncated bool           `json:"output_truncated,omitempty"`
@@ -156,7 +157,6 @@ type setupJobState struct {
 	cancel     context.CancelFunc
 	command    *exec.Cmd
 	committing bool
-	committed  bool
 }
 
 type setupManager struct {
@@ -411,7 +411,7 @@ func (m *setupManager) beginJobCommit(ctx context.Context, id string) error {
 func (m *setupManager) markJobCommitted(id string) {
 	m.mu.Lock()
 	if m.job != nil && m.job.ID == id {
-		m.job.committed = true
+		m.job.Committed = true
 	}
 	m.mu.Unlock()
 }
@@ -576,7 +576,7 @@ func (m *setupManager) updateJobStep(id, stepID, status, message string) {
 
 func (m *setupManager) finishJob(ctx context.Context, id string, err error, subject string) {
 	m.mu.Lock()
-	committed := m.job != nil && m.job.ID == id && m.job.committed
+	committed := m.job != nil && m.job.ID == id && m.job.Committed
 	m.mu.Unlock()
 
 	switch {

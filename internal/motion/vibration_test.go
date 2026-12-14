@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -254,5 +255,212 @@ func TestFollowSpeedBandMatchesTheSavedSpeedLimits(t *testing.T) {
 	settings.SpeedMinPercent, settings.SpeedMaxPercent = 50, 50
 	if low, high := FollowSpeedBand(settings); low != high {
 		t.Fatalf("a single saved speed gave %.3f..%.3f", low, high)
+	}
+}
+
+func TestVibrationEnvelopeHorizonMatchesCloudRefillMargin(t *testing.T) {
+	spec := VibrationSpec{Mode: "pulse", MinPercent: 20, MaxPercent: 100, PeriodSeconds: 2, Beats: 2, RestPercent: 50}
+	e := &Engine{
+		dispatchInterval:               200 * time.Millisecond,
+		minimumBufferedLeadMillis:      1500,
+		minimumMediaBufferedLeadMillis: 10_000,
+		refillArrivalMarginMillis:      2500,
+		latencyMillis:                  []int64{1216}, // capped at 1000 ms allowance
+	}
+	e.setVibrationLocked(spec, 0)
+
+	frame := e.vibrationFrameLocked(10_000)
+	if frame == nil || len(frame.Points) == 0 {
+		t.Fatal("missing vibration frame")
+	}
+	if len(frame.Points) > transport.MaxVibrationFramePoints {
+		t.Fatalf("frame points = %d > MaxVibrationFramePoints (%d)", len(frame.Points), transport.MaxVibrationFramePoints)
+	}
+	last := frame.Points[len(frame.Points)-1].TimeMillis
+	if last < 15_200 {
+		t.Fatalf("vibration horizon tail = %d ms, want >= 15200 ms (5.2 s ahead)", last)
+	}
+	if e.vibrationTail != last {
+		t.Fatalf("vibrationTail = %d, want exact last point %d", e.vibrationTail, last)
+	}
+	if got := e.vibrationRefillLeadMillisLocked(); got != 3700 {
+		t.Fatalf("vibrationRefillLeadMillisLocked = %d, want 3700", got)
+	}
+	// Media mode must keep the bounded refill trigger below the frame horizon so
+	// dispatchVibrationIfNeeded never spams every 200 ms tick.
+	e.plan.Target.Media = &MediaTimelineDefinition{}
+	if refill, ahead := e.vibrationRefillLeadMillisLocked(), e.vibrationAheadMillisLocked(); refill >= ahead {
+		t.Fatalf("media refill lead (%d) >= ahead (%d)", refill, ahead)
+	}
+}
+
+type delayedLinkedPrimary struct {
+	*transport.Fake
+	delayOnAppend int64
+	delay         time.Duration
+	appends       atomic.Int64
+}
+
+func (p *delayedLinkedPrimary) MotionTimingCapabilities() transport.MotionTimingCapabilities {
+	return transport.MotionTimingCapabilities{
+		MinimumBufferedLead: 1500 * time.Millisecond,
+		RefillArrivalMargin: 2500 * time.Millisecond,
+	}
+}
+
+func (p *delayedLinkedPrimary) AppendPoints(ctx context.Context, cmd transport.AppendPointsCommand) (transport.CommandResult, error) {
+	n := p.appends.Add(1)
+	if p.delayOnAppend > 0 && n == p.delayOnAppend {
+		timer := time.NewTimer(p.delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return transport.CommandResult{}, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return p.Fake.AppendPoints(ctx, cmd)
+}
+
+func TestFiniteProgramZeroesIndependentVibrationAtCompletion(t *testing.T) {
+	e := &Engine{
+		dispatchInterval:          200 * time.Millisecond,
+		minimumBufferedLeadMillis: 1500,
+		refillArrivalMarginMillis: 2500,
+		plan: MotionPlan{
+			Loop:          false,
+			HandoffMillis: 0,
+			PeriodMillis:  1235,
+			PhaseOffset:   0,
+		},
+		vibrationResolution: VibrationResolution{OffsetMillis: 100},
+	}
+	e.setVibrationLocked(VibrationSpec{Mode: "steady", MinPercent: 80, MaxPercent: 80}, 0)
+
+	frame := e.vibrationFrameLocked(500)
+	if frame == nil || len(frame.Points) == 0 {
+		t.Fatal("missing vibration frame")
+	}
+	if len(frame.Points) > transport.MaxVibrationFramePoints {
+		t.Fatalf("points = %d > MaxVibrationFramePoints (%d)", len(frame.Points), transport.MaxVibrationFramePoints)
+	}
+	const cutoff = int64(1135) // 1235 ms completion - 100 ms positive timing offset
+	sawCutoff := false
+	for _, pt := range frame.Points {
+		if pt.TimeMillis == cutoff {
+			sawCutoff = true
+		}
+		if pt.TimeMillis >= cutoff && pt.LevelPercent != 0 {
+			t.Fatalf("point at %d ms had nonzero level %v past finite cutoff %d ms", pt.TimeMillis, pt.LevelPercent, cutoff)
+		}
+		if pt.TimeMillis < cutoff && pt.LevelPercent != 80 {
+			t.Fatalf("point at %d ms before cutoff had level %v, want 80", pt.TimeMillis, pt.LevelPercent)
+		}
+	}
+	if !sawCutoff {
+		t.Fatalf("expected explicit zero boundary knot at %d ms", cutoff)
+	}
+	if last := frame.Points[len(frame.Points)-1].TimeMillis; last < 3000 {
+		t.Fatalf("frame lost coverage tail (%d ms) needed until engine completes cleanly", last)
+	}
+}
+
+func TestLinkedStarvedParticipantRecordsStarvedFaultKind(t *testing.T) {
+	primary := transport.NewFake()
+	companion := newPlaybackStateTransport("playing")
+	linked := transport.NewLinkedSession([]transport.LinkedParticipant{
+		{ID: "handy", Label: "Handy", Transport: primary},
+		{ID: "vibrator", Label: "Vibrator", Transport: companion},
+	}, false)
+	faults := &faultRecorder{}
+	engine, err := NewEngine(EngineOptions{
+		Transport:        linked,
+		Traces:           diagnostics.NewTraceRing(128),
+		ChunkSize:        4,
+		SampleInterval:   25 * time.Millisecond,
+		DispatchInterval: time.Hour,
+		StreamIDPrefix:   "starve-linked",
+		ArchiveFault:     faults.archive,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Start(t.Context(), testTarget(), config.DefaultSettings().Motion); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = engine.Stop(context.Background(), "cleanup") })
+
+	companion.SetPlaybackState("starved")
+	if err := engine.ensurePlaybackHealthy(t.Context(), engine.runEpoch, "append_points"); err == nil {
+		t.Fatal("starved linked companion did not trigger recovery")
+	}
+	recorded, _ := faults.recorded()
+	if len(recorded) == 0 || recorded[len(recorded)-1].Kind != FaultStarved {
+		t.Fatalf("recorded faults = %+v, want kind %q", recorded, FaultStarved)
+	}
+}
+
+func TestLinkedCloudSpikeKeepsIndependentVibrationCovered(t *testing.T) {
+	primary := &delayedLinkedPrimary{
+		Fake:          transport.NewFake(),
+		delayOnAppend: 5,
+		delay:         450 * time.Millisecond,
+	}
+	companion := transport.NewFake()
+	linked := transport.NewLinkedSession([]transport.LinkedParticipant{
+		{ID: "handy", Label: "Handy", Transport: primary},
+		{ID: "vibrator", Label: "Vibrator", Transport: companion},
+	}, false)
+	faults := &faultRecorder{}
+	engine, err := NewEngine(EngineOptions{
+		Transport:        linked,
+		Traces:           diagnostics.NewTraceRing(256),
+		ChunkSize:        8,
+		SampleInterval:   50 * time.Millisecond,
+		DispatchInterval: 50 * time.Millisecond,
+		StreamIDPrefix:   "cloud-vib",
+		ArchiveFault:     faults.archive,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := testTarget()
+	target.Vibration = &VibrationSpec{Mode: "pulse", MinPercent: 25, MaxPercent: 100, PeriodSeconds: 2, Beats: 2, RestPercent: 50}
+	if _, err := engine.Start(t.Context(), target, config.DefaultSettings().Motion); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = engine.Stop(context.Background(), "cleanup") })
+
+	// Wait until the delayed append completes and confirm every vibration frame
+	// stayed well ahead of playback (surviving >3s spikes) with zero faults.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if primary.appends.Load() >= 6 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	snap := engine.Snapshot()
+	if !snap.Running {
+		t.Fatalf("linked engine stopped during Cloud latency spike: fault=%+v", snap.Fault)
+	}
+	if recorded, _ := faults.recorded(); len(recorded) > 0 {
+		t.Fatalf("unexpected faults during Cloud latency spike: %+v", recorded)
+	}
+	var maxSpan int64
+	for _, cmd := range companion.Commands() {
+		if cmd.PointsAdd != nil && cmd.PointsAdd.Vibration != nil && len(cmd.PointsAdd.Vibration.Points) > 1 {
+			pts := cmd.PointsAdd.Vibration.Points
+			if len(pts) > transport.MaxVibrationFramePoints {
+				t.Fatalf("vibration frame exceeded transport bound: %d", len(pts))
+			}
+			span := pts[len(pts)-1].TimeMillis - pts[0].TimeMillis
+			if span > maxSpan {
+				maxSpan = span
+			}
+		}
+	}
+	if maxSpan < 4000 {
+		t.Fatalf("max vibration coverage span = %d ms, want >= 4000 ms for Cloud refill margin", maxSpan)
 	}
 }

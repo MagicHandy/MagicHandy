@@ -18,6 +18,15 @@ type AlignedPlayer interface {
 	PlayAligned(ctx context.Context, command PlayCommand, start time.Time) (CommandResult, error)
 }
 
+// boundedStarvationGraceOwner marks a companion transport that immediately
+// silences output on "starving" and transitions to terminal "starved" after its
+// own bounded grace period (companion.Coverage). FanOut lets that grace window
+// elapse before latching so a slow refill on another linked participant does
+// not permanently kill a healthy local companion that recovers within grace.
+type boundedStarvationGraceOwner interface {
+	HasBoundedStarvationGrace() bool
+}
+
 // LinkedParticipant is one device in a linked playback session. ID is the
 // stable singleton or named-instance identifier; Label names it in
 // errors and warnings.
@@ -32,18 +41,19 @@ type LinkedParticipant struct {
 // and each telemetry-capable slider prepares independently. A fault latches, so
 // reconnecting cannot silently rejoin an existing run.
 type FanOut struct {
-	vibrationOnly     bool
-	tempoOnly         bool
-	participants      []LinkedParticipant
-	mu                sync.Mutex
-	playing           bool
-	playbackStartedAt time.Time
-	fault             error
-	continueHealthy   bool
-	retired           []bool
-	warnings          string
-	faultStopped      bool
-	faultParticipant  string
+	vibrationOnly      bool
+	tempoOnly          bool
+	participants       []LinkedParticipant
+	mu                 sync.Mutex
+	playing            bool
+	playbackStartedAt  time.Time
+	fault              error
+	continueHealthy    bool
+	retired            []bool
+	warnings           string
+	faultStopped       bool
+	faultParticipant   string
+	faultPlaybackState string
 }
 
 type fanOutWithStartup struct {
@@ -428,11 +438,16 @@ func labelError(participant string, err error) error {
 }
 
 func (f *FanOut) latch(participant string, err error) {
+	f.latchWithState(participant, "stale", err)
+}
+
+func (f *FanOut) latchWithState(participant, playbackState string, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fault == nil {
 		f.fault = labelError(participant, err)
 		f.faultParticipant = participant
+		f.faultPlaybackState = playbackState
 	}
 }
 
@@ -457,10 +472,14 @@ func (f *FanOut) Diagnostics() TransportDiagnostics {
 			if retired[index] {
 				continue
 			}
-			if !state.Connected || linkedPlaybackUnhealthy(state.PlaybackState) {
+			if !state.Connected || linkedParticipantPlaybackUnhealthy(f.participants[index].Transport, state.PlaybackState) {
 				cause := fmt.Errorf("playback lost (%s); linked session stopped", state.PlaybackState)
 				if !f.retire(context.Background(), index, cause) {
-					f.latch(f.participants[index].Label, cause)
+					faultState := "stale"
+					if state.Connected && linkedPlaybackStarvation(state.PlaybackState) {
+						faultState = "starved"
+					}
+					f.latchWithState(f.participants[index].Label, faultState, cause)
 				}
 			}
 		}
@@ -489,16 +508,50 @@ func (f *FanOut) diagnosticSummaryLocked(states []TransportDiagnostics, latency 
 	result := states[0]
 	if reported >= 0 {
 		result = states[reported]
+		// When a grace-eligible companion (such as IntifaceVibrator during a
+		// vibration-only run or after another participant retires under
+		// continue_healthy) is inside its bounded silent starving window, keep
+		// the linked summary playing so the engine does not prematurely
+		// fail-stop before the companion transitions to terminal "starved".
+		if f.fault == nil && f.playing && strings.EqualFold(strings.TrimSpace(result.PlaybackState), "starving") {
+			if grace, ok := f.participants[reported].Transport.(boundedStarvationGraceOwner); ok && grace.HasBoundedStarvationGrace() {
+				result.PlaybackState = "playing"
+			}
+		}
 	}
 	result.LastLatencyMillis = latency
 	result.Connected = connected
 	if f.fault != nil {
-		result.PlaybackState = "stale"
-		result.LastError = f.faultParticipant + " failed; linked session stopped. Start a new session."
+		if f.faultPlaybackState == "starved" {
+			result.PlaybackState = "starved"
+			result.LastError = f.faultParticipant + " ran out of motion data; linked session stopped. Start a new session."
+		} else {
+			result.PlaybackState = "stale"
+			result.LastError = f.faultParticipant + " failed; linked session stopped. Start a new session."
+		}
 	} else if f.warnings != "" {
 		result.LastError = f.warnings
 	}
 	return result
+}
+
+func linkedParticipantPlaybackUnhealthy(owner Transport, state string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(state))
+	if normalized == "starving" {
+		if grace, ok := owner.(boundedStarvationGraceOwner); ok && grace.HasBoundedStarvationGrace() {
+			return false
+		}
+	}
+	return linkedPlaybackUnhealthy(normalized)
+}
+
+func linkedPlaybackStarvation(state string) bool {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "starved", "starving", "hsp_paused_on_starving", "hsp_starving", "hsp_state_starving":
+		return true
+	default:
+		return false
+	}
 }
 
 func linkedPlaybackUnhealthy(state string) bool {

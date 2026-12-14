@@ -111,9 +111,56 @@ func (v *IntifaceVibrator) appendPoints(ctx context.Context, command AppendPoint
 			v.stream.speedPercent = command.SpeedPercent
 		}
 		v.applyVibrationFrameLocked(command.Vibration, envelope)
+		v.refreshStarvingCoverageLocked()
 	}
 	v.mu.Unlock()
 	return v.record(recorded, err)
+}
+
+// observeCoverageLocked enforces the bounded vibratorStarveAfter deadline
+// before accepting restored coverage so a late refill arriving after grace
+// expired (between 100 ms pacer ticks) cannot resurrect a starved stream.
+func (v *IntifaceVibrator) observeCoverageLocked(now time.Time, covered bool) string {
+	previous := v.stream.state
+	if v.stream.coverage.Expired(now) {
+		v.stream.state = companion.StateStarved
+	} else {
+		v.stream.state = v.stream.coverage.Observe(now, covered)
+	}
+	if v.stream.state != previous {
+		v.addEventLocked("coverage", 0, nil)
+	}
+	if v.stream.state == companion.StateStarved {
+		v.stream.playing = false
+		v.playingFlag.Store(false)
+	}
+	return v.stream.state
+}
+
+// refreshStarvingCoverageLocked restores StateCovered synchronously when fresh
+// points cover the current playhead inside the bounded grace window, or locks
+// in terminal StateStarved if the grace deadline already elapsed before the
+// next pacer tick.
+func (v *IntifaceVibrator) refreshStarvingCoverageLocked() {
+	if !v.stream.playing || v.stream.state != companion.StateStarving {
+		return
+	}
+	now := v.clock()
+	if v.stream.coverage.Expired(now) {
+		v.observeCoverageLocked(now, false)
+		v.signalLocked()
+		return
+	}
+	at := v.stream.origin.StreamMillis(now) - float64(v.config.OffsetMillis)
+	covered := v.stream.renderer.Covered(&v.stream.timeline, at)
+	if v.stream.independent && !v.config.FollowOnly {
+		covered = v.stream.renderer.EnvelopeCovered(&v.stream.vibration, at)
+	}
+	if !covered {
+		return
+	}
+	v.observeCoverageLocked(now, true)
+	v.signalLocked()
 }
 
 // Play starts the stream on its own clock: stream millisecond 0 lands after
@@ -213,6 +260,12 @@ func (v *IntifaceVibrator) SetStrokeWindow(_ context.Context, command StrokeWind
 // never coarsens a stroker's sampling with a point interval.
 func (v *IntifaceVibrator) MotionTimingCapabilities() MotionTimingCapabilities {
 	return MotionTimingCapabilities{MinimumBufferedLead: vibratorMinimumLead, MinimumMediaBufferedLead: vibratorMediaLead}
+}
+
+// HasBoundedStarvationGrace reports that IntifaceVibrator silences output on
+// "starving" and transitions to terminal "starved" after vibratorStarveAfter.
+func (*IntifaceVibrator) HasBoundedStarvationGrace() bool {
+	return true
 }
 
 // PlaybackStartTime reports the local time of stream millisecond 0.
@@ -413,6 +466,10 @@ func (r *vibratorRun) Diagnostics() TransportDiagnostics {
 
 func (r *vibratorRun) MotionTimingCapabilities() MotionTimingCapabilities {
 	return r.owner.MotionTimingCapabilities()
+}
+
+func (*vibratorRun) HasBoundedStarvationGrace() bool {
+	return true
 }
 
 func (r *vibratorRun) PlaybackStartTime() time.Time {

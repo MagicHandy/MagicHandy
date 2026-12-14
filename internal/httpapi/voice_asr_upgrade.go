@@ -91,6 +91,7 @@ type voiceASRUpgrade struct {
 	RunnerVersion        string          `json:"runner_version,omitempty"`
 	Budget               *voiceASRBudget `json:"budget,omitempty"`
 	Busy                 bool            `json:"busy,omitempty"`
+	LastActivatedJobID   string          `json:"last_activated_job_id,omitempty"`
 	Job                  *setupJob       `json:"job,omitempty"`
 }
 
@@ -237,22 +238,36 @@ func (s *Server) attachASRUpgradeJob(upgrade voiceASRUpgrade, managed bool) voic
 	if !managed {
 		return upgrade
 	}
+	if job.Committed {
+		upgrade.LastActivatedJobID = job.ID
+	}
+	if !shouldAttachTerminalASRUpgradeJob(job, upgrade) {
+		return upgrade
+	}
+	job.Output, job.Steps = "", nil
+	upgrade.Job = job
+	return upgrade
+}
+
+func shouldAttachTerminalASRUpgradeJob(job *setupJob, upgrade voiceASRUpgrade) bool {
 	// Suppress stale completed jobs once the recommendation is resolved.
 	if job.Status == setupJobComplete && !upgrade.Available {
-		return upgrade
+		return false
+	}
+	// Keep committed activation failures (e.g., settings switched to
+	// speech_local, then worker restoration failed) visible even after
+	// upgrade.Available flips false.
+	if job.Status == setupJobFailed && job.Committed && (upgrade.CurrentModel == "" || job.Module == upgrade.CurrentModel) {
+		return true
 	}
 	// Attach terminal failures/cancellations only when relevant to the active
 	// upgrade offer or current target model.
 	if job.Status == setupJobFailed || job.Status == setupJobCancelled {
 		matchesID := job.UpgradeID != "" && upgrade.ID != "" && job.UpgradeID == upgrade.ID
 		matchesModel := job.UpgradeID == "" && job.Module == upgrade.RecommendedModel
-		if !upgrade.Available || (!matchesID && !matchesModel) {
-			return upgrade
-		}
+		return upgrade.Available && (matchesID || matchesModel)
 	}
-	job.Output, job.Steps = "", nil
-	upgrade.Job = job
-	return upgrade
+	return true
 }
 
 func (s *Server) assessSavedChatForASRBudget(settings config.Settings, nvidia bool, vram int) setupRequirement {

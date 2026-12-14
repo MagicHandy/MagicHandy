@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -658,7 +660,7 @@ func TestActivateStagedSpeechRunnerRollsBackOnSecondFileFailure(t *testing.T) {
 		"speech.dll": {},
 		"speech.exe": {},
 	}
-	if err := activateStagedSpeechRunner(stagedDir, runnerDir, expected); err == nil {
+	if _, err := activateStagedSpeechRunner(t.Context(), stagedDir, runnerDir, expected); err == nil {
 		t.Fatal("expected activation error when second staged file is missing")
 	}
 	gotDLL, err := os.ReadFile(filepath.Join(runnerDir, "speech.dll")) // #nosec G304 -- test file in t.TempDir().
@@ -674,5 +676,227 @@ func TestActivateStagedSpeechRunnerRollsBackOnSecondFileFailure(t *testing.T) {
 	}
 	if string(gotEXE) != "old-exe" {
 		t.Fatalf("speech.exe after rollback = %q, want %q", string(gotEXE), "old-exe")
+	}
+}
+
+func TestRemainingPartialBytesDoesNotHashCompletePartial(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "cohere.gguf")
+	const sha = "abc123"
+	partial := dest + "." + sha + ".partial"
+	payload := []byte("complete-partial-payload")
+	if err := os.WriteFile(partial, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hashed := false
+	speechAssets.mu.Lock()
+	prevHash := speechAssets.hashFn
+	speechAssets.hashFn = func(string, string) (bool, error) {
+		hashed = true
+		return true, nil
+	}
+	speechAssets.mu.Unlock()
+	t.Cleanup(func() {
+		speechAssets.mu.Lock()
+		speechAssets.hashFn = prevHash
+		speechAssets.mu.Unlock()
+		speechAssets.invalidate()
+	})
+	// Uncached full-size partial must stay conservative (expectedBytes) without
+	// opening/hashing the file so it neither races os.Rename nor promises zero download.
+	if got := remainingPartialBytes(dest, sha, int64(len(payload))); got != uint64(len(payload)) {
+		t.Fatalf("uncached remainingPartialBytes = %d, want %d", got, len(payload))
+	}
+	if hashed {
+		t.Fatal("remainingPartialBytes opened/hashed .partial file during read-only planning")
+	}
+	// Once verified in cache, metadata-only check returns 0 without hashing.
+	speechAssets.recordVerified(dir, partial, sha, int64(len(payload)))
+	if got := remainingPartialBytes(dest, sha, int64(len(payload))); got != 0 {
+		t.Fatalf("cached remainingPartialBytes = %d, want 0", got)
+	}
+	if hashed {
+		t.Fatal("cached remainingPartialBytes unexpectedly hashed .partial file")
+	}
+}
+
+func TestRenameFileWithRetryRetriesTransientSharingErrorOnly(t *testing.T) {
+	transientErr := errors.New("sharing violation")
+	permanentErr := errors.New("not found")
+	retryable := func(err error) bool { return errors.Is(err, transientErr) }
+	fastBackoff := []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+
+	attempts := 0
+	retried, err := renameFileWithRetry(t.Context(), "src", "dst", func(string, string) error {
+		attempts++
+		if attempts < 3 {
+			return transientErr
+		}
+		return nil
+	}, retryable, fastBackoff)
+	if err != nil || !retried || attempts != 3 {
+		t.Fatalf("transient retry = (retried=%t, err=%v, %d attempts), want (true, nil, 3)", retried, err, attempts)
+	}
+
+	attempts = 0
+	retried, err = renameFileWithRetry(t.Context(), "src", "dst", func(string, string) error {
+		attempts++
+		return permanentErr
+	}, retryable, fastBackoff)
+	if !errors.Is(err, permanentErr) || retried || attempts != 1 {
+		t.Fatalf("permanent error = (retried=%t, err=%v, %d attempts), want (false, permanentErr, 1)", retried, err, attempts)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	attempts = 0
+	retried, err = renameFileWithRetry(ctx, "src", "dst", func(string, string) error {
+		attempts++
+		return transientErr
+	}, retryable, []time.Duration{5 * time.Second})
+	if !errors.Is(err, context.Canceled) || !retried || attempts != 1 {
+		t.Fatalf("cancelled retry = (retried=%t, err=%v, %d attempts), want (true, context.Canceled, 1)", retried, err, attempts)
+	}
+}
+
+func TestTryActivateCompletePartialChecksCorruptRemovalAndDiskSpace(t *testing.T) {
+	dir := t.TempDir()
+	goodPayload := []byte("verified-cohere-payload")
+	sum := sha256.Sum256(goodPayload)
+	goodSHA := hex.EncodeToString(sum[:])
+
+	asset := parakeetDownloadAsset{
+		label:         "Cohere Transcribe 2.0 model",
+		destination:   filepath.Join(dir, "cohere.gguf"),
+		sha256:        goodSHA,
+		expectedBytes: int64(len(goodPayload)),
+	}
+	partial := parakeetPartialPath(asset)
+
+	// 1. Valid complete partial activates without network access.
+	if err := os.WriteFile(partial, goodPayload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := &setupManager{ctx: t.Context(), dataDir: dir}
+	activated, err := m.tryActivateCompletePartial(t.Context(), "job-1", asset, partial)
+	if err != nil || !activated {
+		t.Fatalf("valid complete partial = (%t, %v), want (true, nil)", activated, err)
+	}
+	if _, err := os.Stat(asset.destination); err != nil {
+		t.Fatalf("activated destination missing: %v", err)
+	}
+
+	// 2. Corrupt full-size partial is removed and re-checks free disk space before re-download.
+	_ = os.Remove(asset.destination)
+	corruptPayload := []byte("CORRUPT-cohere-payload!")
+	if err := os.WriteFile(partial, corruptPayload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prevSpace := checkFreeDiskSpace
+	checkFreeDiskSpace = func(string) (uint64, error) { return 1024, nil }
+	t.Cleanup(func() { checkFreeDiskSpace = prevSpace })
+	activated, err = m.tryActivateCompletePartial(t.Context(), "job-2", asset, partial)
+	if activated || err == nil || !strings.Contains(err.Error(), "not enough free space") {
+		t.Fatalf("corrupt partial with low disk = (%t, %v), want insufficient-space error", activated, err)
+	}
+	if _, statErr := os.Stat(partial); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("corrupt partial was not deleted: %v", statErr)
+	}
+}
+
+func TestActivateStagedSpeechRunnerSurfacesRollbackFailureAndPreservesBackup(t *testing.T) {
+	runnerDir := t.TempDir()
+	stagedDir := t.TempDir()
+	for _, name := range []string{"speech.dll", "speech.exe"} {
+		if err := os.WriteFile(filepath.Join(runnerDir, name), []byte("old-"+name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stagedDir, name), []byte("new-"+name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expected := map[string]speechArchiveExpectation{"speech.dll": {}, "speech.exe": {}}
+	activateFail := errors.New("exe busy")
+	rollbackFail := errors.New("dll still locked")
+	_, err := activateStagedSpeechRunnerWithRename(t.Context(), stagedDir, runnerDir, expected, func(_ context.Context, src, dst string) (bool, error) {
+		if filepath.Base(src) == "speech.exe" && filepath.Dir(src) == stagedDir {
+			return false, activateFail
+		}
+		if strings.HasSuffix(src, "speech.dll.rollback.bak") {
+			return true, rollbackFail
+		}
+		return false, os.Rename(src, dst)
+	})
+	if !errors.Is(err, activateFail) || !errors.Is(err, rollbackFail) {
+		t.Fatalf("err = %v, want both activateFail and rollbackFail joined", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(runnerDir, "speech.dll.rollback.bak")); statErr != nil {
+		t.Fatalf("recovery backup was destroyed after failed rollback: %v", statErr)
+	}
+}
+
+func TestRevalidateActivatedAssetRejectsTamperedFileAfterRetry(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "cohere.gguf")
+	want := []byte("original-verified-bytes")
+	sum := sha256.Sum256(want)
+	if err := os.WriteFile(dest, []byte("tampered-during-retries"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	asset := parakeetDownloadAsset{
+		label:       "Cohere Transcribe 2.0 model",
+		destination: dest,
+		sha256:      hex.EncodeToString(sum[:]),
+	}
+	if err := revalidateActivatedAsset(t.Context(), asset); err == nil {
+		t.Fatal("revalidateActivatedAsset accepted tampered content")
+	}
+}
+
+func TestAttachASRUpgradeJobSetsReceiptAndKeepsCommittedWorkerFailure(t *testing.T) {
+	server := &Server{setup: &setupManager{}}
+	server.setup.job = &setupJobState{
+		setupJob: setupJob{
+			ID:        "job-complete-1",
+			Kind:      "asr_upgrade",
+			Module:    config.ASRLocalModelCohere2Q4,
+			Status:    setupJobComplete,
+			Committed: true,
+		},
+	}
+	resolved := server.attachASRUpgradeJob(voiceASRUpgrade{
+		Checked:      true,
+		Available:    false,
+		CurrentModel: config.ASRLocalModelCohere2Q4,
+	}, true)
+	if resolved.Job != nil {
+		t.Fatalf("clean completed upgrade should still omit job card: %+v", resolved.Job)
+	}
+	if resolved.LastActivatedJobID != "job-complete-1" {
+		t.Fatalf("LastActivatedJobID = %q, want job-complete-1", resolved.LastActivatedJobID)
+	}
+
+	// Committed activation followed by worker restoration failure must stay visible
+	// even though upgrade.Available is now false.
+	server.setup.job = &setupJobState{
+		setupJob: setupJob{
+			ID:        "job-restore-fail-2",
+			Kind:      "asr_upgrade",
+			Module:    config.ASRLocalModelCohere2Q4,
+			Status:    setupJobFailed,
+			Committed: true,
+			Message:   "Cohere Transcribe 2.0 activated, but speech input did not finish loading: timeout",
+		},
+	}
+	failedAfterCommit := server.attachASRUpgradeJob(voiceASRUpgrade{
+		Checked:      true,
+		Available:    false,
+		CurrentModel: config.ASRLocalModelCohere2Q4,
+	}, true)
+	if failedAfterCommit.Job == nil || failedAfterCommit.Job.ID != "job-restore-fail-2" || !failedAfterCommit.Job.Committed {
+		t.Fatalf("committed worker failure was hidden: %+v", failedAfterCommit)
+	}
+	if failedAfterCommit.LastActivatedJobID != "job-restore-fail-2" {
+		t.Fatalf("LastActivatedJobID = %q, want job-restore-fail-2", failedAfterCommit.LastActivatedJobID)
 	}
 }

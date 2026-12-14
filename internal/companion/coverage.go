@@ -2,9 +2,11 @@ package companion
 
 import "time"
 
-// Coverage states. A linked session treats starving and starved alike as
-// unhealthy, so an owner must declare enough buffered lead that a normal run
-// never reports either.
+// Coverage states. While uncovered, a companion enters StateStarving and
+// transitions to terminal StateStarved after its bounded grace period. An owner
+// that immediately silences physical output (currently IntifaceVibrator) may
+// opt into that grace window in a linked session; owners still declare enough
+// buffered lead that normal runs remain in StateCovered.
 const (
 	StateCovered  = "playing"
 	StateStarving = "starving"
@@ -37,6 +39,12 @@ func (c *Coverage) Observe(now time.Time, covered bool) string {
 		return StateStarved
 	}
 	return StateStarving
+}
+
+// Expired reports whether an open uncovered interval has already reached or
+// passed the bounded grace period at now.
+func (c *Coverage) Expired(now time.Time) bool {
+	return !c.uncoveredSince.IsZero() && now.Sub(c.uncoveredSince) >= c.grace
 }
 
 // Reset forgets any uncovered interval, for a new or resumed stream.

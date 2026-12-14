@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import type { PublicSettings } from "../api/types";
 import { t, translateKnown, type MessageKey } from "../i18n";
 import { formatBytes } from "../util/format";
@@ -73,6 +73,7 @@ const MANAGED_TTS = new Set(["faster_qwen3_tts", "chatterbox_tts"]);
 
 interface Props {
   settings: PublicSettings;
+  savedVoiceSettings?: PublicSettings["voice"];
   locked: boolean;
   dirty: boolean;
   upgradeDirty?: boolean;
@@ -90,6 +91,7 @@ interface Props {
 
 export function VoiceSettingsPanel({
   settings: s,
+  savedVoiceSettings,
   locked,
   dirty,
   upgradeDirty = dirty,
@@ -158,6 +160,32 @@ export function VoiceSettingsPanel({
   const draftRepairActive = parakeetRepair.job?.status === "queued" || parakeetRepair.job?.status === "running";
   const asrUpgrade = runtime.modules.speech_local?.upgrade;
   const asrUpgradeActive = asrUpgrade?.job?.status === "queued" || asrUpgrade?.job?.status === "running";
+  const syncedUpgradeRef = useRef("");
+  const onRuntimeChangedRef = useRef(onRuntimeChanged);
+  onRuntimeChangedRef.current = onRuntimeChanged;
+  useEffect(() => {
+    if (!asrUpgrade?.checked || asrUpgradeActive || !savedVoiceSettings) return;
+    const backendProvider = asrUpgrade.current_provider;
+    if (!backendProvider) return;
+    const baselineModel = savedVoiceSettings.asr_local_model || "cohere_transcribe_2_q4";
+    const baselineDevice = savedVoiceSettings.asr_device || "auto";
+    const providerChanged = backendProvider !== savedVoiceSettings.asr_provider;
+    const modelChanged = backendProvider === "speech_local" && Boolean(asrUpgrade.current_model) && asrUpgrade.current_model !== baselineModel;
+    const deviceChanged = backendProvider === "speech_local" && Boolean(asrUpgrade.current_device) && asrUpgrade.current_device !== baselineDevice;
+    if (!providerChanged && !modelChanged && !deviceChanged) return;
+    const signature = `${backendProvider}|${asrUpgrade.current_model ?? ""}|${asrUpgrade.current_device ?? ""}|${asrUpgrade.last_activated_job_id ?? ""}`;
+    if (syncedUpgradeRef.current === signature) return;
+    syncedUpgradeRef.current = signature;
+    onRuntimeChangedRef.current();
+  }, [
+    asrUpgrade?.checked,
+    asrUpgrade?.current_device,
+    asrUpgrade?.current_model,
+    asrUpgrade?.current_provider,
+    asrUpgrade?.last_activated_job_id,
+    asrUpgradeActive,
+    savedVoiceSettings,
+  ]);
   const asrUpgradeOwnsRepair = Boolean(
     isSpeechLocal &&
     savedASR === "speech_local" &&
