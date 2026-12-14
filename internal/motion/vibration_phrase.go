@@ -37,7 +37,7 @@ func (s VibrationSpec) validatePhrase() error {
 
 func (s VibrationSpec) frameStep() int64 {
 	// Keep the fastest edges on the frame at half the nominal motor tick.
-	// The 3 s coverage still fits the transport's 64 point bound.
+	// Up to 6 s total span still fits transport.MaxVibrationFramePoints (128).
 	if s.cyclic() && s.beatMillis() < 1500 {
 		return 50
 	}

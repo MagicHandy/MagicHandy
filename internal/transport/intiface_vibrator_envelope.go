@@ -7,13 +7,18 @@ import (
 	"github.com/mapledaemon/MagicHandy/internal/companion"
 )
 
+// MaxVibrationFramePoints bounds one engine-sampled vibration envelope frame.
+// 128 points covers up to 5.5 s ahead plus 0.5 s behind at 50 ms step so linked
+// Cloud sessions keep the vibrator buffered across Cloud REST latency spikes.
+const MaxVibrationFramePoints = 128
+
 // The engine supplies already-sampled drive. The owner never creates a pattern.
 func vibrationFrameTimeline(frame *VibrationFrame) (companion.Timeline, error) {
 	var next companion.Timeline
 	if frame == nil {
 		return next, nil
 	}
-	if len(frame.Points) > 64 || (!frame.Follow && len(frame.Points) < 2) || (frame.Follow && len(frame.Points) != 0) {
+	if len(frame.Points) > MaxVibrationFramePoints || (!frame.Follow && len(frame.Points) < 2) || (frame.Follow && len(frame.Points) != 0) {
 		return next, errors.New("invalid vibration frame size")
 	}
 	if !validFollowRange(frame) {

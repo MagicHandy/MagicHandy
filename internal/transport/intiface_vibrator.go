@@ -558,6 +558,9 @@ func (v *IntifaceVibrator) playbackStateLocked() string {
 	if v.stalled.Load() {
 		return "stale"
 	}
+	if v.stream.playing && v.stream.state == companion.StateStarving && v.stream.coverage.Expired(v.clock()) {
+		return companion.StateStarved
+	}
 	return v.stream.state
 }
 

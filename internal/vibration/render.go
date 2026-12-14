@@ -105,11 +105,7 @@ func (r *Renderer) Drive(timeline *companion.Timeline, streamMillis float64) (fl
 		r.primed = false
 		return 0, true
 	}
-	from := streamMillis
-	if r.profile.Follow == FollowSpeed {
-		from = math.Max(streamMillis-SpeedWindowMillis, r.fadeFrom)
-	}
-	if !timeline.Covers(from, streamMillis) {
+	if !r.coveredRange(timeline, streamMillis) {
 		r.primed = false
 		return 0, false
 	}
@@ -123,6 +119,41 @@ func (r *Renderer) Drive(timeline *companion.Timeline, streamMillis float64) (fl
 		return 0, true
 	}
 	return math.Min(drive, 1), true
+}
+
+// Covered reports whether timeline covers streamMillis without mutating
+// smoothing state.
+func (r *Renderer) Covered(timeline *companion.Timeline, streamMillis float64) bool {
+	first, exists := timeline.Start()
+	if !exists {
+		return false
+	}
+	if streamMillis < float64(first) && float64(first) <= r.fadeFrom {
+		return true
+	}
+	return r.coveredRange(timeline, streamMillis)
+}
+
+func (r *Renderer) coveredRange(timeline *companion.Timeline, streamMillis float64) bool {
+	from := streamMillis
+	if r.profile.Follow == FollowSpeed {
+		from = math.Max(streamMillis-SpeedWindowMillis, r.fadeFrom)
+	}
+	return timeline.Covers(from, streamMillis)
+}
+
+// EnvelopeCovered reports whether an independent vibration envelope covers at
+// without mutating renderer state.
+func (r *Renderer) EnvelopeCovered(timeline *companion.Timeline, at float64) bool {
+	first, exists := timeline.Start()
+	if !exists {
+		return false
+	}
+	if at < float64(first) && float64(first) <= r.fadeFrom {
+		return true
+	}
+	_, covered := timeline.At(at)
+	return covered
 }
 
 // DriveEnvelope reads engine-sampled drive, keeping the same coverage and

@@ -111,21 +111,88 @@ func (e *Engine) setVibrationLocked(spec VibrationSpec, at int64) {
 	e.plan.Target.Vibration = &snapshot
 }
 
+const (
+	vibrationFrameBehindMillis     = 500
+	vibrationFrameMinAheadMillis   = 2500
+	vibrationFrameMaxAheadMillis   = 5500
+	vibrationFrameExtraAheadMillis = 1500
+	vibrationFrameMinRefillMillis  = 1500
+)
+
+func (e *Engine) interactiveRefillLeadMillisLocked() int64 {
+	lead := e.minimumBufferedLeadMillis
+	if e.refillArrivalMarginMillis <= 0 {
+		return lead
+	}
+	latency := min(e.recentCommandLatencyMillisLocked(), maxRefillLatencyAllowanceMillis)
+	return max(lead, e.refillArrivalMarginMillis+e.dispatchInterval.Milliseconds()+latency)
+}
+
+// vibrationAheadMillisLocked sizes independent vibration frames so linked Cloud
+// sessions stay covered across Cloud REST latency spikes that block the shared
+// engine loop, while staying within transport.MaxVibrationFramePoints.
+func (e *Engine) vibrationAheadMillisLocked() int64 {
+	ahead := int64(vibrationFrameMinAheadMillis)
+	if lead := e.interactiveRefillLeadMillisLocked(); lead > 0 {
+		ahead = max(ahead, lead+vibrationFrameExtraAheadMillis)
+	}
+	return min(ahead, int64(vibrationFrameMaxAheadMillis))
+}
+
+func (e *Engine) vibrationRefillLeadMillisLocked() int64 {
+	return max(int64(vibrationFrameMinRefillMillis), e.vibrationAheadMillisLocked()-vibrationFrameExtraAheadMillis)
+}
+
 func (e *Engine) vibrationFrameLocked(at int64) *transport.VibrationFrame {
 	if e.vibration == nil {
 		return nil
 	}
 	frame := &transport.VibrationFrame{Revision: e.vibration.revision, Follow: e.vibration.spec.Mode == "follow"}
+	base := max(int64(0), at)
+	ahead := e.vibrationAheadMillisLocked()
 	if frame.Follow {
 		frame.FollowMinPercent, frame.FollowMaxPercent = float64(e.vibration.spec.MinPercent), float64(e.vibration.spec.MaxPercent)
+		e.vibrationTail = base + ahead
 	} else {
-		// Cover the saved +/-300ms timing offset and pacer scheduling jitter.
+		// Cover the saved +/-300ms timing offset, pacer scheduling jitter, and
+		// linked transport refill latency so Cloud spikes do not starve local
+		// independent vibration envelopes. For finite plans, emit explicit zero
+		// levels from completion onward (accounting for positive timing offset)
+		// so a delayed Cloud append cannot drive vibration past program end
+		// while still preserving coverage until the engine stops cleanly.
 		step := e.vibration.spec.frameStep()
-		for t := max(int64(0), at/step*step-500); t <= max(int64(0), at)+2500; t += step {
-			frame.Points = append(frame.Points, transport.TimedLevel{TimeMillis: t, LevelPercent: math.Max(0, math.Min(100, e.vibration.LevelAt(t)))})
+		endCutoff, finite := e.plan.completionMillis()
+		if finite && e.vibrationResolution.OffsetMillis > 0 {
+			endCutoff = max(int64(0), endCutoff-int64(e.vibrationResolution.OffsetMillis))
+		}
+		sampleLevel := func(t int64) float64 {
+			if finite && (t >= endCutoff || e.plan.CompleteAt(t)) {
+				return 0
+			}
+			return math.Max(0, math.Min(100, e.vibration.LevelAt(t)))
+		}
+		start := max(int64(0), base/step*step-vibrationFrameBehindMillis)
+		end := base + ahead
+		insertedCutoff := false
+		for t := start; t <= end; t += step {
+			if finite && !insertedCutoff && t > endCutoff && endCutoff > start {
+				frame.Points = append(frame.Points, transport.TimedLevel{TimeMillis: endCutoff, LevelPercent: 0})
+				insertedCutoff = true
+			}
+			frame.Points = append(frame.Points, transport.TimedLevel{TimeMillis: t, LevelPercent: sampleLevel(t)})
+			if finite && t == endCutoff {
+				insertedCutoff = true
+			}
+		}
+		if finite && !insertedCutoff && endCutoff > start && endCutoff <= end {
+			frame.Points = append(frame.Points, transport.TimedLevel{TimeMillis: endCutoff, LevelPercent: 0})
+		}
+		if len(frame.Points) > 0 {
+			e.vibrationTail = frame.Points[len(frame.Points)-1].TimeMillis
+		} else {
+			e.vibrationTail = end
 		}
 	}
-	e.vibrationTail = at + 2500
 	return frame
 }
 
@@ -185,7 +252,7 @@ func (e *Engine) applyVibration(ctx context.Context, spec VibrationSpec, admissi
 func (e *Engine) dispatchVibrationIfNeeded(ctx context.Context, epoch uint64) error {
 	e.commandMu.Lock()
 	e.mu.Lock()
-	needed := e.vibration != nil && e.vibration.spec.Mode != "follow" && e.vibrationTail-e.estimatedPlaybackMillisLocked(e.now()) < 1500
+	needed := e.vibration != nil && e.vibration.spec.Mode != "follow" && e.vibrationTail-e.estimatedPlaybackMillisLocked(e.now()) < e.vibrationRefillLeadMillisLocked()
 	e.mu.Unlock()
 	if !needed {
 		e.commandMu.Unlock()

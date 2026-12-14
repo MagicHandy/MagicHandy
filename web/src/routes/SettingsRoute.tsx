@@ -89,6 +89,8 @@ export function SettingsRoute() {
   const [saving, setSaving] = useState(false);
   const mounted = useRef(true);
   const loadGeneration = useRef(0);
+  const inFlightLoad = useRef(false);
+  const reloadNeeded = useRef(false);
   const credentialRevision = useRef("");
   const savingRef = useRef(false);
   const hasCredentialEdit = useRef(false);
@@ -105,6 +107,17 @@ export function SettingsRoute() {
   const liveSections = live && { device: live.device, motion: live.motion, server: live.server, estim: live.estim, vibration: live.vibration };
   const liveKey = JSON.stringify(liveSections);
   const previousLiveKey = useRef(liveKey);
+  const liveVoiceASR = live?.voice && {
+    enabled: live.voice.enabled,
+    asr_provider: live.voice.asr_provider,
+    parakeet_source: live.voice.parakeet_source,
+    asr_local_model: live.voice.asr_local_model,
+    asr_device: live.voice.asr_device,
+    asr_worker_path: live.voice.asr_worker_path,
+    asr_worker_args: live.voice.asr_worker_args,
+  };
+  const liveVoiceASRKey = JSON.stringify(liveVoiceASR);
+  const previousLiveVoiceASRKey = useRef(liveVoiceASRKey);
 
   useEffect(() => {
     if (previousLiveKey.current === liveKey) return;
@@ -116,9 +129,36 @@ export function SettingsRoute() {
     setSaved(draftRef.current ? rebaseSettingsDraft(draftRef.current, baseline, next) : next);
   }, [liveKey]);
 
+  // Keep persisted ASR activations (for example a speech model upgrade that
+  // completes while the user is on another Settings section or tab) reconciled
+  // into the Settings draft while preserving unrelated unsaved edits.
+  useEffect(() => {
+    if (previousLiveVoiceASRKey.current === liveVoiceASRKey) return;
+    previousLiveVoiceASRKey.current = liveVoiceASRKey;
+    const baseline = savedRef.current;
+    if (!liveVoiceASR || !baseline) return;
+    const baselineKey = JSON.stringify({
+      enabled: baseline.voice.enabled,
+      asr_provider: baseline.voice.asr_provider,
+      parakeet_source: baseline.voice.parakeet_source,
+      asr_local_model: baseline.voice.asr_local_model,
+      asr_device: baseline.voice.asr_device,
+      asr_worker_path: baseline.voice.asr_worker_path,
+      asr_worker_args: baseline.voice.asr_worker_args,
+    });
+    if (baselineKey === liveVoiceASRKey) return;
+    if (!ownDraft) {
+      reloadNeeded.current = true;
+      return;
+    }
+    void load(true);
+  }, [liveVoiceASRKey, ownDraft]);
+
   async function load(preserveDraft = false) {
     if (!mounted.current) return;
     const generation = ++loadGeneration.current;
+    inFlightLoad.current = true;
+    reloadNeeded.current = false;
     setLoading(true);
     setLoadError("");
     try {
@@ -137,15 +177,31 @@ export function SettingsRoute() {
     } catch (e) {
       if (mounted.current && generation === loadGeneration.current) setLoadError(msg(e));
     } finally {
-      if (mounted.current && generation === loadGeneration.current) setLoading(false);
+      if (mounted.current && generation === loadGeneration.current) {
+        inFlightLoad.current = false;
+        setLoading(false);
+      }
     }
   }
   useEffect(() => {
     mounted.current = true;
     // Account/security pages use their own bounded endpoints. They should not
     // wait for host settings, and visiting them must preserve an existing draft.
-    if (ownDraft && !savedRef.current) void load();
+    // Restart a load if none has settled yet, if an in-flight load was
+    // invalidated by leaving a draft section, or if a voice activation landed
+    // while away.
+    if (ownDraft) {
+      if (!savedRef.current || reloadNeeded.current) {
+        void load(Boolean(savedRef.current));
+      }
+    } else {
+      setLoading(false);
+    }
     return () => {
+      if (inFlightLoad.current) {
+        inFlightLoad.current = false;
+        reloadNeeded.current = true;
+      }
       mounted.current = false;
       loadGeneration.current += 1;
     };
@@ -432,6 +488,7 @@ export function SettingsRoute() {
 
         {section === "voice" && <VoiceSettingsPanel
           settings={s}
+          savedVoiceSettings={saved?.voice}
           locked={locked}
           dirty={JSON.stringify(s.voice) !== JSON.stringify(saved?.voice) || Boolean(newElevenLabsKey.trim()) || clearElevenLabsKey || Boolean(newOpenAITTSKey.trim()) || clearOpenAITTSKey}
           upgradeDirty={
@@ -452,7 +509,10 @@ export function SettingsRoute() {
           setNewOpenAIKey={(value) => { setNewOpenAITTSKey(value); if (value.trim()) setClearOpenAITTSKey(false); }}
           clearOpenAIKey={clearOpenAITTSKey}
           setClearOpenAIKey={(value) => { setClearOpenAITTSKey(value); if (value) setNewOpenAITTSKey(""); }}
-          onRuntimeChanged={() => { void load(true); }}
+          onRuntimeChanged={() => {
+            void refresh();
+            void load(true);
+          }}
         />}
 
         {section === "diagnostics" && (

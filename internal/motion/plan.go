@@ -213,6 +213,19 @@ func (p MotionPlan) CompleteAt(streamMillis int64) bool {
 	return p.PhaseOffset+float64(elapsed)/float64(p.PeriodMillis) >= 1
 }
 
+// completionMillis returns the stream millisecond at which a finite plan
+// completes, or (0, false) for looping or unbounded plans.
+func (p MotionPlan) completionMillis() (int64, bool) {
+	if p.Loop || p.PeriodMillis <= 0 {
+		return 0, false
+	}
+	remaining := (1 - p.PhaseOffset) * float64(p.PeriodMillis)
+	if remaining <= 0 {
+		return p.HandoffMillis, true
+	}
+	return p.HandoffMillis + int64(math.Ceil(remaining)), true
+}
+
 // Retarget returns a replacement plan, preserving phase for the same content.
 func (p MotionPlan) Retarget(
 	id string,

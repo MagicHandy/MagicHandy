@@ -293,6 +293,34 @@ func TestStableBuildsMoveToRelease130(t *testing.T) {
 	}
 }
 
+// Every earlier stable build is offered 1.3.1, and 1.3.1 sees no update,
+// even with a higher prerelease published.
+func TestStableBuildsMoveToRelease131(t *testing.T) {
+	t.Parallel()
+	releases := []githubRelease{
+		{TagName: "v1.4.0-beta.1", Prerelease: true},
+		{TagName: "v1.3.1"},
+		{TagName: "v1.3.0"},
+		{TagName: "v1.2.0"},
+		{TagName: "v1.1.0"},
+		{TagName: "v1.0.0"},
+	}
+	for _, current := range []string{"1.0.0", "1.1.0", "1.2.0", "1.3.0"} {
+		selected, ok := selectRelease(current, releases)
+		if !ok || selected.TagName != "v1.3.1" {
+			t.Fatalf("selectRelease(%s) = %q, %t; want v1.3.1", current, selected.TagName, ok)
+		}
+		status, err := compareRelease(current, selected.TagName, "", "", time.Unix(0, 0))
+		if err != nil || status.State != StateAvailable {
+			t.Fatalf("%s against v1.3.1 = %+v, %v; want an available update", current, status, err)
+		}
+	}
+	status, err := compareRelease("1.3.1", "v1.3.1", "", "", time.Unix(0, 0))
+	if err != nil || status.State == StateAvailable {
+		t.Fatalf("1.3.1 against v1.3.1 = %+v, %v; want no update", status, err)
+	}
+}
+
 func TestCheckerFollowsReleasePagesForStableChannel(t *testing.T) {
 	t.Parallel()
 	var requests atomic.Int32

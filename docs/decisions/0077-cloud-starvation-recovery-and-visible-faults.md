@@ -61,7 +61,13 @@ The mechanism, from the code and Codex's alpha.91 regression:
      was paused by someone else, so refills must not resume it.
    - clock-locked media, which would otherwise trail its video;
    - linked multi-device sessions and Browser Bluetooth, whose state arrives
-     separately from each refill.
+     separately from each refill. In linked sessions, independent vibration
+     envelopes size their lookahead/refill trigger from the linked transport's
+     interactive refill margin (up to 5.5 s / 128 points) so Cloud latency
+     spikes do not starve a local vibrator ahead of the primary, and `FanOut`
+     lets the opted-in Intiface vibrator complete its bounded silent grace
+     window (`"starving"` → `"starved"`, enforced strictly at the 750 ms
+     deadline) before latching as `"starved"`.
 4. **Faults are named, shown and kept.**
    - When the engine ends a run itself, it records the cause as a stable
      kind: starved, device paused, device stopped, device unavailable,

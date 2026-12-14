@@ -300,4 +300,253 @@ describe("SpeechModelUpgrade", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(cancelASRModelUpgrade).toHaveBeenCalledWith("job-7"));
   });
+
+  it("calls onComplete when a running upgrade completes and backend clears the completed job", () => {
+    const onComplete = vi.fn();
+    const running: VoiceASRUpgrade = {
+      checked: true,
+      available: true,
+      supported: true,
+      id: "up-cohere",
+      action: "upgrade",
+      reason: "legacy_upgrade",
+      current_provider: "parakeet_managed",
+      recommended_model: "cohere_transcribe_2_q4",
+      recommended_model_name: "Cohere Transcribe 2.0",
+      recommended_device: "gpu",
+      budget: baseBudget,
+      busy: true,
+      job: {
+        id: "job-8",
+        kind: "asr_upgrade",
+        module: "cohere_transcribe_2_q4",
+        device: "gpu",
+        status: "running",
+        message: "Downloading Cohere Transcribe 2.0 model.",
+        started_at: "2026-12-14T00:00:00Z",
+        updated_at: "2026-12-14T00:00:01Z",
+      },
+    };
+    const { rerender } = render(<SpeechModelUpgrade upgrade={running} locked={false} refresh={vi.fn()} onComplete={onComplete} />);
+    expect(onComplete).not.toHaveBeenCalled();
+
+    rerender(
+      <SpeechModelUpgrade
+        upgrade={{
+          ...running,
+          available: false,
+          busy: false,
+          install_state: "verified",
+          action: "none",
+          reason: "up_to_date",
+          current_provider: "speech_local",
+          current_model: "cohere_transcribe_2_q4",
+          current_device: "gpu",
+          last_activated_job_id: "job-8",
+          job: undefined,
+        }}
+        locked={false}
+        refresh={vi.fn()}
+        onComplete={onComplete}
+      />,
+    );
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls onComplete after a fast cached retry resolves with an authoritative activation receipt", async () => {
+    const onComplete = vi.fn();
+    const failedUpgrade: VoiceASRUpgrade = {
+      checked: true,
+      available: true,
+      supported: true,
+      id: "up-cohere",
+      action: "upgrade",
+      reason: "legacy_upgrade",
+      current_provider: "parakeet_managed",
+      recommended_model: "cohere_transcribe_2_q4",
+      recommended_model_name: "Cohere Transcribe 2.0",
+      recommended_device: "gpu",
+      budget: baseBudget,
+      job: {
+        id: "job-failed-1",
+        kind: "asr_upgrade",
+        module: "cohere_transcribe_2_q4",
+        device: "gpu",
+        status: "failed",
+        message: "Sharing violation",
+        started_at: "2026-12-14T00:00:00Z",
+        updated_at: "2026-12-14T00:00:13Z",
+      },
+    };
+    const resolvedUpgrade: VoiceASRUpgrade = {
+      ...failedUpgrade,
+      available: false,
+      install_state: "verified",
+      action: "none",
+      reason: "up_to_date",
+      current_provider: "speech_local",
+      current_model: "cohere_transcribe_2_q4",
+      current_device: "gpu",
+      last_activated_job_id: "job-retry-2",
+      job: undefined,
+    };
+
+    vi.spyOn(api, "upgradeASRModel").mockResolvedValue({
+      installation: {
+        id: "job-retry-2",
+        kind: "asr_upgrade",
+        module: "cohere_transcribe_2_q4",
+        device: "gpu",
+        status: "queued",
+        message: "Queued.",
+        started_at: "2026-12-14T00:00:30Z",
+        updated_at: "2026-12-14T00:00:30Z",
+      },
+    });
+
+    let rerenderSelf: ((next: VoiceASRUpgrade) => void) | undefined;
+    const refresh = vi.fn().mockImplementation(async () => {
+      rerenderSelf?.(resolvedUpgrade);
+    });
+
+    const { rerender } = render(
+      <SpeechModelUpgrade upgrade={failedUpgrade} locked={false} refresh={refresh} onComplete={onComplete} />,
+    );
+    rerenderSelf = (next) => {
+      rerender(<SpeechModelUpgrade upgrade={next} locked={false} refresh={refresh} onComplete={onComplete} />);
+    };
+
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Cohere Transcribe 2.0" }));
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not call onComplete when recommendation id changes without activation", () => {
+    const onComplete = vi.fn();
+    const running: VoiceASRUpgrade = {
+      checked: true,
+      available: true,
+      supported: true,
+      id: "up-cohere-gpu",
+      action: "upgrade",
+      reason: "legacy_upgrade",
+      current_provider: "parakeet_managed",
+      recommended_model: "cohere_transcribe_2_q4",
+      recommended_model_name: "Cohere Transcribe 2.0",
+      recommended_device: "gpu",
+      budget: baseBudget,
+      busy: true,
+      job: {
+        id: "job-9",
+        kind: "asr_upgrade",
+        module: "cohere_transcribe_2_q4",
+        device: "gpu",
+        status: "running",
+        message: "Downloading.",
+        started_at: "2026-12-14T00:00:00Z",
+        updated_at: "2026-12-14T00:00:01Z",
+      },
+    };
+    const { rerender } = render(<SpeechModelUpgrade upgrade={running} locked={false} refresh={vi.fn()} onComplete={onComplete} />);
+    rerender(
+      <SpeechModelUpgrade
+        upgrade={{
+          ...running,
+          id: "up-cohere-cpu",
+          recommended_device: "cpu",
+          busy: false,
+          job: undefined,
+        }}
+        locked={false}
+        refresh={vi.fn()}
+        onComplete={onComplete}
+      />,
+    );
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it("calls onComplete while keeping the failure alert visible when a committed upgrade fails worker restore", () => {
+    const onComplete = vi.fn();
+    const upgrade: VoiceASRUpgrade = {
+      checked: true,
+      available: false,
+      supported: true,
+      current_provider: "speech_local",
+      current_model: "cohere_transcribe_2_q4",
+      recommended_model: "cohere_transcribe_2_q4",
+      recommended_model_name: "Cohere Transcribe 2.0",
+      recommended_device: "gpu",
+      budget: baseBudget,
+      last_activated_job_id: "job-restore-fail",
+      job: {
+        id: "job-restore-fail",
+        kind: "asr_upgrade",
+        module: "cohere_transcribe_2_q4",
+        device: "gpu",
+        status: "failed",
+        committed: true,
+        message: "Cohere Transcribe 2.0 activated, but speech input did not finish loading: timeout",
+        started_at: "2026-12-14T00:00:00Z",
+        updated_at: "2026-12-14T00:00:05Z",
+      },
+    };
+    render(<SpeechModelUpgrade upgrade={upgrade} locked={false} refresh={vi.fn()} onComplete={onComplete} />);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(/did not finish loading/i);
+  });
+
+  it("does not call onComplete when a retried upgrade fails again", async () => {
+    const onComplete = vi.fn();
+    const initial: VoiceASRUpgrade = {
+      checked: true,
+      available: true,
+      supported: true,
+      id: "up-cohere",
+      action: "upgrade",
+      reason: "legacy_upgrade",
+      current_provider: "parakeet_managed",
+      recommended_model: "cohere_transcribe_2_q4",
+      recommended_model_name: "Cohere Transcribe 2.0",
+      recommended_device: "gpu",
+      budget: baseBudget,
+    };
+    vi.spyOn(api, "upgradeASRModel").mockResolvedValue({
+      installation: {
+        id: "job-fail-2",
+        kind: "asr_upgrade",
+        module: "cohere_transcribe_2_q4",
+        device: "gpu",
+        status: "queued",
+        message: "Queued.",
+        started_at: "2026-12-14T00:00:30Z",
+        updated_at: "2026-12-14T00:00:30Z",
+      },
+    });
+    let rerenderSelf: ((next: VoiceASRUpgrade) => void) | undefined;
+    const refresh = vi.fn().mockImplementation(async () => {
+      rerenderSelf?.({
+        ...initial,
+        job: {
+          id: "job-fail-2",
+          kind: "asr_upgrade",
+          module: "cohere_transcribe_2_q4",
+          device: "gpu",
+          status: "failed",
+          message: "Failed again",
+          started_at: "2026-12-14T00:00:30Z",
+          updated_at: "2026-12-14T00:00:32Z",
+        },
+      });
+    });
+
+    const { rerender } = render(
+      <SpeechModelUpgrade upgrade={initial} locked={false} refresh={refresh} onComplete={onComplete} />,
+    );
+    rerenderSelf = (next) => {
+      rerender(<SpeechModelUpgrade upgrade={next} locked={false} refresh={refresh} onComplete={onComplete} />);
+    };
+
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Cohere Transcribe 2.0" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Failed again"));
+    expect(onComplete).not.toHaveBeenCalled();
+  });
 });
