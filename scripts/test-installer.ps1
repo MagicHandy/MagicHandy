@@ -929,7 +929,7 @@ func main() {
     Assert-True -Condition ($releaseWorkflowSource.Contains('-ReviewedFalsePositiveCaseID "15c1e36d-fb35-4c5d-85de-83707169818a"')) -Message 'release workflow should bind setup publication to the completed Microsoft review'
     Assert-True -Condition ($releaseWorkflowSource.Contains('-ExerciseInstaller')) -Message 'release workflow should exercise the exact public setup lifecycle'
     Assert-True -Condition ($releaseWorkflowSource.Contains('-ExerciseDefaultInstall')) -Message 'release workflow should exercise the exact public setup in Program Files'
-    Assert-True -Condition ($releaseWorkflowSource.Contains('needs: [validate, quality, voice-adapters]')) -Message 'public release must wait for Python voice adapter tests'
+    Assert-True -Condition ($releaseWorkflowSource.Contains('needs: [validate, quality, voice-adapters, windows-stt]')) -Message 'public release must wait for Python voice adapter and Windows managed speech tests'
     Assert-True -Condition ($releaseWorkflowSource.Contains("python: ['3.10', '3.11']")) -Message 'release adapter tests should cover both managed Python versions'
     Assert-True -Condition ($releaseWorkflowSource.Contains('Scan exact public artifacts with Microsoft Defender')) -Message 'release workflow should scan the exact public artifact directory before publication'
     Assert-True -Condition ($releaseWorkflowSource.Contains('-DisableRemediation')) -Message 'release Defender scan should report rather than mutate the candidate'
