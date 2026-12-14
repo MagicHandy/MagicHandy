@@ -1,5 +1,6 @@
+import { useId, type ReactNode } from "react";
 import type { LLMCatalog } from "../api/catalog-types";
-import type { SetupAssessment, SetupRequirement } from "../api/setup-assessment-types";
+import type { ASRChoice, SetupAssessment, SetupASROption, SetupRequirement } from "../api/setup-assessment-types";
 import type { PublicSettings, SetupStatus } from "../api/types";
 import { t, translateKnown, type MessageKey } from "../i18n";
 import { formatBytes } from "../util/format";
@@ -9,7 +10,6 @@ import { FieldRow } from "./SetupSection";
 import type { VoiceChoice } from "./SetupSteps";
 import { SetupVoiceMemoryNotice } from "./SetupVoiceMemoryNotice";
 import { SetupQwenReference, type SetupQwenReferenceProps } from "./SetupQwenReference";
-import type { ReactNode } from "react";
 
 const MIB = 1024 * 1024;
 
@@ -77,19 +77,44 @@ function voiceOutputText(requirement: SetupRequirement): string {
   return t("The voice installer is not included in this installation.");
 }
 
-function voiceInputText(requirement: SetupRequirement): string {
-  if (requirement.reason === "installed") return t("Parakeet is already installed.");
-  if (requirement.reason === "cpu") return t("Parakeet runs on the CPU; any recent processor keeps up.");
+const ASR_SUMMARIES: Partial<Record<string, MessageKey>> = {
+  cohere_transcribe_2_q4: "Best accuracy for conversation. Supports all five app languages.",
+  parakeet_v3_q8: "Smaller, faster model for English, Spanish, and Portuguese.",
+};
+
+function asrSummaryDetail(option: SetupASROption): string {
+  const summary = ASR_SUMMARIES[option.model] ? translateKnown(ASR_SUMMARIES[option.model]!) : option.summary;
+  if (option.installed) return `${summary} ${t("Already installed.")}`;
+  const size = option.download_bytes ? formatBytes(option.download_bytes) : option.download_size;
+  return `${summary} ${t("Download: {size}.", { size })}`;
+}
+
+function voiceInputText(requirement: SetupRequirement, option?: SetupASROption): string {
+  if (requirement.reason === "installed") {
+    return option ? t("{model} is already installed.", { model: option.name }) : t("Parakeet is already installed.");
+  }
+  if (requirement.reason === "locale_unsupported") {
+    return t("Parakeet v3 supports European languages only. Switch to Cohere Transcribe 2.0 for Japanese or Chinese.");
+  }
+  if (requirement.reason === "gpu") {
+    return t("Your GPU has enough memory for {model} alongside chat.", { model: option?.name ?? "Cohere Transcribe 2.0" });
+  }
+  if (requirement.reason === "cpu") {
+    return option
+      ? t("Using the CPU for {model} keeps graphics memory available for chat.", { model: option.name })
+      : t("Parakeet runs on the CPU; any recent processor keeps up.");
+  }
   return t("The speech recognition installer is not included in this installation.");
 }
 
-export function EasySetupStep({ setup, settings, catalog, voiceChoice, voiceInput, connectionKey, locked, qwenReference, aiSetup, keyboardControls,useLocalAI, chatEnabled, setChatVoice, setVoiceOutput, setVoiceChoice, setVoiceInput, setConnectionKey }: {
-  keyboardControls?:ReactNode;
+export function EasySetupStep({ setup, settings, catalog, voiceChoice, voiceInput, asrChoice, connectionKey, locked, qwenReference, aiSetup, keyboardControls, useLocalAI, chatEnabled, setChatVoice, setVoiceOutput, setVoiceChoice, setVoiceInput, setASRChoice, setConnectionKey }: {
+  keyboardControls?: ReactNode;
   setup: SetupStatus;
   settings: PublicSettings;
   catalog: LLMCatalog | null;
   voiceChoice: VoiceChoice;
   voiceInput: boolean;
+  asrChoice?: ASRChoice;
   connectionKey: string;
   locked: boolean;
   qwenReference: SetupQwenReferenceProps;
@@ -100,18 +125,29 @@ export function EasySetupStep({ setup, settings, catalog, voiceChoice, voiceInpu
   setVoiceOutput: (enabled: boolean) => void;
   setVoiceChoice: (choice: VoiceChoice) => void;
   setVoiceInput: (enabled: boolean) => void;
+  setASRChoice?: (choice: ASRChoice) => void;
   setConnectionKey: (key: string) => void;
 }) {
+  const explicitnessGroup = useId();
+  const voiceGroup = useId();
+  const asrGroup = useId();
   const assessment = setup.assessment;
   if (!assessment) return <div className="setup-copy"><p>{t("Checking your computer...")}</p></div>;
   const chat = chatRequirementText(assessment, setup, catalog);
   const voiceOutput = voiceChoice !== "none";
   const selectedVoice = assessment.voice_options?.find((option) => option.module === (voiceOutput ? voiceChoice : assessment.voice_module));
   const voiceRequirement = selectedVoice?.requirement ?? assessment.voice_output;
+  const selectedASR = assessment.asr_options?.find((option) => option.model === (voiceInput && asrChoice && asrChoice !== "none" ? asrChoice : assessment.asr_model));
+  const voiceInputRequirement = selectedASR?.requirement ?? assessment.voice_input;
   const chatAvailable = chatEnabled;
   const voiceOutputAvailable = voiceRequirement.status !== "unmet";
   const voiceInputAvailable = assessment.voice_input.status !== "unmet";
-  const needed = setupRequiredBytes(assessment, useLocalAI && settings.llm.provider === "llama_cpp" && settings.llm.llama_cpp_mode === "managed", voiceChoice, voiceInput);
+  const needed = setupRequiredBytes(
+    assessment,
+    useLocalAI && settings.llm.provider === "llama_cpp" && settings.llm.llama_cpp_mode === "managed",
+    voiceChoice,
+    voiceInput ? (asrChoice && asrChoice !== "none" ? asrChoice : true) : false,
+  );
   const shortOfSpace = assessment.free_disk_bytes > 0 && needed > assessment.free_disk_bytes;
   const hardware = setup.hardware.nvidia
     ? t("Detected {gpu} with {memory} of graphics memory.", { gpu: setup.hardware.gpu_name || t("NVIDIA GPU"), memory: setup.hardware.vram_mib ? formatBytes(Number(setup.hardware.vram_mib) * MIB) : t("unknown") })
@@ -139,7 +175,7 @@ export function EasySetupStep({ setup, settings, catalog, voiceChoice, voiceInpu
           <h2 id="easy-voice-title">{t("How explicit should chat be?")}</h2>
           <div className="setup-choices" role="radiogroup" aria-labelledby="easy-voice-title">
             {EXPLICITNESS.map((level) => (
-              <SetupChoice key={level.value} selected={chatVoice === level.value} title={translateKnown(level.label)} detail={translateKnown(level.detail)} disabled={locked} onSelect={() => setChatVoice(level.value)} />
+              <SetupChoice key={level.value} name={explicitnessGroup} selected={chatVoice === level.value} title={translateKnown(level.label)} detail={translateKnown(level.detail)} disabled={locked} onSelect={() => setChatVoice(level.value)} />
             ))}
           </div>
           <p className="hint-block">{t("This changes wording only. Motion limits and Stop work the same at every level, and you can change it any time in Settings or per persona.")}</p>
@@ -157,6 +193,7 @@ export function EasySetupStep({ setup, settings, catalog, voiceChoice, voiceInpu
         {voiceOutput && assessment.voice_options && <div className="form-row form-row-plain"><div className="setup-choices" role="radiogroup" aria-label={t("Voice module")}>
           {assessment.voice_options.map((option) => <SetupChoice
             key={option.module}
+            name={voiceGroup}
             selected={voiceChoice === option.module}
             title={translateKnown(option.module === "faster-qwen3-tts" ? "Faster Qwen3-TTS" : "Chatterbox Turbo")}
             detail={option.module === "faster-qwen3-tts"
@@ -174,7 +211,19 @@ export function EasySetupStep({ setup, settings, catalog, voiceChoice, voiceInpu
           <span className="toggle"><input type="checkbox" checked={voiceInput && voiceInputAvailable} disabled={locked || !voiceInputAvailable} onChange={(event) => setVoiceInput(event.target.checked)} /><span className="track" aria-hidden="true" /></span>
           <span>{t("Talk instead of typing")}<small>{t("Voice input")}</small></span>
         </label>
-        {(voiceInput || assessment.voice_input.status !== "met") && <RequirementLine requirement={assessment.voice_input} title={t("Voice input")} detail={voiceInputText(assessment.voice_input)} />}
+        {voiceInput && assessment.asr_options && assessment.asr_options.length > 0 && setASRChoice && <div className="form-row form-row-plain"><div className="setup-choices" role="radiogroup" aria-label={t("Speech recognition model")}>
+          {assessment.asr_options.map((option) => <SetupChoice
+            key={option.model}
+            name={asrGroup}
+            selected={(asrChoice && asrChoice !== "none" ? asrChoice : assessment.asr_model) === option.model}
+            title={option.name}
+            detail={asrSummaryDetail(option)}
+            badge={option.model === assessment.asr_model ? t("Recommended") : option.requirement.reason === "locale_unsupported" ? t("European languages only") : undefined}
+            disabled={locked || option.requirement.status === "unmet"}
+            onSelect={() => setASRChoice(option.model as ASRChoice)}
+          />)}
+        </div></div>}
+        {(voiceInput || voiceInputRequirement.status !== "met") && <RequirementLine requirement={voiceInputRequirement} title={t("Voice input")} detail={voiceInputText(voiceInputRequirement, selectedASR)} />}
         </div>
       </section>
 

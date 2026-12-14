@@ -133,6 +133,15 @@ func NewSupervisor(role Role) *Supervisor {
 	return s
 }
 
+// MatchesConfig reports whether the supervisor currently holds the same
+// effective worker configuration without mutating worker state.
+func (s *Supervisor) MatchesConfig(config WorkerConfig) bool {
+	config.Command = strings.TrimSpace(config.Command)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.config.equal(config)
+}
+
 // SetConfig applies settings. A config change stops a running worker so the
 // next start uses the new command; it never starts one implicitly.
 func (s *Supervisor) SetConfig(config WorkerConfig) {

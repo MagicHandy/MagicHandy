@@ -32,6 +32,9 @@ func applyMissingVoiceDefaults(settings, defaults VoiceSettings) VoiceSettings {
 	if settings.InputSilenceMillis == 0 {
 		settings.InputSilenceMillis = defaults.InputSilenceMillis
 	}
+	if settings.InputAudioProcessing == "" {
+		settings.InputAudioProcessing = defaults.InputAudioProcessing
+	}
 	if settings.ChatSpeechPolicy == "" {
 		settings.ChatSpeechPolicy = defaults.ChatSpeechPolicy
 	}
@@ -112,6 +115,12 @@ func applyMissingASRDefaults(settings, defaults VoiceSettings) VoiceSettings {
 			settings.ParakeetSource = ParakeetSourceCustom
 		}
 	}
+	if settings.ASRLocalModel == "" {
+		settings.ASRLocalModel = defaults.ASRLocalModel
+	}
+	if settings.ASRDevice == "" {
+		settings.ASRDevice = defaults.ASRDevice
+	}
 	return settings
 }
 
@@ -150,9 +159,13 @@ func normalizeVoiceStrings(settings VoiceSettings) VoiceSettings {
 	settings.ParakeetServerPath = strings.TrimSpace(settings.ParakeetServerPath)
 	settings.ParakeetModelPath = strings.TrimSpace(settings.ParakeetModelPath)
 	settings.ParakeetSource = strings.TrimSpace(settings.ParakeetSource)
+	settings.ASRLocalModel = strings.ToLower(strings.TrimSpace(settings.ASRLocalModel))
+	settings.ASRDevice = strings.ToLower(strings.TrimSpace(settings.ASRDevice))
+	settings.ASRLanguage = strings.ToLower(strings.TrimSpace(settings.ASRLanguage))
 	settings.ASRBaseURL = strings.TrimRight(strings.TrimSpace(settings.ASRBaseURL), "/")
 	settings.ASRModel = strings.TrimSpace(settings.ASRModel)
 	settings.InputMode = strings.TrimSpace(settings.InputMode)
+	settings.InputAudioProcessing = strings.ToLower(strings.TrimSpace(settings.InputAudioProcessing))
 	return settings
 }
 
@@ -178,7 +191,7 @@ func validateVoiceProviders(settings VoiceSettings) error {
 		VoiceTTSProviderOpenAICompat, VoiceProviderCustom) {
 		return fmt.Errorf("unknown TTS provider %q", settings.TTSProvider)
 	}
-	if !oneOf(settings.ASRProvider, VoiceProviderNone, VoiceASRProviderParakeet, VoiceASRProviderOpenAICompat, VoiceProviderCustom) {
+	if !oneOf(settings.ASRProvider, VoiceProviderNone, VoiceASRProviderLocal, VoiceASRProviderParakeet, VoiceASRProviderOpenAICompat, VoiceProviderCustom) {
 		return fmt.Errorf("unknown ASR provider %q", settings.ASRProvider)
 	}
 	return nil
@@ -422,6 +435,15 @@ func validateASRSettings(settings VoiceSettings) error {
 	if !oneOf(settings.ParakeetSource, ParakeetSourceApp, ParakeetSourceCustom) {
 		return fmt.Errorf("unknown Parakeet source %q", settings.ParakeetSource)
 	}
+	if !oneOf(settings.ASRLocalModel, ASRLocalModelCohere2Q4, ASRLocalModelParakeetV3Q8) {
+		return fmt.Errorf("unknown local ASR model %q", settings.ASRLocalModel)
+	}
+	if !oneOf(settings.ASRDevice, ASRDeviceAuto, ASRDeviceGPU, ASRDeviceCPU) {
+		return fmt.Errorf("unknown ASR device %q", settings.ASRDevice)
+	}
+	if settings.ASRLanguage != "" && !oneOf(settings.ASRLanguage, ASRLanguageAuto, "en", "es", "pt", "ja", "zh") {
+		return fmt.Errorf("unknown ASR language %q", settings.ASRLanguage)
+	}
 	return nil
 }
 
@@ -434,6 +456,9 @@ func validateVoiceInputSettings(settings VoiceSettings) error {
 	}
 	if settings.InputSilenceMillis < 300 || settings.InputSilenceMillis > 3000 {
 		return errors.New("voice input silence delay must be between 300 and 3000 milliseconds")
+	}
+	if !oneOf(settings.InputAudioProcessing, VoiceInputProcessingAuto, VoiceInputProcessingBrowser, VoiceInputProcessingRaw) {
+		return fmt.Errorf("unknown voice input audio processing mode %q", settings.InputAudioProcessing)
 	}
 	return nil
 }

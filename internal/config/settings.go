@@ -305,163 +305,7 @@ type MotionSettings struct {
 	HandyModel           string `json:"handy_model"`
 }
 
-// VoiceSettings configures the optional voice worker processes (ADR 0003).
-// Voice is off by default; first-party and custom workers all speak the
-// versioned protocol. Paths are not secrets — the same trust model as other
-// optional local worker executables.
-type VoiceSettings struct {
-	Enabled     bool   `json:"enabled"`
-	TTSProvider string `json:"tts_provider"`
-	ASRProvider string `json:"asr_provider"`
-
-	// The raw command fields remain the lossless custom-provider escape hatch
-	// and act as explicit worker-binary overrides for first-party providers.
-	TTSWorkerPath string   `json:"tts_worker_path,omitempty"`
-	TTSWorkerArgs []string `json:"tts_worker_args,omitempty"`
-	ASRWorkerPath string   `json:"asr_worker_path,omitempty"`
-	ASRWorkerArgs []string `json:"asr_worker_args,omitempty"`
-
-	ElevenLabsVoiceID  string             `json:"elevenlabs_voice_id,omitempty"`
-	ElevenLabsModelID  string             `json:"elevenlabs_model_id,omitempty"`
-	ElevenLabsDelivery ElevenLabsDelivery `json:"elevenlabs_delivery"`
-
-	TTSAutoLaunch     bool   `json:"tts_auto_launch"`
-	TTSBaseURL        string `json:"tts_base_url,omitempty"`
-	TTSModel          string `json:"tts_model,omitempty"`
-	TTSVoice          string `json:"tts_voice,omitempty"`
-	TTSResponseFormat string `json:"tts_response_format,omitempty"`
-	TTSHealthPath     string `json:"tts_health_path,omitempty"`
-	TTSModuleRoot     string `json:"tts_module_root,omitempty"`
-	TTSServerPort     int    `json:"tts_server_port,omitempty"`
-	TTSReferenceWAV   string `json:"tts_reference_wav,omitempty"`
-	TTSReferenceText  string `json:"tts_reference_text,omitempty"`
-	TTSLanguage       string `json:"tts_language,omitempty"`
-	TTSDevice         string `json:"tts_device,omitempty"`
-	TTSSeed           uint32 `json:"tts_seed"`
-	TTSSeedMode       string `json:"tts_seed_mode"`
-	TTSTonePreset     string `json:"tts_tone_preset"`
-	TTSTonePrompt     string `json:"tts_tone_prompt,omitempty"`
-
-	ParakeetServerPath string `json:"parakeet_server_path,omitempty"`
-	ParakeetModelPath  string `json:"parakeet_model_path,omitempty"`
-	ParakeetServerPort int    `json:"parakeet_port,omitempty"`
-	ParakeetSource     string `json:"parakeet_source"`
-	ASRBaseURL         string `json:"asr_base_url,omitempty"`
-	ASRModel           string `json:"asr_model,omitempty"`
-	InputMode          string `json:"input_mode"`
-	InputSensitivity   int    `json:"input_sensitivity"`
-	InputSilenceMillis int    `json:"input_silence_ms"`
-	InputNoiseSuppress bool   `json:"input_noise_suppression"`
-
-	// SpeakReplies enqueues each displayed chat reply to the running TTS
-	// worker in lockstep (ADR 0003: a spoken reply is always also shown).
-	SpeakReplies bool `json:"speak_replies"`
-	// ChatSpeechPolicy controls whether a new interactive message interrupts
-	// pending speech. This matters when TTS and the LLM share one local GPU.
-	ChatSpeechPolicy string `json:"chat_speech_policy"`
-	// ElevenLabsAPIKey is a private credential like the Handy connection
-	// key: stored at rest, handed to the TTS worker process only via a
-	// private environment variable, never returned by any read API.
-	ElevenLabsAPIKey string `json:"elevenlabs_api_key,omitempty"`
-	// OpenAITTSAPIKey is an optional bearer credential for a compatible
-	// endpoint. Managed loopback modules leave it empty.
-	OpenAITTSAPIKey string `json:"openai_tts_api_key,omitempty"`
-}
-
-// PublicVoiceSettings is the API-safe voice view; the ElevenLabs key is
-// reduced to a set/unset flag.
-type PublicVoiceSettings struct {
-	Enabled           bool     `json:"enabled"`
-	TTSProvider       string   `json:"tts_provider"`
-	ASRProvider       string   `json:"asr_provider"`
-	TTSWorkerPath     string   `json:"tts_worker_path,omitempty"`
-	TTSWorkerArgs     []string `json:"tts_worker_args,omitempty"`
-	ASRWorkerPath     string   `json:"asr_worker_path,omitempty"`
-	ASRWorkerArgs     []string `json:"asr_worker_args,omitempty"`
-	SpeakReplies      bool     `json:"speak_replies"`
-	ChatSpeechPolicy  string   `json:"chat_speech_policy"`
-	ElevenLabsVoiceID string   `json:"elevenlabs_voice_id,omitempty"`
-	ElevenLabsModelID string   `json:"elevenlabs_model_id,omitempty"`
-	// ElevenLabsDelivery is public: it holds no credential.
-	ElevenLabsDelivery ElevenLabsDelivery `json:"elevenlabs_delivery"`
-	TTSAutoLaunch      bool               `json:"tts_auto_launch"`
-	TTSBaseURL         string             `json:"tts_base_url,omitempty"`
-	TTSModel           string             `json:"tts_model,omitempty"`
-	TTSVoice           string             `json:"tts_voice,omitempty"`
-	TTSResponseFormat  string             `json:"tts_response_format,omitempty"`
-	TTSHealthPath      string             `json:"tts_health_path,omitempty"`
-	TTSModuleRoot      string             `json:"tts_module_root,omitempty"`
-	TTSServerPort      int                `json:"tts_server_port,omitempty"`
-	TTSReferenceWAV    string             `json:"tts_reference_wav,omitempty"`
-	TTSReferenceText   string             `json:"tts_reference_text,omitempty"`
-	TTSLanguage        string             `json:"tts_language,omitempty"`
-	TTSDevice          string             `json:"tts_device,omitempty"`
-	TTSSeed            uint32             `json:"tts_seed"`
-	TTSSeedMode        string             `json:"tts_seed_mode"`
-	TTSTonePreset      string             `json:"tts_tone_preset"`
-	TTSTonePrompt      string             `json:"tts_tone_prompt,omitempty"`
-	ParakeetServerPath string             `json:"parakeet_server_path,omitempty"`
-	ParakeetModelPath  string             `json:"parakeet_model_path,omitempty"`
-	ParakeetServerPort int                `json:"parakeet_port,omitempty"`
-	ParakeetSource     string             `json:"parakeet_source"`
-	ASRBaseURL         string             `json:"asr_base_url,omitempty"`
-	ASRModel           string             `json:"asr_model,omitempty"`
-	InputMode          string             `json:"input_mode"`
-	InputSensitivity   int                `json:"input_sensitivity"`
-	InputSilenceMillis int                `json:"input_silence_ms"`
-	InputNoiseSuppress bool               `json:"input_noise_suppression"`
-	ElevenLabsKeySet   bool               `json:"elevenlabs_key_set"`
-	OpenAITTSKeySet    bool               `json:"openai_tts_key_set"`
-}
-
-// VoiceUpdate is the API write payload for voice settings. A nil API key
-// keeps the stored secret; ClearElevenLabsKey removes it.
-type VoiceUpdate struct {
-	Enabled           bool     `json:"enabled"`
-	TTSProvider       string   `json:"tts_provider"`
-	ASRProvider       string   `json:"asr_provider"`
-	TTSWorkerPath     string   `json:"tts_worker_path"`
-	TTSWorkerArgs     []string `json:"tts_worker_args"`
-	ASRWorkerPath     string   `json:"asr_worker_path"`
-	ASRWorkerArgs     []string `json:"asr_worker_args"`
-	SpeakReplies      bool     `json:"speak_replies"`
-	ChatSpeechPolicy  *string  `json:"chat_speech_policy,omitempty"`
-	ElevenLabsVoiceID string   `json:"elevenlabs_voice_id"`
-	ElevenLabsModelID string   `json:"elevenlabs_model_id"`
-	// ElevenLabsDelivery replaces the saved delivery when present; omitted
-	// keeps it, so older full-replacement clients do not reset it.
-	ElevenLabsDelivery *ElevenLabsDelivery `json:"elevenlabs_delivery,omitempty"`
-	TTSAutoLaunch      *bool               `json:"tts_auto_launch,omitempty"`
-	TTSBaseURL         string              `json:"tts_base_url"`
-	TTSModel           string              `json:"tts_model"`
-	TTSVoice           string              `json:"tts_voice"`
-	TTSResponseFormat  string              `json:"tts_response_format"`
-	TTSHealthPath      string              `json:"tts_health_path"`
-	TTSModuleRoot      string              `json:"tts_module_root"`
-	TTSServerPort      int                 `json:"tts_server_port"`
-	TTSReferenceWAV    string              `json:"tts_reference_wav"`
-	TTSReferenceText   string              `json:"tts_reference_text"`
-	TTSLanguage        string              `json:"tts_language"`
-	TTSDevice          string              `json:"tts_device"`
-	TTSSeed            *uint32             `json:"tts_seed,omitempty"`
-	TTSSeedMode        *string             `json:"tts_seed_mode,omitempty"`
-	TTSTonePreset      *string             `json:"tts_tone_preset,omitempty"`
-	TTSTonePrompt      *string             `json:"tts_tone_prompt,omitempty"`
-	ParakeetServerPath string              `json:"parakeet_server_path"`
-	ParakeetModelPath  string              `json:"parakeet_model_path"`
-	ParakeetServerPort int                 `json:"parakeet_port"`
-	ParakeetSource     *string             `json:"parakeet_source,omitempty"`
-	ASRBaseURL         string              `json:"asr_base_url"`
-	ASRModel           string              `json:"asr_model"`
-	InputMode          *string             `json:"input_mode,omitempty"`
-	InputSensitivity   *int                `json:"input_sensitivity,omitempty"`
-	InputSilenceMillis *int                `json:"input_silence_ms,omitempty"`
-	InputNoiseSuppress *bool               `json:"input_noise_suppression,omitempty"`
-	ElevenLabsAPIKey   *string             `json:"elevenlabs_api_key,omitempty"`
-	ClearElevenLabsKey bool                `json:"clear_elevenlabs_key"`
-	OpenAITTSAPIKey    *string             `json:"openai_tts_api_key,omitempty"`
-	ClearOpenAITTSKey  bool                `json:"clear_openai_tts_key"`
-}
+// VoiceSettings, PublicVoiceSettings, and VoiceUpdate live in settings_voice_types.go.
 
 // DiagnosticsSettings contains logging and diagnostics verbosity settings.
 type DiagnosticsSettings struct {
@@ -529,6 +373,9 @@ type PublicSettingsOptionHints struct {
 	PromptSets              []string                `json:"prompt_sets"`
 	TTSProviders            []string                `json:"tts_providers"`
 	ASRProviders            []string                `json:"asr_providers"`
+	ASRLocalModels          []string                `json:"asr_local_models"`
+	ASRDevices              []string                `json:"asr_devices"`
+	VoiceInputProcessing    []string                `json:"voice_input_processing"`
 	ParakeetSources         []string                `json:"parakeet_sources"`
 	TTSDevices              []string                `json:"tts_devices"`
 	TTSTonePresets          []string                `json:"tts_tone_presets"`
@@ -702,26 +549,29 @@ func DefaultSettings() Settings {
 			MotionPlanner: normalizeMotionPlanner(MotionPlannerSettings{}),
 		},
 		Voice: VoiceSettings{
-			TTSProvider:        VoiceProviderNone,
-			ASRProvider:        VoiceProviderNone,
-			ElevenLabsVoiceID:  DefaultElevenLabsVoiceID,
-			ElevenLabsModelID:  DefaultElevenLabsModelID,
-			TTSBaseURL:         DefaultTTSBaseURL,
-			TTSResponseFormat:  DefaultTTSResponseFormat,
-			TTSHealthPath:      DefaultTTSHealthPath,
-			TTSServerPort:      DefaultTTSServerPort,
-			TTSLanguage:        "Auto",
-			TTSDevice:          TTSDeviceAuto,
-			TTSSeed:            DefaultFasterQwenSeed,
-			TTSSeedMode:        TTSSeedModeFixed,
-			TTSTonePreset:      DefaultTTSTonePreset,
-			ChatSpeechPolicy:   ChatSpeechInterrupt,
-			ParakeetServerPort: DefaultParakeetServerPort,
-			ParakeetSource:     ParakeetSourceApp,
-			InputMode:          VoiceInputModeHandsFree,
-			InputSensitivity:   DefaultVoiceInputSensitivity,
-			InputSilenceMillis: DefaultVoiceInputSilenceMillis,
-			InputNoiseSuppress: true,
+			TTSProvider:          VoiceProviderNone,
+			ASRProvider:          VoiceProviderNone,
+			ElevenLabsVoiceID:    DefaultElevenLabsVoiceID,
+			ElevenLabsModelID:    DefaultElevenLabsModelID,
+			TTSBaseURL:           DefaultTTSBaseURL,
+			TTSResponseFormat:    DefaultTTSResponseFormat,
+			TTSHealthPath:        DefaultTTSHealthPath,
+			TTSServerPort:        DefaultTTSServerPort,
+			TTSLanguage:          "Auto",
+			TTSDevice:            TTSDeviceAuto,
+			TTSSeed:              DefaultFasterQwenSeed,
+			TTSSeedMode:          TTSSeedModeFixed,
+			TTSTonePreset:        DefaultTTSTonePreset,
+			ChatSpeechPolicy:     ChatSpeechInterrupt,
+			ParakeetServerPort:   DefaultParakeetServerPort,
+			ParakeetSource:       ParakeetSourceApp,
+			ASRLocalModel:        DefaultASRLocalModel,
+			ASRDevice:            ASRDeviceAuto,
+			InputMode:            VoiceInputModeHandsFree,
+			InputSensitivity:     DefaultVoiceInputSensitivity,
+			InputSilenceMillis:   DefaultVoiceInputSilenceMillis,
+			InputNoiseSuppress:   true,
+			InputAudioProcessing: VoiceInputProcessingAuto,
 		},
 		Chat: ChatSettings{
 			StartupBehavior: ChatStartupPrevious,
@@ -792,46 +642,50 @@ func (s Settings) Public() PublicSettings {
 
 func publicVoiceSettings(settings VoiceSettings) PublicVoiceSettings {
 	return PublicVoiceSettings{
-		Enabled:            settings.Enabled,
-		TTSProvider:        settings.TTSProvider,
-		ASRProvider:        settings.ASRProvider,
-		TTSWorkerPath:      settings.TTSWorkerPath,
-		TTSWorkerArgs:      cloneStrings(settings.TTSWorkerArgs),
-		ASRWorkerPath:      settings.ASRWorkerPath,
-		ASRWorkerArgs:      cloneStrings(settings.ASRWorkerArgs),
-		SpeakReplies:       settings.SpeakReplies,
-		ChatSpeechPolicy:   settings.ChatSpeechPolicy,
-		ElevenLabsVoiceID:  settings.ElevenLabsVoiceID,
-		ElevenLabsModelID:  settings.ElevenLabsModelID,
-		ElevenLabsDelivery: settings.ElevenLabsDelivery.clone(),
-		TTSAutoLaunch:      settings.TTSAutoLaunch,
-		TTSBaseURL:         settings.TTSBaseURL,
-		TTSModel:           settings.TTSModel,
-		TTSVoice:           settings.TTSVoice,
-		TTSResponseFormat:  settings.TTSResponseFormat,
-		TTSHealthPath:      settings.TTSHealthPath,
-		TTSModuleRoot:      settings.TTSModuleRoot,
-		TTSServerPort:      settings.TTSServerPort,
-		TTSReferenceWAV:    settings.TTSReferenceWAV,
-		TTSReferenceText:   settings.TTSReferenceText,
-		TTSLanguage:        settings.TTSLanguage,
-		TTSDevice:          settings.TTSDevice,
-		TTSSeed:            settings.TTSSeed,
-		TTSSeedMode:        settings.TTSSeedMode,
-		TTSTonePreset:      settings.TTSTonePreset,
-		TTSTonePrompt:      settings.TTSTonePrompt,
-		ParakeetServerPath: settings.ParakeetServerPath,
-		ParakeetModelPath:  settings.ParakeetModelPath,
-		ParakeetServerPort: settings.ParakeetServerPort,
-		ParakeetSource:     settings.ParakeetSource,
-		ASRBaseURL:         settings.ASRBaseURL,
-		ASRModel:           settings.ASRModel,
-		InputMode:          settings.InputMode,
-		InputSensitivity:   settings.InputSensitivity,
-		InputSilenceMillis: settings.InputSilenceMillis,
-		InputNoiseSuppress: settings.InputNoiseSuppress,
-		ElevenLabsKeySet:   settings.ElevenLabsAPIKey != "",
-		OpenAITTSKeySet:    settings.OpenAITTSAPIKey != "",
+		Enabled:              settings.Enabled,
+		TTSProvider:          settings.TTSProvider,
+		ASRProvider:          settings.ASRProvider,
+		TTSWorkerPath:        settings.TTSWorkerPath,
+		TTSWorkerArgs:        cloneStrings(settings.TTSWorkerArgs),
+		ASRWorkerPath:        settings.ASRWorkerPath,
+		ASRWorkerArgs:        cloneStrings(settings.ASRWorkerArgs),
+		SpeakReplies:         settings.SpeakReplies,
+		ChatSpeechPolicy:     settings.ChatSpeechPolicy,
+		ElevenLabsVoiceID:    settings.ElevenLabsVoiceID,
+		ElevenLabsModelID:    settings.ElevenLabsModelID,
+		ElevenLabsDelivery:   settings.ElevenLabsDelivery.clone(),
+		TTSAutoLaunch:        settings.TTSAutoLaunch,
+		TTSBaseURL:           settings.TTSBaseURL,
+		TTSModel:             settings.TTSModel,
+		TTSVoice:             settings.TTSVoice,
+		TTSResponseFormat:    settings.TTSResponseFormat,
+		TTSHealthPath:        settings.TTSHealthPath,
+		TTSModuleRoot:        settings.TTSModuleRoot,
+		TTSServerPort:        settings.TTSServerPort,
+		TTSReferenceWAV:      settings.TTSReferenceWAV,
+		TTSReferenceText:     settings.TTSReferenceText,
+		TTSLanguage:          settings.TTSLanguage,
+		TTSDevice:            settings.TTSDevice,
+		TTSSeed:              settings.TTSSeed,
+		TTSSeedMode:          settings.TTSSeedMode,
+		TTSTonePreset:        settings.TTSTonePreset,
+		TTSTonePrompt:        settings.TTSTonePrompt,
+		ParakeetServerPath:   settings.ParakeetServerPath,
+		ParakeetModelPath:    settings.ParakeetModelPath,
+		ParakeetServerPort:   settings.ParakeetServerPort,
+		ParakeetSource:       settings.ParakeetSource,
+		ASRLocalModel:        settings.ASRLocalModel,
+		ASRDevice:            settings.ASRDevice,
+		ASRLanguage:          settings.ASRLanguage,
+		ASRBaseURL:           settings.ASRBaseURL,
+		ASRModel:             settings.ASRModel,
+		InputMode:            settings.InputMode,
+		InputSensitivity:     settings.InputSensitivity,
+		InputSilenceMillis:   settings.InputSilenceMillis,
+		InputNoiseSuppress:   settings.InputNoiseSuppress,
+		InputAudioProcessing: settings.InputAudioProcessing,
+		ElevenLabsKeySet:     settings.ElevenLabsAPIKey != "",
+		OpenAITTSKeySet:      settings.OpenAITTSAPIKey != "",
 	}
 }
 
@@ -908,55 +762,7 @@ func (s Settings) ApplyUpdate(update SettingsUpdate) (Settings, error) {
 }
 
 func applyVoiceUpdate(current VoiceSettings, update VoiceUpdate) VoiceSettings {
-	ttsAutoLaunch := current.TTSAutoLaunch
-	if update.TTSAutoLaunch != nil {
-		ttsAutoLaunch = *update.TTSAutoLaunch
-	}
-	delivery := current.ElevenLabsDelivery.clone()
-	if update.ElevenLabsDelivery != nil {
-		delivery = update.ElevenLabsDelivery.clone()
-	}
-	parakeetSource := current.ParakeetSource
-	if update.ParakeetSource != nil {
-		parakeetSource = *update.ParakeetSource
-	}
-	inputMode := current.InputMode
-	if update.InputMode != nil {
-		inputMode = *update.InputMode
-	}
-	inputSensitivity := current.InputSensitivity
-	if update.InputSensitivity != nil {
-		inputSensitivity = *update.InputSensitivity
-	}
-	inputSilenceMillis := current.InputSilenceMillis
-	if update.InputSilenceMillis != nil {
-		inputSilenceMillis = *update.InputSilenceMillis
-	}
-	inputNoiseSuppress := current.InputNoiseSuppress
-	if update.InputNoiseSuppress != nil {
-		inputNoiseSuppress = *update.InputNoiseSuppress
-	}
-	ttsSeed := current.TTSSeed
-	if update.TTSSeed != nil {
-		ttsSeed = *update.TTSSeed
-	}
-	ttsSeedMode := current.TTSSeedMode
-	if update.TTSSeedMode != nil {
-		ttsSeedMode = *update.TTSSeedMode
-	}
-	ttsTonePreset := current.TTSTonePreset
-	if update.TTSTonePreset != nil {
-		ttsTonePreset = *update.TTSTonePreset
-	}
-	ttsTonePrompt := current.TTSTonePrompt
-	if update.TTSTonePrompt != nil {
-		ttsTonePrompt = *update.TTSTonePrompt
-	}
-	chatSpeechPolicy := current.ChatSpeechPolicy
-	if update.ChatSpeechPolicy != nil {
-		chatSpeechPolicy = *update.ChatSpeechPolicy
-	}
-	return normalizeVoiceStrings(VoiceSettings{
+	next := VoiceSettings{
 		Enabled:            update.Enabled,
 		TTSProvider:        update.TTSProvider,
 		ASRProvider:        update.ASRProvider,
@@ -967,8 +773,8 @@ func applyVoiceUpdate(current VoiceSettings, update VoiceUpdate) VoiceSettings {
 		SpeakReplies:       update.SpeakReplies,
 		ElevenLabsVoiceID:  update.ElevenLabsVoiceID,
 		ElevenLabsModelID:  update.ElevenLabsModelID,
-		ElevenLabsDelivery: delivery,
-		TTSAutoLaunch:      ttsAutoLaunch,
+		ElevenLabsDelivery: current.ElevenLabsDelivery.clone(),
+		TTSAutoLaunch:      current.TTSAutoLaunch,
 		TTSBaseURL:         update.TTSBaseURL,
 		TTSModel:           update.TTSModel,
 		TTSVoice:           update.TTSVoice,
@@ -980,25 +786,82 @@ func applyVoiceUpdate(current VoiceSettings, update VoiceUpdate) VoiceSettings {
 		TTSReferenceText:   update.TTSReferenceText,
 		TTSLanguage:        update.TTSLanguage,
 		TTSDevice:          update.TTSDevice,
-		TTSSeed:            ttsSeed,
-		TTSSeedMode:        ttsSeedMode,
-		TTSTonePreset:      ttsTonePreset,
-		TTSTonePrompt:      ttsTonePrompt,
-		ChatSpeechPolicy:   chatSpeechPolicy,
+		TTSSeed:            current.TTSSeed,
+		TTSSeedMode:        current.TTSSeedMode,
+		TTSTonePreset:      current.TTSTonePreset,
+		TTSTonePrompt:      current.TTSTonePrompt,
+		ChatSpeechPolicy:   current.ChatSpeechPolicy,
 		ParakeetServerPath: update.ParakeetServerPath,
 		ParakeetModelPath:  update.ParakeetModelPath,
 		ParakeetServerPort: update.ParakeetServerPort,
-		ParakeetSource:     parakeetSource,
 		ASRBaseURL:         update.ASRBaseURL,
 		ASRModel:           update.ASRModel,
-		InputMode:          inputMode,
-		InputSensitivity:   inputSensitivity,
-		InputSilenceMillis: inputSilenceMillis,
-		InputNoiseSuppress: inputNoiseSuppress,
 		// The stored key survives unless explicitly replaced or cleared.
 		ElevenLabsAPIKey: current.ElevenLabsAPIKey,
 		OpenAITTSAPIKey:  current.OpenAITTSAPIKey,
-	})
+	}
+	if update.TTSAutoLaunch != nil {
+		next.TTSAutoLaunch = *update.TTSAutoLaunch
+	}
+	if update.ElevenLabsDelivery != nil {
+		next.ElevenLabsDelivery = update.ElevenLabsDelivery.clone()
+	}
+	if update.TTSSeed != nil {
+		next.TTSSeed = *update.TTSSeed
+	}
+	if update.TTSSeedMode != nil {
+		next.TTSSeedMode = *update.TTSSeedMode
+	}
+	if update.TTSTonePreset != nil {
+		next.TTSTonePreset = *update.TTSTonePreset
+	}
+	if update.TTSTonePrompt != nil {
+		next.TTSTonePrompt = *update.TTSTonePrompt
+	}
+	if update.ChatSpeechPolicy != nil {
+		next.ChatSpeechPolicy = *update.ChatSpeechPolicy
+	}
+	applyVoiceASRUpdate(&next, current, update)
+	return normalizeVoiceStrings(next)
+}
+
+func applyVoiceASRUpdate(next *VoiceSettings, current VoiceSettings, update VoiceUpdate) {
+	next.ParakeetSource = current.ParakeetSource
+	if update.ParakeetSource != nil {
+		next.ParakeetSource = *update.ParakeetSource
+	}
+	next.ASRLocalModel = current.ASRLocalModel
+	if update.ASRLocalModel != nil {
+		next.ASRLocalModel = *update.ASRLocalModel
+	}
+	next.ASRDevice = current.ASRDevice
+	if update.ASRDevice != nil {
+		next.ASRDevice = *update.ASRDevice
+	}
+	next.ASRLanguage = current.ASRLanguage
+	if update.ASRLanguage != nil {
+		next.ASRLanguage = *update.ASRLanguage
+	}
+	next.InputMode = current.InputMode
+	if update.InputMode != nil {
+		next.InputMode = *update.InputMode
+	}
+	next.InputSensitivity = current.InputSensitivity
+	if update.InputSensitivity != nil {
+		next.InputSensitivity = *update.InputSensitivity
+	}
+	next.InputSilenceMillis = current.InputSilenceMillis
+	if update.InputSilenceMillis != nil {
+		next.InputSilenceMillis = *update.InputSilenceMillis
+	}
+	next.InputNoiseSuppress = current.InputNoiseSuppress
+	if update.InputNoiseSuppress != nil {
+		next.InputNoiseSuppress = *update.InputNoiseSuppress
+	}
+	next.InputAudioProcessing = current.InputAudioProcessing
+	if update.InputAudioProcessing != nil {
+		next.InputAudioProcessing = *update.InputAudioProcessing
+	}
 }
 
 // NormalizeSettings validates settings and fills any invalid version metadata.

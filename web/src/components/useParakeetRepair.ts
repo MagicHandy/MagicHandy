@@ -1,7 +1,8 @@
-// In-app repair of the managed Parakeet module through the backend setup job.
+// In-app install/repair of managed local ASR modules (speech.cpp or legacy
+// Parakeet) through the backend setup job.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
-import type { SetupJob } from "../api/types";
+import { isASRDevice, isLocalASRModel, type ASRDevice, type LocalASRModel, type SetupJob } from "../api/setup-assessment-types";
 import { voiceStatusError } from "./useVoiceRuntimeStatus";
 
 export interface ParakeetRepair {
@@ -12,17 +13,36 @@ export interface ParakeetRepair {
   cancel: () => Promise<void>;
 }
 
+export interface ManagedASRRepairOptions {
+  kind?: "parakeet" | "speech_local";
+  model?: string;
+  device?: string;
+}
+
 function setupJobIsActive(job?: SetupJob) {
   return job?.status === "queued" || job?.status === "running";
 }
 
-function setupJobIncludesParakeet(job?: SetupJob) {
+function setupJobMatchesASR(job: SetupJob | undefined, kind: "parakeet" | "speech_local", model: LocalASRModel) {
   if (!job) return false;
-  if (job.kind === "parakeet") return true;
-  return Boolean(job.steps?.some((step) => step.id === "parakeet" && step.status !== "queued"));
+  if (kind === "parakeet") {
+    if (job.kind === "parakeet") return true;
+    return Boolean(job.steps?.some((step) => step.id === "parakeet" && step.status !== "queued"));
+  }
+  if (job.kind === "speech_asr") {
+    return !job.module || job.module === model;
+  }
+  return Boolean(job.steps?.some((step) => step.id === "speech_asr" && step.status !== "queued" && (!step.model || step.model === model)));
 }
 
-export function useParakeetRepair(enabled: boolean, onComplete: () => void): ParakeetRepair {
+export function useParakeetRepair(
+  enabled: boolean,
+  onComplete: () => void,
+  options: ManagedASRRepairOptions = {},
+): ParakeetRepair {
+  const kind = options.kind ?? "parakeet";
+  const model: LocalASRModel = isLocalASRModel(options.model) ? options.model : "cohere_transcribe_2_q4";
+  const device: ASRDevice = isASRDevice(options.device) ? options.device : "auto";
   const [job, setJob] = useState<SetupJob>();
   const [setupBusy, setSetupBusy] = useState(false);
   const [error, setError] = useState("");
@@ -50,17 +70,17 @@ export function useParakeetRepair(enabled: boolean, onComplete: () => void): Par
       if (!current(sequence)) return;
       const installation = response.installation;
       setSetupBusy(setupJobIsActive(installation));
-      const parakeetJob = setupJobIncludesParakeet(installation) ? installation : undefined;
-      setJob(parakeetJob);
+      const matchedJob = setupJobMatchesASR(installation, kind, model) ? installation : undefined;
+      setJob(matchedJob);
       setError("");
-      if (parakeetJob?.status === "complete" && completedJob.current !== parakeetJob.id) {
-        completedJob.current = parakeetJob.id;
+      if (matchedJob?.status === "complete" && completedJob.current !== matchedJob.id) {
+        completedJob.current = matchedJob.id;
         onCompleteRef.current();
       }
     } catch (reason) {
       if (current(sequence)) setError(voiceStatusError(reason));
     }
-  }, []);
+  }, [kind, model]);
 
   useEffect(() => {
     mounted.current = true;
@@ -82,25 +102,27 @@ export function useParakeetRepair(enabled: boolean, onComplete: () => void): Par
     const sequence = begin();
     setError("");
     try {
-      const response = await api.installSetupParakeet();
+      const response = kind === "speech_local"
+        ? await api.installSetupASR(model, device)
+        : await api.installSetupParakeet();
       if (!current(sequence)) return;
       setJob(response.installation);
       setSetupBusy(true);
     } catch (reason) {
       if (current(sequence)) setError(voiceStatusError(reason));
     }
-  }, []);
+  }, [device, kind, model]);
 
   const cancel = useCallback(async () => {
     const sequence = begin();
     setError("");
     try {
-      const response = await api.cancelSetupInstall();
+      const response = await api.cancelSetupInstall(job?.id);
       if (current(sequence)) setJob(response.installation);
     } catch (reason) {
       if (current(sequence)) setError(voiceStatusError(reason));
     }
-  }, []);
+  }, [job?.id]);
 
   return { job, setupBusy, error, repair, cancel };
 }

@@ -4,6 +4,7 @@
   line-height: 1.4;
   color: var(--muted);
   margin-bottom: 8px;
+  overflow-wrap: anywhere;
 }
 .voice-input-menu select {
   margin-bottom: 12px;

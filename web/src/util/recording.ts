@@ -1,6 +1,10 @@
 export const ASR_SAMPLE_RATE = 16000;
 
-export async function recordingToWAV(recording: Blob, decoder?: AudioContext): Promise<Blob> {
+export async function recordingToWAV(
+  recording: Blob,
+  decoder?: AudioContext,
+  options?: { normalize?: boolean },
+): Promise<Blob> {
   const context = decoder ?? new AudioContext();
   try {
     const decoded = await context.decodeAudioData(await recording.arrayBuffer());
@@ -13,7 +17,7 @@ export async function recordingToWAV(recording: Blob, decoder?: AudioContext): P
     source.connect(resampler.destination);
     source.start();
     const rendered = await resampler.startRendering();
-    return new Blob([encodePCM16WAV([rendered.getChannelData(0)], ASR_SAMPLE_RATE)], { type: "audio/wav" });
+    return new Blob([encodePCM16WAV([rendered.getChannelData(0)], ASR_SAMPLE_RATE, options)], { type: "audio/wav" });
   } catch (error) {
     const detail = error instanceof Error ? `: ${error.message}` : "";
     throw new Error(`The browser could not convert the microphone recording to WAV${detail}`);
@@ -22,7 +26,45 @@ export async function recordingToWAV(recording: Blob, decoder?: AudioContext): P
   }
 }
 
-export function encodePCM16WAV(channels: Float32Array[], sourceSampleRate: number): Uint8Array<ArrayBuffer> {
+// Active-sample RMS boost with a low-amplitude cutoff for quiet microphone
+// captures (e.g. raw mode without browser AGC) before ASR upload. Never
+// exceeds +12 dB (4x) and respects a -1 dBFS peak ceiling so speech never clips.
+export function normalizeSpeechForASR(samples: Float32Array): Float32Array {
+  const activeThreshold = 0.001;
+  const minActiveSamples = 160; // ~10 ms at 16 kHz
+  const targetRMS = 0.1; // -20 dBFS
+  const maxGain = 4.0; // +12 dB
+  const maxPeak = 10 ** (-1 / 20); // -1 dBFS (~0.8913)
+
+  let sumSq = 0;
+  let activeCount = 0;
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const abs = Math.abs(samples[i]);
+    if (abs > peak) peak = abs;
+    if (abs > activeThreshold) {
+      sumSq += abs * abs;
+      activeCount++;
+    }
+  }
+  if (activeCount < minActiveSamples || peak <= activeThreshold) return samples;
+  const activeRMS = Math.sqrt(sumSq / activeCount);
+  if (activeRMS <= 0 || activeRMS >= targetRMS) return samples;
+  const gain = Math.min(maxGain, targetRMS / activeRMS, maxPeak / peak);
+  if (gain <= 1.05) return samples;
+
+  const scaled = new Float32Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    scaled[i] = samples[i] * gain;
+  }
+  return scaled;
+}
+
+export function encodePCM16WAV(
+  channels: Float32Array[],
+  sourceSampleRate: number,
+  options?: { normalize?: boolean },
+): Uint8Array<ArrayBuffer> {
   if (!channels.length || !channels[0]?.length || !Number.isFinite(sourceSampleRate) || sourceSampleRate <= 0) {
     throw new Error("Recorded audio contains no samples.");
   }
@@ -46,7 +88,7 @@ export function encodePCM16WAV(channels: Float32Array[], sourceSampleRate: numbe
   view.setUint32(40, outputFrames * 2, true);
 
   if (sourceSampleRate === ASR_SAMPLE_RATE && channels.length === 1) {
-    const mono = channels[0];
+    const mono = options?.normalize ? normalizeSpeechForASR(channels[0]) : channels[0];
     for (let frame = 0; frame < outputFrames; frame++) {
       view.setInt16(44 + frame * 2, pcm16(mono[frame]), true);
     }
@@ -62,6 +104,17 @@ export function encodePCM16WAV(channels: Float32Array[], sourceSampleRate: numbe
     }
   }
   const sampleAt = filteredSampler(mono, sourceSampleRate / ASR_SAMPLE_RATE);
+  if (options?.normalize) {
+    const resampled = new Float32Array(outputFrames);
+    for (let frame = 0; frame < outputFrames; frame++) {
+      resampled[frame] = sampleAt(frame);
+    }
+    const normalized = normalizeSpeechForASR(resampled);
+    for (let frame = 0; frame < outputFrames; frame++) {
+      view.setInt16(44 + frame * 2, pcm16(normalized[frame]), true);
+    }
+    return bytes;
+  }
   for (let frame = 0; frame < outputFrames; frame++) {
     view.setInt16(44 + frame * 2, pcm16(sampleAt(frame)), true);
   }

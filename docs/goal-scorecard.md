@@ -1,5 +1,21 @@
 # Goal Scorecard
 
+## 2026-12-14 — v1.3.0 release build (managed speech.cpp local STT and browser mic DSP)
+
+On Go 1.26.12, with `CGO_ENABLED=0`, `-buildvcs=false -trimpath` and
+`-ldflags "-s -w"`, v1.3.0 builds a 27,340,288-byte Windows amd64
+executable (+269,824 bytes over v1.2.0), 10,595,032 bytes at gzip level 9
+(+99,992 bytes). The stripped `voice-parakeet-worker.exe` adapter is
+6,666,240 bytes (2,743,599 bytes at gzip level 9). All shipped JavaScript
+grew from 2,880,192 to 2,959,019 bytes (+78,827 bytes, including 5-locale
+catalog strings and Setup/Settings upgrade UI), or 873,207 to 894,037 bytes
+(+20,830 bytes) gzipped per file at level 9. All shipped CSS grew from
+233,161 to 233,284 bytes (+123 bytes; +16 bytes gzipped at level 9). No new
+Go module or CGo dependency is added; `speech.cpp v0.18.0`, Silero VAD v6.2,
+and the curated GGUF speech models remain optional SHA-256-verified
+downloads managed behind `voice-parakeet-worker` ([ADR 0079](decisions/0079-local-stt-speech-cpp-and-audio-dsp.md)).
+No startup or memory change is claimed.
+
 ## 2026-12-13 — v1.2.0 release build
 
 On Go 1.26.12, with `CGO_ENABLED=0`, `-buildvcs=false -trimpath` and

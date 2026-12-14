@@ -33,6 +33,7 @@ host	DELETE /api/prompt-sets/{id}
 control	DELETE /api/remote/presence
 host	DELETE /api/setup/install
 host	DELETE /api/transport/intiface/scan
+host	DELETE /api/voice/asr/upgrade
 host	DELETE /api/voice/module/update
 public	GET /
 host	GET /api/accounts
@@ -231,6 +232,7 @@ control	POST /api/remote/keepalive
 control	POST /api/remote/commands/{id}/claim
 control	POST /api/remote/presence
 host	POST /api/settings/reset
+host	POST /api/setup/asr/install
 host	POST /api/setup/complete
 host	POST /api/setup/install
 host	POST /api/setup/install/retry
@@ -265,6 +267,7 @@ host	POST /api/transport/autoblow/connect
 host	POST /api/transport/autoblow/disconnect
 control	POST /api/transport/autoblow/test
 control	POST /api/transport/autoblow/stroke
+host	POST /api/voice/asr/upgrade
 host	POST /api/voice/module/update
 host	POST /api/voice/elevenlabs/account
 host	POST /api/voice/elevenlabs/library/add

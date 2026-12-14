@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { api } from "../api/client";
 import type { MediaJobState, MediaScanState } from "../api/types";
-import { formatNumber, t } from "../i18n";
+import { formatNumber, t, translateKnown } from "../i18n";
 import { useAppState, useMotionState, useNotifications, type NotificationDraft } from "../state/app-state";
 import { formatLocalTime } from "../util/format";
 import { motionFaultReason } from "../util/motion-fault";
@@ -14,7 +14,7 @@ interface Props {
 }
 
 export function NotificationCenter({ open, onOpenChange, restoreFocusOnClose = true }: Props) {
-  const { backendOnline, startupError, state } = useAppState();
+  const { backendOnline, readOnly, startupError, state } = useAppState();
   const { items, unreadCount, push, markRead, markAllRead, clear } = useNotifications();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -26,6 +26,7 @@ export function NotificationCenter({ open, onOpenChange, restoreFocusOnClose = t
   const voiceSettings = state?.settings?.voice;
   const voiceWorkers = state?.voice?.workers;
   const ttsUpdate = state?.voice?.modules?.tts?.update;
+  const asrUpgrade = state?.voice?.modules?.speech_local?.upgrade;
   const voiceCrashed = Boolean(
     voiceSettings?.enabled &&
     (voiceWorkers?.tts?.state === "crashed" || voiceWorkers?.asr?.state === "crashed"),
@@ -98,6 +99,48 @@ export function NotificationCenter({ open, onOpenChange, restoreFocusOnClose = t
       sourceKey: `tts-module-update:${ttsUpdate.id}`,
     });
   }, [backendOnline, push, ttsUpdate?.available, ttsUpdate?.id]);
+
+  const asrUpgradeSetupDone = state?.settings?.ui?.setup_completed !== false;
+  useEffect(() => {
+    if (
+      readOnly ||
+      !backendOnline ||
+      !asrUpgradeSetupDone ||
+      asrUpgrade?.busy ||
+      !asrUpgrade?.available ||
+      !asrUpgrade.supported ||
+      !asrUpgrade.id ||
+      asrUpgrade.budget?.disk_sufficient === false ||
+      (asrUpgrade.action !== "upgrade" && asrUpgrade.action !== "update")
+    ) {
+      return;
+    }
+    const modelName = translateKnown(asrUpgrade.recommended_model_name || asrUpgrade.recommended_model || "");
+    const isUpdate = asrUpgrade.action === "update";
+    push({
+      title: isUpdate ? t("Speech model update available") : t("Speech model upgrade available"),
+      detail: isUpdate
+        ? t("Updated files for {model} are ready. Open Voice settings to update.", { model: modelName })
+        : t("{model} fits your system. Open Voice settings to upgrade speech input.", { model: modelName }),
+      category: "voice",
+      tone: "info",
+      href: "#/settings/voice",
+      sourceKey: `asr-model-upgrade:${asrUpgrade.id}`,
+    });
+  }, [
+    asrUpgrade?.action,
+    asrUpgrade?.available,
+    asrUpgrade?.budget?.disk_sufficient,
+    asrUpgrade?.busy,
+    asrUpgrade?.id,
+    asrUpgrade?.recommended_model,
+    asrUpgrade?.recommended_model_name,
+    asrUpgrade?.supported,
+    asrUpgradeSetupDone,
+    backendOnline,
+    push,
+    readOnly,
+  ]);
 
   const llm = state?.llm;
   const runtimeState = typeof llm?.managed_runtime === "string" ? llm.managed_runtime : "";

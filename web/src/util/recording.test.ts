@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { encodePCM16WAV, recordingToWAV } from "./recording";
+import { encodePCM16WAV, normalizeSpeechForASR, recordingToWAV } from "./recording";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -113,5 +113,37 @@ describe("encodePCM16WAV", () => {
     const recording = { arrayBuffer: async () => new ArrayBuffer(1) } as Blob;
     await expect(recordingToWAV(recording)).rejects.toThrow(/unsupported codec/i);
     expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("gently boosts quiet speech without clipping or boosting silence", () => {
+    const quiet = new Float32Array(3200);
+    for (let i = 0; i < quiet.length; i++) quiet[i] = 0.03 * Math.sin(2 * Math.PI * 440 * i / 16000);
+    const boosted = normalizeSpeechForASR(quiet);
+    expect(boosted).not.toBe(quiet);
+    // Original buffer must not be mutated.
+    expect(Math.max(...quiet.map(Math.abs))).toBeCloseTo(0.03, 5);
+    // Gain capped at 4x (+12 dB) -> ~0.12 peak.
+    const boostedPeak = Math.max(...boosted.map(Math.abs));
+    expect(boostedPeak).toBeGreaterThan(0.11);
+    expect(boostedPeak).toBeLessThanOrEqual(0.121);
+
+    // Silence / sub-threshold noise is returned untouched.
+    const silent = new Float32Array(3200).fill(0.0004);
+    expect(normalizeSpeechForASR(silent)).toBe(silent);
+
+    // Already-loud speech is returned untouched (never attenuated or clipped).
+    const loud = new Float32Array(3200);
+    for (let i = 0; i < loud.length; i++) loud[i] = 0.4 * Math.sin(2 * Math.PI * 440 * i / 16000);
+    expect(normalizeSpeechForASR(loud)).toBe(loud);
+  });
+
+  it("applies RMS normalization only when normalize option is enabled", () => {
+    const quiet = new Float32Array(3200);
+    for (let i = 0; i < quiet.length; i++) quiet[i] = 0.03 * Math.sin(2 * Math.PI * 440 * i / 16000);
+    const rawWav = encodePCM16WAV([quiet], 16000);
+    const normWav = encodePCM16WAV([quiet], 16000, { normalize: true });
+    const rawPeak = Math.max(...Array.from(new Int16Array(rawWav.buffer, 44)).map(Math.abs));
+    const normPeak = Math.max(...Array.from(new Int16Array(normWav.buffer, 44)).map(Math.abs));
+    expect(normPeak).toBeGreaterThan(rawPeak * 3.5);
   });
 });

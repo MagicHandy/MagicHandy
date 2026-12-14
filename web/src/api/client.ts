@@ -868,7 +868,16 @@ export const api = {
 
   // First-run setup. Product choices remain available after onboarding, so
   // these endpoints are also the repair/install path from Settings.
-  setupStatus: () => request<SetupStatus>("GET", "/api/setup"),
+  setupStatus: (overrides?: { chat_mode?: string; chat_model_id?: string; local_backup?: boolean; voice_module?: string; voice_device?: string }) => {
+    const params = new URLSearchParams();
+    if (overrides?.chat_mode) params.set("chat_mode", overrides.chat_mode);
+    if (overrides?.chat_model_id) params.set("chat_model_id", overrides.chat_model_id);
+    if (overrides?.local_backup) params.set("local_backup", "1");
+    if (overrides?.voice_module) params.set("voice_module", overrides.voice_module);
+    if (overrides?.voice_device) params.set("voice_device", overrides.voice_device);
+    const query = params.toString();
+    return request<SetupStatus>("GET", query ? `/api/setup?${query}` : "/api/setup");
+  },
   checkSetupQwenReference: (wav: string, signal?: AbortSignal) =>
     request<{ duration_ms: number }>("POST", "/api/setup/qwen/reference/check", { wav }, signal),
   setupFailureReport: (id: string) => download(`/api/setup/install/${encodeURIComponent(id)}/report`, "magichandy-install-failure.json"),
@@ -885,16 +894,23 @@ export const api = {
     request<{ installation: SetupJob }>("POST", "/api/setup/llm/install", { backend }),
   installSetupParakeet: () =>
     request<{ installation: SetupJob }>("POST", "/api/setup/parakeet/install", {}),
+  installSetupASR: (model: import("./setup-assessment-types").LocalASRModel, device?: import("./setup-assessment-types").ASRDevice) =>
+    request<{ installation: SetupJob }>("POST", "/api/setup/asr/install", { model, ...(device ? { device } : {}) }),
   installSetupVoice: (module: string, device: "cpu" | "cuda", auto_launch: boolean) =>
     request<{ installation: SetupJob }>("POST", "/api/setup/voice/install", { module, device, auto_launch }),
   updateTTSModule: (update_id: string) =>
     request<{ installation: SetupJob }>("POST", "/api/voice/module/update", { update_id }),
   cancelTTSModuleUpdate: (job_id: string) =>
     request<{ installation: SetupJob }>("DELETE", "/api/voice/module/update", { job_id }),
+  upgradeASRModel: (update_id: string) =>
+    request<{ installation: SetupJob }>("POST", "/api/voice/asr/upgrade", { update_id }),
+  cancelASRModelUpgrade: (job_id: string) =>
+    request<{ installation: SetupJob }>("DELETE", "/api/voice/asr/upgrade", { job_id }),
   retrySetupPlan: () => request<{ installation: SetupJob }>("POST", "/api/setup/install/retry", {}),
   installSetupPlan: (plan: SetupInstallPlan) =>
     request<{ installation: SetupJob }>("POST", "/api/setup/install", plan),
-  cancelSetupInstall: () => request<{ installation: SetupJob }>("DELETE", "/api/setup/install"),
+  cancelSetupInstall: (jobId?: string) =>
+    request<{ installation: SetupJob }>("DELETE", "/api/setup/install", jobId ? { job_id: jobId } : undefined),
   completeSetup: (allow_unready_llm = false) => request<{ settings: PublicSettings; signed_out?: boolean }>("POST", "/api/setup/complete", { allow_unready_llm }),
 
   // Provider checks are diagnostic-only. Cloud Connect/Disconnect own the
@@ -1082,11 +1098,13 @@ export const api = {
     input_sensitivity: number;
     input_silence_ms: number;
     input_noise_suppression: boolean;
+    input_audio_processing: "auto" | "browser" | "raw";
   }>) => request<{
     input_mode: "hands_free" | "hold";
     input_sensitivity: number;
     input_silence_ms: number;
     input_noise_suppression: boolean;
+    input_audio_processing?: "auto" | "browser" | "raw";
   }>("PUT", "/api/voice/input-preferences", patch),
   // Lease-gated audio: only the active controller may fetch a clip.
   voiceRequestAudioChunk: (id: string, offset: number, signal?: AbortSignal) =>

@@ -67,6 +67,7 @@ interface Props {
   /** Set when the unsaved draft selects a different provider from the one running. */
   savedProviderLabel?: string;
   showParakeetModule?: boolean;
+  showSpeechLocalModule?: boolean;
   showTTSModule?: boolean;
   /** The saved provider is a cloud service, so starting checks a connection instead of loading a model. */
   cloud?: boolean;
@@ -110,6 +111,7 @@ export function VoiceWorkers({
   providerSelected,
   savedProviderLabel,
   showParakeetModule,
+  showSpeechLocalModule,
   showTTSModule,
   cloud = false,
   parakeetRepair,
@@ -136,10 +138,16 @@ export function VoiceWorkers({
 
   const worker = workers[role];
   const module = role === "asr"
-    ? (showParakeetModule ? modules.parakeet : undefined)
+    ? (showSpeechLocalModule ? modules.speech_local : showParakeetModule ? modules.parakeet : undefined)
     : (showTTSModule ? modules.tts : undefined);
-  const moduleBlocked = Boolean(module && !module.installed);
-  const repair = role === "asr" && showParakeetModule ? parakeetRepair : undefined;
+  // Never hide an already-running worker's Stop button because of a missing
+  // module check (e.g. while browsing an uninstalled draft model).
+  const workerRunning = worker?.state === "running" || worker?.state === "starting";
+  const moduleBlocked = Boolean(module && !module.installed && !workerRunning);
+  const repair = role === "asr" && (showSpeechLocalModule || showParakeetModule) ? parakeetRepair : undefined;
+  const repairActionLabel = showSpeechLocalModule
+    ? (module?.installed ? t("Repair speech model") : t("Install speech model"))
+    : t("Repair Parakeet");
   const repairJob = repair?.job;
   const repairActive = repairJob?.status === "queued" || repairJob?.status === "running";
   const repairFailed = Boolean(repair?.error) || repairJob?.status === "failed";
@@ -257,7 +265,7 @@ export function VoiceWorkers({
           {phase === "ready" && <button type="button" className="btn btn-secondary" disabled={!canRun} aria-busy={pending === "test" || undefined} onClick={() => void sendTest()}>{pending === "test" ? t("Testing…") : role === "tts" ? t("Play sample") : t("Test input")}</button>}
           {(phase === "starting" || phase === "loading") && <button type="button" className="btn btn-secondary" disabled={!canStop} onClick={() => stop("Cancel")}>{t("Cancel")}</button>}
           {(phase === "ready" || phase === "unloaded" || phase === "busy" || (phase === "failed" && worker?.state === "running")) && <button type="button" className="btn btn-secondary" disabled={!canStop} onClick={() => stop("Stop")}>{t("Stop")}</button>}
-          {repair && (phase === "setup" || phase === "setup_failed") && <button type="button" className="btn btn-secondary" disabled={locked || repair.setupBusy} onClick={() => void repair.repair()}>{t("Repair Parakeet")}</button>}
+          {repair && (phase === "setup" || phase === "setup_failed") && <button type="button" className="btn btn-secondary" disabled={locked || repair.setupBusy} onClick={() => void repair.repair()}>{repairActionLabel}</button>}
           {repair && repairActive && <button type="button" className="btn btn-secondary" disabled={locked} onClick={() => void repair.cancel()}>{t("Cancel")}</button>}
           {ttsNeedsSetup && <a className="btn btn-secondary" href="#/setup/reconfigure">{t("Run setup again")}</a>}
         </div>
@@ -273,7 +281,7 @@ export function VoiceWorkers({
       {actionsNeedSave && <p className="hint">{t("Save settings to apply your changes before starting or testing.")}</p>}
       <SetupFailureReport job={repairJob} />
       {hasDetails && <VoiceWorkerDetails worker={worker} module={module} lastRequest={lastRequest} error={errorMessage} output={output}>
-        {repair && !moduleBlocked && !repairActive && <button type="button" className="btn btn-secondary btn-sm" disabled={locked || repair.setupBusy} onClick={() => void repair.repair()}>{t("Repair Parakeet")}</button>}
+        {repair && !moduleBlocked && !repairActive && <button type="button" className="btn btn-secondary btn-sm" disabled={locked || repair.setupBusy} onClick={() => void repair.repair()}>{repairActionLabel}</button>}
         {phase === "ready" && <button type="button" className="btn btn-secondary btn-sm" disabled={!canRun} onClick={() => void run("unload", () => api.voiceWorkerModel(role, false), "Unload model")}>{t("Unload model")}</button>}
       </VoiceWorkerDetails>}
     </div>

@@ -24,8 +24,13 @@ type setupFailureReport struct {
 }
 
 func (s *Server) configureSetupManager() {
+	s.setup.onASR = s.applyInstalledASR
 	s.setup.prepareParakeet = s.prepareParakeetRepair
 	s.setup.restoreParakeet = s.restoreParakeetAfterRepair
+	s.setup.prepareSpeechASR = s.prepareSpeechASRRepair
+	s.setup.prepareASRUpgrade = s.prepareASRUpgradeWorker
+	s.setup.restoreSpeechASR = s.restoreSpeechASRAfterRepair
+	s.setup.restoreAnyASR = s.restoreAnyASRAfterRollback
 	s.setup.downloadModel = s.downloadCatalogModelForSetup
 	s.setup.reportVersion = s.version
 	s.setup.reportSecrets = func() []string {

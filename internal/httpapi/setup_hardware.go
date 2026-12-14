@@ -11,9 +11,14 @@ import (
 
 func setupHardwareSnapshot() map[string]any {
 	snapshot := map[string]any{
-		"platform": runtime.GOOS + "/" + runtime.GOARCH,
-		"nvidia":   false,
-		"cuda":     false,
+		"platform":      runtime.GOOS + "/" + runtime.GOARCH,
+		"nvidia":        false,
+		"cuda":          false,
+		"vulkan_loader": detectVulkanLoader(),
+		"cpu_threads":   runtime.NumCPU(),
+	}
+	if ramMiB := detectSystemRAMMiB(); ramMiB > 0 {
+		snapshot["ram_mib"] = ramMiB
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

@@ -22,14 +22,33 @@ const DefaultServerPort = 8990
 const managedServerStderrBytes = 4096
 const managedServerStopTimeout = 2 * time.Second
 
-// managedServer owns only the parakeet-server process it starts. It never
+// ServerEngineParakeet runs mudler/parakeet.cpp's parakeet-server executable.
+const ServerEngineParakeet = "parakeet"
+
+// ServerEngineSpeech runs nyosegawa/speech.cpp's speech serve command.
+const ServerEngineSpeech = "speech"
+
+// DefaultSpeechVADThreshold and DefaultSpeechVADMinSpeechMS match the
+// empirically validated Silero VAD settings that eliminate silence/motor
+// hallucinations (0/16) without dropping quiet single-word commands.
+const (
+	DefaultSpeechVADThreshold   = 0.25
+	DefaultSpeechVADMinSpeechMS = 100
+)
+
+// managedServer owns only the local ASR server process it starts. It never
 // reaches into an existing server, which keeps external and managed modes
 // distinct and prevents unload from stopping a user-managed service.
 type managedServer struct {
-	path    string
-	model   string
-	port    int
-	threads int
+	engine    string
+	path      string
+	model     string
+	vadModel  string
+	device    string
+	port      int
+	threads   int
+	vadThresh float64
+	vadMinMs  int
 
 	mu      sync.Mutex
 	command *exec.Cmd
@@ -38,16 +57,50 @@ type managedServer struct {
 	tree    *processtree.Handle
 }
 
-func newManagedServer(path, model string, port, threads int) *managedServer {
+type managedServerConfig struct {
+	engine    string
+	path      string
+	model     string
+	vadModel  string
+	device    string
+	port      int
+	threads   int
+	vadThresh float64
+	vadMinMs  int
+}
+
+func newManagedServer(cfg managedServerConfig) *managedServer {
+	port := cfg.port
 	if port == 0 {
 		port = DefaultServerPort
 	}
+	engine := strings.ToLower(strings.TrimSpace(cfg.engine))
+	if engine == "" {
+		engine = ServerEngineParakeet
+	}
+	device := strings.ToLower(strings.TrimSpace(cfg.device))
+	if device == "" {
+		device = "auto"
+	}
+	vadThresh := cfg.vadThresh
+	if vadThresh <= 0 {
+		vadThresh = DefaultSpeechVADThreshold
+	}
+	vadMinMs := cfg.vadMinMs
+	if vadMinMs <= 0 {
+		vadMinMs = DefaultSpeechVADMinSpeechMS
+	}
 	return &managedServer{
-		path:    strings.TrimSpace(path),
-		model:   strings.TrimSpace(model),
-		port:    port,
-		threads: threads,
-		stderr:  newServerTail(managedServerStderrBytes),
+		engine:    engine,
+		path:      strings.TrimSpace(cfg.path),
+		model:     strings.TrimSpace(cfg.model),
+		vadModel:  strings.TrimSpace(cfg.vadModel),
+		device:    device,
+		port:      port,
+		threads:   cfg.threads,
+		vadThresh: vadThresh,
+		vadMinMs:  vadMinMs,
+		stderr:    newServerTail(managedServerStderrBytes),
 	}
 }
 
@@ -64,10 +117,15 @@ func (s *managedServer) Start() error {
 		return nil
 	}
 	if info, err := os.Stat(s.path); err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("parakeet-server is unavailable: %s", s.path)
+		return fmt.Errorf("managed ASR server is unavailable: %s", s.path)
 	}
 	if info, err := os.Stat(s.model); err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("parakeet GGUF model is unavailable: %s", s.model)
+		return fmt.Errorf("managed ASR GGUF model is unavailable: %s", s.model)
+	}
+	if s.vadModel != "" {
+		if info, err := os.Stat(s.vadModel); err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("managed ASR VAD model is unavailable: %s", s.vadModel)
+		}
 	}
 	if s.port < 1 || s.port > 65535 {
 		return fmt.Errorf("managed ASR port %d is invalid", s.port)
@@ -79,14 +137,7 @@ func (s *managedServer) Start() error {
 	// output from an earlier failed launch.
 	s.stderr = newServerTail(managedServerStderrBytes)
 
-	args := []string{
-		"--model", s.model,
-		"--host", "127.0.0.1",
-		"--port", strconv.Itoa(s.port),
-	}
-	if s.threads > 0 {
-		args = append(args, "--threads", strconv.Itoa(s.threads))
-	}
+	args := s.buildArgs()
 	// #nosec G204 -- runner and model paths are explicit local user settings.
 	// Arguments are passed directly, never through a shell.
 	command := exec.Command(s.path, args...)
@@ -95,13 +146,13 @@ func (s *managedServer) Start() error {
 	command.Stderr = s.stderr
 	processtree.Configure(command)
 	if err := command.Start(); err != nil {
-		return fmt.Errorf("start parakeet-server: %w", err)
+		return fmt.Errorf("start managed ASR server: %w", err)
 	}
 	tree, err := processtree.Attach(command)
 	if err != nil {
 		_ = command.Process.Kill()
 		_ = command.Wait()
-		return fmt.Errorf("contain parakeet-server process tree: %w", err)
+		return fmt.Errorf("contain managed ASR server process tree: %w", err)
 	}
 
 	done := make(chan error, 1)
@@ -138,10 +189,43 @@ func (s *managedServer) Stop() error {
 		select {
 		case <-done:
 		case <-time.After(managedServerStopTimeout):
-			stopErr = errors.Join(stopErr, errors.New("parakeet-server did not exit after termination"))
+			stopErr = errors.Join(stopErr, fmt.Errorf("managed %s server did not exit after termination", s.engine))
 		}
 	}
 	return stopErr
+}
+
+func (s *managedServer) buildArgs() []string {
+	if s.engine == ServerEngineSpeech {
+		args := []string{"serve", s.model}
+		if s.vadModel != "" {
+			args = append(args, s.vadModel)
+		}
+		args = append(args,
+			"--host", "127.0.0.1",
+			"--port", strconv.Itoa(s.port),
+			"--device", s.device,
+		)
+		if s.threads > 0 {
+			args = append(args, "--threads", strconv.Itoa(s.threads))
+		}
+		if s.vadModel != "" {
+			args = append(args,
+				"--vad.threshold", strconv.FormatFloat(s.vadThresh, 'f', -1, 64),
+				"--vad.min-speech-duration-ms", strconv.Itoa(s.vadMinMs),
+			)
+		}
+		return args
+	}
+	args := []string{
+		"--model", s.model,
+		"--host", "127.0.0.1",
+		"--port", strconv.Itoa(s.port),
+	}
+	if s.threads > 0 {
+		args = append(args, "--threads", strconv.Itoa(s.threads))
+	}
+	return args
 }
 
 func (s *managedServer) Running() bool {

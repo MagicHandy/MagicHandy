@@ -434,6 +434,15 @@ export function SettingsRoute() {
           settings={s}
           locked={locked}
           dirty={JSON.stringify(s.voice) !== JSON.stringify(saved?.voice) || Boolean(newElevenLabsKey.trim()) || clearElevenLabsKey || Boolean(newOpenAITTSKey.trim()) || clearOpenAITTSKey}
+          upgradeDirty={
+            JSON.stringify(s.voice) !== JSON.stringify(saved?.voice) ||
+            Boolean(newElevenLabsKey.trim()) ||
+            clearElevenLabsKey ||
+            Boolean(newOpenAITTSKey.trim()) ||
+            clearOpenAITTSKey ||
+            JSON.stringify(s.llm) !== JSON.stringify(saved?.llm) ||
+            (s.ui?.locale ?? "") !== (saved?.ui?.locale ?? "")
+          }
           patch={patchVoice}
           newKey={newElevenLabsKey}
           setNewKey={(value) => { setNewElevenLabsKey(value); if (value.trim()) setClearElevenLabsKey(false); }}

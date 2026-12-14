@@ -46,9 +46,13 @@ func (s *Server) handleVoiceTranscription(w http.ResponseWriter, r *http.Request
 		return
 	}
 	settings, _ := s.store.Snapshot()
-	if settings.Voice.ASRProvider == config.VoiceASRProviderParakeet {
+	if settings.Voice.ASRProvider == config.VoiceASRProviderLocal && len(audio) > 24<<20 {
+		writeError(w, http.StatusRequestEntityTooLarge, errors.New("recorded audio exceeds the 24 MiB local speech recognition limit"))
+		return
+	}
+	if settings.Voice.ASRProvider == config.VoiceASRProviderParakeet || settings.Voice.ASRProvider == config.VoiceASRProviderLocal {
 		if format != "wav" || !hasCanonicalASRWAV(audio) {
-			writeError(w, http.StatusBadRequest, errors.New("managed Parakeet requires a WAV recording; refresh the MagicHandy page and record again"))
+			writeError(w, http.StatusBadRequest, errors.New("local speech recognition requires a WAV recording (16 kHz mono); refresh the MagicHandy page and record again"))
 			return
 		}
 	}

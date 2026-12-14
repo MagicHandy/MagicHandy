@@ -28,6 +28,10 @@ func cloneSetupInstallPlan(plan *setupInstallPlanRequest) *setupInstallPlanReque
 		}
 		result.Voice = &item
 	}
+	if plan.ASR != nil {
+		item := *plan.ASR
+		result.ASR = &item
+	}
 	return &result
 }
 

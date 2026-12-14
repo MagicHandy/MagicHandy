@@ -4,7 +4,8 @@
 // chaining. See docs/decisions/0009-react-frontend.md (State Model Rules).
 
 import type { IntifaceTransportSnapshot, VibrationSettings } from "./intiface-types";
-import type { SetupAssessment } from "./setup-assessment-types";
+import type { SetupJob, VoiceASRUpgrade } from "./setup-assessment-types";
+export type { ASRChoice, ASRDevice, LocalASRModel, SetupAssessment, SetupASRModelCatalog, SetupASROption, SetupASRVramBudget, SetupInstallPlan, SetupJob, SetupRequirement, SetupStatus, SetupVoiceMemory, SetupVoiceModule, SetupVoiceOption, VoiceASRBudget, VoiceASRUpgrade, VoiceASRUpgradeAction, VoiceASRUpgradeReason } from "./setup-assessment-types";
 import type { FreestyleSettings, FreestyleStatus } from "./freestyle-types";
 import type { CoyoteTransportSnapshot, EstimSettings } from "./coyote-types";
 export type { CoyoteStatus, CoyoteTransportSnapshot, DeviceId, DeviceKind, DeviceOptionsPatch, DeviceOutput, EstimSettings, HandyInstanceId } from "./coyote-types";
@@ -951,12 +952,16 @@ export interface VoiceSettings {
   parakeet_model_path?: string;
   parakeet_port?: number;
   parakeet_source: string;
+  asr_local_model?: string;
+  asr_device?: "auto" | "gpu" | "cpu" | string;
+  asr_language?: string;
   asr_base_url?: string;
   asr_model?: string;
   input_mode: "hands_free" | "hold" | string;
   input_sensitivity: number;
   input_silence_ms: number;
   input_noise_suppression: boolean;
+  input_audio_processing?: "auto" | "browser" | "raw" | string;
   // Read side only: the stored ElevenLabs key is never returned, just a flag.
   elevenlabs_key_set?: boolean;
   // Read side only: compatible endpoint keys are never returned.
@@ -998,12 +1003,16 @@ export interface VoiceSettingsUpdate {
   parakeet_model_path: string;
   parakeet_port: number;
   parakeet_source: string;
+  asr_local_model?: string;
+  asr_device?: string;
+  asr_language?: string;
   asr_base_url: string;
   asr_model: string;
   input_mode: "hands_free" | "hold" | string;
   input_sensitivity: number;
   input_silence_ms: number;
   input_noise_suppression: boolean;
+  input_audio_processing?: string;
   elevenlabs_api_key?: string;
   clear_elevenlabs_key: boolean;
   openai_tts_api_key?: string;
@@ -1044,6 +1053,15 @@ export interface VoiceState {
   modules?: Record<string, VoiceModuleStatus>;
 }
 
+export interface VoiceSubmoduleStatus {
+  state: "ready" | "incomplete" | "missing" | string;
+  installed: boolean;
+  partial_bytes?: number;
+  resumable_partial?: boolean;
+  download_bytes?: number;
+  message: string;
+}
+
 export interface VoiceModuleStatus {
   state: "ready" | "incomplete" | "missing" | string;
   installed: boolean;
@@ -1056,6 +1074,8 @@ export interface VoiceModuleStatus {
   runtime_backend?: "cpu" | "cuda" | "custom" | string;
   message: string;
   update?: VoiceModuleUpdate;
+  upgrade?: VoiceASRUpgrade;
+  models?: Record<string, VoiceSubmoduleStatus>;
 }
 
 export interface VoiceModuleUpdate {
@@ -1110,6 +1130,9 @@ export interface OptionHints {
   prompt_sets?: string[];
   tts_providers?: string[];
   asr_providers?: string[];
+  asr_local_models?: string[];
+  asr_devices?: string[];
+  voice_input_processing?: string[];
   parakeet_sources?: string[];
   tts_devices?: string[];
   tts_tone_presets?: string[];
@@ -1175,93 +1198,6 @@ export interface ManagedLLMDuplicateSnapshot {
   managed: boolean;
   runner_name?: string;
   processes: ManagedLLMDuplicateProcess[];
-}
-
-export interface SetupJob {
-  retry_available?: boolean;
-  id: string;
-  kind: "llama_runtime" | "parakeet" | "voice_module" | string;
-  module: string;
-  device: string;
-  status: "queued" | "running" | "complete" | "failed" | "cancelled" | string;
-  message: string;
-  output?: string;
-  output_truncated?: boolean;
-  steps?: Array<{
-    id: string;
-    label: string;
-    status: "queued" | "running" | "complete" | "failed" | "cancelled" | string;
-    message?: string;
-  }>;
-  completed_steps?: number;
-  total_steps?: number;
-  bytes_completed?: number;
-  bytes_total?: number;
-  started_at: string;
-  updated_at: string;
-}
-
-export interface SetupInstallPlan {
-  llama?: { backend: "auto" | "cpu" | "cuda" };
-  model?: { catalog_id: string };
-  voice?: { module: string; device: "cpu" | "cuda"; auto_launch: boolean; reference?: { wav: string; transcript: string } };
-  parakeet: boolean;
-  enable_voice?: boolean;
-}
-
-export interface SetupVoiceModule {
-  id: "faster-qwen3-tts" | "chatterbox" | string;
-  name: string;
-  provider: string;
-  summary: string;
-  license: string;
-  model: string;
-  model_license: string;
-  python_version: string;
-  disk_estimate: string;
-  supported_devices: string[];
-  recommended_for_nvidia: boolean;
-  ready_after_install?: boolean;
-  reference_requirement: string;
-  source_url: string;
-  source_revision: string;
-  port: number;
-}
-
-export interface SetupStatus {
-  required: boolean;
-  data_dir: string;
-  hardware: {
-    platform: string;
-    nvidia: boolean;
-    cuda: boolean;
-    gpu_name?: string;
-    vram_mib?: string;
-  };
-  voice_modules: SetupVoiceModule[];
-  llama_runtime: {
-    name: string;
-    summary: string;
-    license: string;
-    source_version: string;
-    disk_estimate: string;
-    build_dependencies: string[];
-    backends: Array<"auto" | "cpu" | "cuda">;
-  };
-  parakeet: {
-    name: string;
-    summary: string;
-    runner_license: string;
-    model_license: string;
-    download_size: string;
-    runner_version: string;
-    model: string;
-    preselected: boolean;
-  };
-  installation?: SetupJob;
-  assessment?: SetupAssessment;
-  scripts_present: boolean;
-  helpers: { llama: boolean; parakeet: boolean; voice: boolean };
 }
 
 

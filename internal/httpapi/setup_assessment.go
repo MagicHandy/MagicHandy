@@ -23,7 +23,6 @@ const (
 	setupCPURuntimeBytes     = 64 << 20
 	setupChatterboxBytes     = 6 << 30
 	setupQwenBytes           = 8 << 30
-	setupParakeetBytes       = 800 << 20
 	setupModelDownloadMargin = 512 << 20
 )
 
@@ -42,23 +41,31 @@ type setupRequirement struct {
 // setupAssessment is what Easy Setup shows and installs: a verdict for chat,
 // voice output and voice input, and the choices it made for this machine.
 type setupAssessment struct {
-	FreeDiskBytes  uint64             `json:"free_disk_bytes"`
-	Chat           setupRequirement   `json:"chat"`
-	VoiceOutput    setupRequirement   `json:"voice_output"`
-	VoiceInput     setupRequirement   `json:"voice_input"`
-	ModelID        string             `json:"model_id,omitempty"`
-	ModelInstalled string             `json:"model_installed_id,omitempty"`
-	ModelName      string             `json:"model_name,omitempty"`
-	RuntimeBackend string             `json:"runtime_backend"`
-	VoiceModule    string             `json:"voice_module"`
-	VoiceDevice    string             `json:"voice_device"`
-	VoiceOptions   []setupVoiceOption `json:"voice_options"`
+	FreeDiskBytes  uint64              `json:"free_disk_bytes"`
+	Chat           setupRequirement    `json:"chat"`
+	VoiceOutput    setupRequirement    `json:"voice_output"`
+	VoiceInput     setupRequirement    `json:"voice_input"`
+	ModelID        string              `json:"model_id,omitempty"`
+	ModelInstalled string              `json:"model_installed_id,omitempty"`
+	ModelName      string              `json:"model_name,omitempty"`
+	RuntimeBackend string              `json:"runtime_backend"`
+	VoiceModule    string              `json:"voice_module"`
+	VoiceDevice    string              `json:"voice_device"`
+	VoiceOptions   []setupVoiceOption  `json:"voice_options"`
+	ASRModel       string              `json:"asr_model"`
+	ASRDevice      string              `json:"asr_device"`
+	ASROptions     []setupASROption    `json:"asr_options"`
+	ASRVramBudget  *setupASRVramBudget `json:"asr_vram_budget,omitempty"`
 }
 
 // assessSetup judges this machine for Easy Setup. Local chat needs an NVIDIA
 // GPU that holds a curated model: CPU inference is too slow for chat, so a
 // machine without one is told so rather than offered a CPU model.
 func (s *Server) assessSetup(ctx context.Context, hardware map[string]any, helpers map[string]bool, dataDir string, parakeetInstalled bool) setupAssessment {
+	return s.assessSetupWithOverrides(ctx, hardware, helpers, dataDir, parakeetInstalled, setupAssessmentOverrides{})
+}
+
+func (s *Server) assessSetupWithOverrides(ctx context.Context, hardware map[string]any, helpers map[string]bool, dataDir string, _ bool, overrides setupAssessmentOverrides) setupAssessment {
 	nvidia, _ := hardware["nvidia"].(bool)
 	vram := 0
 	if text, ok := hardware["vram_mib"].(string); ok {
@@ -81,13 +88,28 @@ func (s *Server) assessSetup(ctx context.Context, hardware map[string]any, helpe
 	}
 	assessment.VoiceModule, assessment.VoiceDevice = preferred.Module, preferred.Device
 	assessment.VoiceOutput = preferred.Requirement
-	switch {
-	case !windows || !helpers["parakeet"]:
-		assessment.VoiceInput = setupRequirement{Status: setupRequirementUnmet, Reason: "unavailable"}
-	case parakeetInstalled:
-		assessment.VoiceInput = setupRequirement{Status: setupRequirementMet, Reason: "installed"}
-	default:
-		assessment.VoiceInput = setupRequirement{Status: setupRequirementMet, Reason: "cpu", Bytes: setupParakeetBytes}
+	settings, _ := s.store.Snapshot()
+	vulkanAvailable := true
+	if flag, ok := hardware["vulkan_loader"].(bool); ok {
+		vulkanAvailable = flag
+	}
+	asrAvailable := windows && vulkanAvailable && (helpers["asr"] || helpers["parakeet"])
+	var budget setupASRVramBudget
+	assessment.ASRModel, assessment.ASRDevice, assessment.ASROptions, assessment.VoiceInput, budget = assessSetupASR(
+		assessment.Chat,
+		preferred,
+		hardware,
+		asrAvailable,
+		nvidia,
+		vram,
+		setupLocaleFromSettings(settings),
+		settings.Voice.ASRLocalModel,
+		settings.Voice.ASRLanguage,
+		overrides,
+		dataDir,
+	)
+	if nvidia && vram > 0 {
+		assessment.ASRVramBudget = &budget
 	}
 	return assessment
 }

@@ -23,16 +23,26 @@ import (
 )
 
 const (
-	providerName    = "parakeet-openai-asr"
-	providerVersion = "1.0.0"
+	providerName       = "parakeet-openai-asr"
+	speechProviderName = "speech-local-asr"
+	providerVersion    = "1.1.0"
 
 	requestTimeout       = 60 * time.Second
-	loadTimeout          = 30 * time.Second
+	parakeetLoadTimeout  = 30 * time.Second
+	speechLoadTimeout    = 90 * time.Second
 	managedProbeInterval = 100 * time.Millisecond
 	queueCapacity        = 8
 	maxAudioBytes        = 32 << 20 // refuse absurd uploads before they hit the server
 	maxTranscriptBytes   = 1 << 20
 )
+
+var errASRModelLimit = errors.New("ASR server stopped at model output limit")
+
+type asrInvalidRequestError struct {
+	message string
+}
+
+func (e *asrInvalidRequestError) Error() string { return e.message }
 
 // Options configure one worker session. Exactly one server mode is used:
 // external (BaseURL points at an existing OpenAI-compatible server) or managed
@@ -45,16 +55,27 @@ type Options struct {
 	Model      string
 	HTTPClient *http.Client
 
-	// ServerPath is the parakeet-server executable for managed mode.
+	// ServerEngine selects the managed server CLI dialect: "parakeet" (default)
+	// or "speech" (nyosegawa/speech.cpp).
+	ServerEngine string
+	// ServerPath is the managed ASR runner executable.
 	ServerPath string
-	// ServerModel is the local GGUF file loaded by a managed server. Downloads
-	// stay an explicit installer action; a worker never fetches an alias.
+	// ServerModel is the local GGUF model file loaded by a managed server.
+	// Downloads stay an explicit installer action; a worker never fetches an alias.
 	ServerModel string
+	// ServerVADModel is an optional Silero VAD GGUF for speech.cpp server-side
+	// speech detection (eliminates silence/motor hallucinations).
+	ServerVADModel string
+	// ServerDevice selects the speech.cpp compute device ("auto", "gpu", "cpu").
+	ServerDevice string
 	// ServerPort is the managed server's loopback port. Zero uses
 	// DefaultServerPort.
 	ServerPort int
 	// ServerThreads is optional. Zero preserves the runner default.
 	ServerThreads int
+	// Language is an optional ISO language hint sent as a multipart form field
+	// (e.g. "en", "es", "pt", "ja", "zh"). Empty or "auto" omits the field.
+	Language string
 }
 
 // Run speaks the worker protocol over reader/writer until EOF or shutdown.
@@ -67,7 +88,15 @@ func Run(reader io.Reader, writer io.Writer, options Options) error {
 
 	var runner *managedServer
 	if usesManagedServer(options) {
-		runner = newManagedServer(options.ServerPath, options.ServerModel, options.ServerPort, options.ServerThreads)
+		runner = newManagedServer(managedServerConfig{
+			engine:   options.ServerEngine,
+			path:     options.ServerPath,
+			model:    options.ServerModel,
+			vadModel: options.ServerVADModel,
+			device:   options.ServerDevice,
+			port:     options.ServerPort,
+			threads:  options.ServerThreads,
+		})
 		options.BaseURL = runner.BaseURL()
 	}
 
@@ -161,11 +190,25 @@ func (s *session) handleHello(request protocol.Request) {
 		Type:            protocol.ResponseHello,
 		RequestID:       request.ID,
 		ProtocolVersion: protocol.Version,
-		Provider:        providerName,
+		Provider:        s.providerIdentity(),
 		ProviderVersion: providerVersion,
 		Role:            protocol.RoleASR,
 		Capabilities:    []string{"cancel", "load", "unload"},
 	})
+}
+
+func (s *session) providerIdentity() string {
+	if s.runner != nil && s.runner.engine == ServerEngineSpeech {
+		return speechProviderName
+	}
+	return providerName
+}
+
+func (s *session) serverLoadTimeout() time.Duration {
+	if s.runner != nil && s.runner.engine == ServerEngineSpeech {
+		return speechLoadTimeout
+	}
+	return parakeetLoadTimeout
 }
 
 // handleLoad checks the transcription server is reachable so "server not
@@ -204,7 +247,7 @@ func (s *session) handleLoad(request protocol.Request) {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), loadTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), s.serverLoadTimeout())
 	defer cancel()
 	if err := s.waitForServer(ctx); err != nil {
 		if s.runner != nil {
@@ -371,6 +414,19 @@ func (s *session) transcribe(ctx context.Context, request protocol.Request) {
 			s.send(protocol.Response{Type: protocol.ResponseCanceled, RequestID: request.ID})
 			return
 		}
+		if errors.Is(err, errASRModelLimit) {
+			s.send(protocol.Response{
+				Type:      protocol.ResponseTranscript,
+				RequestID: request.ID,
+				Rejected:  protocol.RejectedLowConfidence,
+			})
+			return
+		}
+		var invalidErr *asrInvalidRequestError
+		if errors.As(err, &invalidErr) {
+			s.sendError(request.ID, protocol.ErrorCodeInvalidRequest, invalidErr.Error(), false)
+			return
+		}
 		s.sendError(request.ID, protocol.ErrorCodeInternal, err.Error(), true)
 		return
 	}
@@ -404,7 +460,14 @@ func (s *session) transcribe(ctx context.Context, request protocol.Request) {
 // callServer streams the staged file between small multipart headers. It never
 // duplicates the capture in a second in-memory multipart buffer.
 func (s *session) callServer(ctx context.Context, audio io.Reader, size int64, format string) (string, error) {
-	body, contentType, contentLength, err := multipartAudio(audio, size, format, s.options.Model)
+	fields := multipartFields{model: s.options.Model}
+	if lang := strings.ToLower(strings.TrimSpace(s.options.Language)); lang != "" && lang != "auto" {
+		fields.language = lang
+	}
+	if s.runner != nil && s.runner.engine == ServerEngineSpeech && s.runner.vadModel != "" {
+		fields.chunkingStrategy = "auto"
+	}
+	body, contentType, contentLength, err := multipartAudioWithFields(audio, size, format, fields)
 	if err != nil {
 		return "", err
 	}
@@ -423,7 +486,18 @@ func (s *session) callServer(ctx context.Context, audio io.Reader, size int64, f
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		detail, _ := io.ReadAll(io.LimitReader(response.Body, 512))
-		return "", fmt.Errorf("ASR server returned status %d: %s", response.StatusCode, detail)
+		msg := extractASRErrorMessage(response.StatusCode, detail)
+		if response.StatusCode == http.StatusBadRequest ||
+			response.StatusCode == http.StatusRequestEntityTooLarge ||
+			response.StatusCode == http.StatusUnprocessableEntity {
+			return "", &asrInvalidRequestError{message: msg}
+		}
+		return "", errors.New(msg)
+	}
+	if s.runner != nil && s.runner.engine == ServerEngineSpeech {
+		if strings.EqualFold(strings.TrimSpace(response.Header.Get("X-Speech-Stop")), "model_limit") {
+			return "", errASRModelLimit
+		}
 	}
 
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxTranscriptBytes+1))
@@ -440,6 +514,28 @@ func (s *session) callServer(ctx context.Context, audio io.Reader, size int64, f
 		return "", fmt.Errorf("decode transcription response: %w", err)
 	}
 	return payload.Text, nil
+}
+
+func extractASRErrorMessage(statusCode int, body []byte) string {
+	var structured struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(body, &structured); err == nil {
+		if msg := strings.TrimSpace(structured.Error.Message); msg != "" {
+			return fmt.Sprintf("ASR server returned status %d: %s", statusCode, msg)
+		}
+		if msg := strings.TrimSpace(structured.Message); msg != "" {
+			return fmt.Sprintf("ASR server returned status %d: %s", statusCode, msg)
+		}
+	}
+	cleaned := strings.TrimSpace(string(body))
+	if len(cleaned) > 200 {
+		cleaned = cleaned[:200] + "..."
+	}
+	return fmt.Sprintf("ASR server returned status %d: %s", statusCode, cleaned)
 }
 
 func (s *session) markCanceled(id string) { s.jobs.Cancel(id) }
@@ -518,20 +614,36 @@ func validateOptions(options Options) error {
 		return fmt.Errorf("choose either -base-url or -server-path with -server-model, not both")
 	}
 	if managed {
-		if strings.TrimSpace(options.ServerPath) == "" {
-			return fmt.Errorf("managed ASR requires -server-path for parakeet-server")
-		}
-		if strings.TrimSpace(options.ServerModel) == "" {
-			return fmt.Errorf("managed ASR requires -server-model pointing at a local GGUF file")
-		}
-		if options.ServerThreads < 0 || options.ServerThreads > 256 {
-			return fmt.Errorf("-server-threads must be between 0 and 256")
-		}
-		if options.ServerPort < 0 || options.ServerPort > 65535 {
-			return fmt.Errorf("-server-port must be between 1 and 65535")
-		}
-		return nil
+		return validateManagedServerOptions(options)
 	}
+	return validateExternalServerOptions(options)
+}
+
+func validateManagedServerOptions(options Options) error {
+	engine := strings.ToLower(strings.TrimSpace(options.ServerEngine))
+	if engine != "" && engine != ServerEngineParakeet && engine != ServerEngineSpeech {
+		return fmt.Errorf("unknown -server-engine %q; expected %q or %q", engine, ServerEngineParakeet, ServerEngineSpeech)
+	}
+	device := strings.ToLower(strings.TrimSpace(options.ServerDevice))
+	if device != "" && device != "auto" && device != "gpu" && device != "cpu" {
+		return fmt.Errorf("unknown -server-device %q; expected auto, gpu, or cpu", device)
+	}
+	if strings.TrimSpace(options.ServerPath) == "" {
+		return fmt.Errorf("managed ASR requires -server-path for the ASR runner")
+	}
+	if strings.TrimSpace(options.ServerModel) == "" {
+		return fmt.Errorf("managed ASR requires -server-model pointing at a local GGUF file")
+	}
+	if options.ServerThreads < 0 || options.ServerThreads > 256 {
+		return fmt.Errorf("-server-threads must be between 0 and 256")
+	}
+	if options.ServerPort < 0 || options.ServerPort > 65535 {
+		return fmt.Errorf("-server-port must be between 1 and 65535")
+	}
+	return nil
+}
+
+func validateExternalServerOptions(options Options) error {
 	if strings.TrimSpace(options.BaseURL) == "" {
 		return fmt.Errorf("no ASR server configured; pass -base-url or -server-path with -server-model")
 	}

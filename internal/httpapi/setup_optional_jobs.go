@@ -25,6 +25,7 @@ type setupInstallPlanRequest struct {
 	Llama    *setupLlamaInstallRequest  `json:"llama,omitempty"`
 	Model    *setupModelDownloadRequest `json:"model,omitempty"`
 	Voice    *setupVoiceInstallRequest  `json:"voice,omitempty"`
+	ASR      *setupASRInstallRequest    `json:"asr,omitempty"`
 	Parakeet bool                       `json:"parakeet"`
 	// EnableVoice turns installed voice features on when they need no
 	// further setup. It never enables anything that was not installed.
@@ -91,13 +92,10 @@ func (m *setupManager) StartLlamaInstall(request setupLlamaInstallRequest) (setu
 	if err != nil {
 		return setupJob{}, err
 	}
-	ctx, job, err := m.reserveJob("llama_runtime", "llama.cpp", backend, "Managed llama.cpp installation queued.")
-	if err != nil {
-		return setupJob{}, err
-	}
-	m.wg.Add(1)
-	go m.runLlamaInstall(ctx, job.ID, backend)
-	return job, nil
+	return m.startJob("llama_runtime", "llama.cpp", backend, "Managed llama.cpp installation queued.", func(ctx context.Context, id string) {
+		err := m.installLlama(ctx, id, backend)
+		m.finishJob(ctx, id, err, "Managed llama.cpp")
+	})
 }
 
 func (m *setupManager) validateLlamaInstall(request setupLlamaInstallRequest) (string, error) {
@@ -115,12 +113,6 @@ func (m *setupManager) validateLlamaInstall(request setupLlamaInstallRequest) (s
 		return "", errors.New("the CUDA backend requires a detected NVIDIA GPU; choose CPU instead")
 	}
 	return request.Backend, nil
-}
-
-func (m *setupManager) runLlamaInstall(ctx context.Context, id, backend string) {
-	defer m.wg.Done()
-	err := m.installLlama(ctx, id, backend)
-	m.finishJob(ctx, id, err, "Managed llama.cpp")
 }
 
 func (m *setupManager) installLlama(ctx context.Context, id, backend string) error {
@@ -161,22 +153,15 @@ func (m *setupManager) StartParakeetInstall() (setupJob, error) {
 	if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
 		return setupJob{}, errors.New("managed Parakeet installation is currently supported on Windows/amd64 only")
 	}
-	ctx, job, err := m.reserveJob("parakeet", "parakeet", "cpu", "Parakeet installation queued.")
-	if err != nil {
-		return setupJob{}, err
-	}
-	m.wg.Add(1)
-	go m.runParakeetInstall(ctx, job.ID)
-	return job, nil
+	// Standalone Settings repair installs assets without overwriting an unsaved
+	// or different saved ASR provider.
+	return m.startJob("parakeet", "parakeet", "cpu", "Parakeet installation queued.", func(ctx context.Context, id string) {
+		err := m.installParakeet(ctx, id, false, false)
+		m.finishJob(ctx, id, err, "Parakeet")
+	})
 }
 
-func (m *setupManager) runParakeetInstall(ctx context.Context, id string) {
-	defer m.wg.Done()
-	err := m.installParakeet(ctx, id, false)
-	m.finishJob(ctx, id, err, "Parakeet")
-}
-
-func (m *setupManager) installParakeet(ctx context.Context, id string, enable bool) error {
+func (m *setupManager) installParakeet(ctx context.Context, id string, enable, activate bool) error {
 	m.updateJob(id, setupJobRunning, "Checking Parakeet storage and worker state.", "")
 	if m.preflightParakeet == nil {
 		return errors.New("managed Parakeet preflight is unavailable")
@@ -203,6 +188,7 @@ func (m *setupManager) installParakeet(ctx context.Context, id string, enable bo
 	}
 	result := parakeetInstallPaths(m.dataDir)
 	result.Enable = enable
+	result.Activate = activate
 	if m.runParakeetInstaller == nil {
 		return errors.New("managed Parakeet installer is unavailable")
 	}
@@ -288,6 +274,27 @@ func (m *setupManager) StartInstallPlan(request setupInstallPlanRequest) (setupJ
 			run:  func(ctx context.Context, id string) error { return m.installVoice(ctx, id, module, normalized) },
 		})
 	}
+	if request.ASR != nil && request.Parakeet {
+		return setupJob{}, errors.New("choose either local speech recognition or legacy Parakeet, not both")
+	}
+	if request.ASR != nil {
+		spec, normalized, err := m.validateASRInstall(*request.ASR)
+		if err != nil {
+			return setupJob{}, err
+		}
+		normalized.enable = request.EnableVoice
+		normalized.activate = true
+		tasks = append(tasks, setupPlanTask{
+			step: setupJobStep{
+				ID:     "speech_asr",
+				Label:  spec.Name + " speech input",
+				Status: setupJobQueued,
+				Model:  spec.ID,
+				Device: normalized.Device,
+			},
+			run: func(ctx context.Context, id string) error { return m.installSpeechASR(ctx, id, spec, normalized) },
+		})
+	}
 	if request.Parakeet {
 		if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
 			return setupJob{}, errors.New("managed Parakeet installation is currently supported on Windows/amd64 only")
@@ -295,29 +302,70 @@ func (m *setupManager) StartInstallPlan(request setupInstallPlanRequest) (setupJ
 		enable := request.EnableVoice
 		tasks = append(tasks, setupPlanTask{
 			step: setupJobStep{ID: "parakeet", Label: "Parakeet speech input", Status: setupJobQueued},
-			run:  func(ctx context.Context, id string) error { return m.installParakeet(ctx, id, enable) },
+			run:  func(ctx context.Context, id string) error { return m.installParakeet(ctx, id, enable, true) },
 		})
 	}
 	if len(tasks) == 0 {
 		return setupJob{}, errors.New("select at least one component to install")
 	}
 
-	ctx, job, err := m.reserveJob("install_plan", "selected_components", "", "Selected component installation queued.")
-	if err != nil {
-		return setupJob{}, err
-	}
 	steps := make([]setupJobStep, len(tasks))
 	for index, task := range tasks {
 		steps[index] = task.step
 	}
-	job = m.setJobSteps(job.ID, steps)
+	job, err := m.startPlanJob(steps, cloneSetupInstallPlan(&request), func(ctx context.Context, id string) {
+		m.runInstallPlan(ctx, id, tasks)
+	})
+	if err != nil {
+		return setupJob{}, err
+	}
+	return job, nil
+}
+
+func (m *setupManager) startPlanJob(
+	steps []setupJobStep,
+	retryPlan *setupInstallPlanRequest,
+	run func(ctx context.Context, id string),
+) (setupJob, error) {
+	id, err := newSetupJobID()
+	if err != nil {
+		return setupJob{}, err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
 	m.mu.Lock()
-	m.job.retryPlan = cloneSetupInstallPlan(&request)
-	m.job.RetryAvailable = true
-	job = cloneSetupJob(m.job.setupJob)
-	m.mu.Unlock()
+	if m.closed {
+		m.mu.Unlock()
+		return setupJob{}, errors.New("setup manager is closed")
+	}
+	if m.job != nil && (m.job.Status == setupJobQueued || m.job.Status == setupJobRunning) {
+		m.mu.Unlock()
+		return setupJob{}, errors.New("another setup installation is already running")
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.job = &setupJobState{
+		setupJob: setupJob{
+			ID:             id,
+			Kind:           "install_plan",
+			Module:         "selected_components",
+			Status:         setupJobQueued,
+			Message:        "Selected component installation queued.",
+			Steps:          append([]setupJobStep(nil), steps...),
+			TotalSteps:     len(steps),
+			RetryAvailable: true,
+			retryPlan:      retryPlan,
+			StartedAt:      now,
+			UpdatedAt:      now,
+		},
+		cancel: cancel,
+	}
+	job := cloneSetupJob(m.job.setupJob)
 	m.wg.Add(1)
-	go m.runInstallPlan(ctx, job.ID, tasks)
+	m.mu.Unlock()
+
+	go func() {
+		defer m.wg.Done()
+		run(ctx, job.ID)
+	}()
 	return job, nil
 }
 
@@ -336,7 +384,6 @@ func (m *setupManager) modelDownloadTask(request setupModelDownloadRequest) (set
 }
 
 func (m *setupManager) runInstallPlan(ctx context.Context, id string, tasks []setupPlanTask) {
-	defer m.wg.Done()
 	m.updateJob(id, setupJobRunning, "Installing selected components.", "")
 	for index, task := range tasks {
 		if err := ctx.Err(); err != nil {
@@ -352,11 +399,21 @@ func (m *setupManager) runInstallPlan(ctx context.Context, id string, tasks []se
 				m.finishJob(ctx, id, err, "Selected components")
 				return
 			}
-			m.updateJobStep(id, task.step.ID, setupJobFailed, err.Error())
+			safeErr := m.setupReportRedactor()(err.Error())
+			m.updateJobStep(id, task.step.ID, setupJobFailed, safeErr)
 			m.finishJob(ctx, id, err, task.step.Label)
 			return
 		}
+		if err := ctx.Err(); err != nil {
+			m.cancelPlanSteps(id, tasks[index:])
+			m.finishJob(ctx, id, err, "Selected components")
+			return
+		}
 		m.updateJobStep(id, task.step.ID, setupJobComplete, "Installed")
+	}
+	if err := ctx.Err(); err != nil {
+		m.finishJob(ctx, id, err, "Selected components")
+		return
 	}
 	m.updateJob(id, setupJobComplete, "Selected components installed and verified.", "")
 }
@@ -450,6 +507,10 @@ func (s *Server) handleSetupInstallPlan(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) applyInstalledParakeet(ctx context.Context, result setupParakeetInstallResult) error {
+	if !result.Activate && !result.Enable {
+		s.reconcileVoiceRuntime()
+		return nil
+	}
 	_, _, saveErr, runtimeErr := s.updateSettingsAndRuntime(ctx, func(current config.Settings) (config.Settings, error) {
 		current.Voice.ASRProvider = config.VoiceASRProviderParakeet
 		current.Voice.ParakeetSource = config.ParakeetSourceApp
@@ -473,6 +534,21 @@ func (s *Server) prepareParakeetRepair(ctx context.Context) (bool, error) {
 		settings.Voice.ParakeetSource != config.ParakeetSourceApp {
 		return false, nil
 	}
+	return s.stopActiveASRWorker(ctx)
+}
+
+func (s *Server) prepareSpeechASRRepair(ctx context.Context) (bool, error) {
+	if s.voice == nil {
+		return false, nil
+	}
+	settings, _ := s.store.Snapshot()
+	if settings.Voice.ASRProvider != config.VoiceASRProviderLocal {
+		return false, nil
+	}
+	return s.stopActiveASRWorker(ctx)
+}
+
+func (s *Server) stopActiveASRWorker(ctx context.Context) (bool, error) {
 	worker := s.voice.Worker(voice.RoleASR)
 	state := worker.Status().State
 	if state != voice.StateRunning && state != voice.StateStarting {
@@ -484,6 +560,43 @@ func (s *Server) prepareParakeetRepair(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+func (s *Server) prepareASRUpgradeWorker(ctx context.Context, previous *asrUpgradeSelection) (bool, error) {
+	if s.voice == nil {
+		return false, nil
+	}
+	current, _ := s.store.Snapshot()
+	if previous != nil && !previous.matches(current.Voice) {
+		return false, errASRSelectionChanged
+	}
+	return s.stopActiveASRWorker(ctx)
+}
+
+func (s *Server) restoreAnyASRAfterRollback(ctx context.Context) error {
+	if s.voice == nil {
+		return nil
+	}
+	settings, _ := s.store.Snapshot()
+	if !settings.Voice.Enabled || settings.Voice.ASRProvider == config.VoiceProviderNone {
+		return nil
+	}
+	loadCtx, cancel := context.WithTimeout(ctx, voiceModelLoadTimeout)
+	defer cancel()
+	return ensureVoiceWorkerReady(loadCtx, s.voice.Worker(voice.RoleASR))
+}
+
+func (s *Server) restoreSpeechASRAfterRepair(ctx context.Context) error {
+	if s.voice == nil {
+		return nil
+	}
+	settings, _ := s.store.Snapshot()
+	if !settings.Voice.Enabled || settings.Voice.ASRProvider != config.VoiceASRProviderLocal {
+		return nil
+	}
+	loadCtx, cancel := context.WithTimeout(ctx, voiceModelLoadTimeout)
+	defer cancel()
+	return ensureVoiceWorkerReady(loadCtx, s.voice.Worker(voice.RoleASR))
 }
 
 func (s *Server) restoreParakeetAfterRepair(ctx context.Context) error {
