@@ -115,7 +115,8 @@ class FrameSpectrum {
 }
 
 export async function verifySilero(bytes: ArrayBuffer) {
-  const sha = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  // Hash a view: some runtimes accept a bare ArrayBuffer only from their own realm.
+  const sha = new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes)));
   if (Array.from(sha, b => b.toString(16).padStart(2, "0")).join("") !== digest) {
     throw new Error("Unexpected voice detector model");
   }

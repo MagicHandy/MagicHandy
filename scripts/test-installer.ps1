@@ -1741,6 +1741,8 @@ if ($Device -ne 'cuda' -or -not $ApplyInstallerChoices -or -not $Yes -or -not $A
     $runtimeWeb = Join-Path $runtimeRepo 'web'
     New-Item -ItemType Directory -Force -Path $runtimeWeb | Out-Null
     Copy-Item -LiteralPath (Join-Path $Repo 'web\assets.go') -Destination $runtimeWeb
+    # assets.go also embeds the pinned speech detector model kept beside dist.
+    Copy-Item -LiteralPath (Join-Path $Repo 'web\assets') -Destination $runtimeWeb -Recurse
     Copy-Item -LiteralPath (Join-Path $Repo 'web\dist') -Destination $runtimeWeb -Recurse
     $runtimeExe = Join-Path $runtimeRepo 'magichandy.exe'
     $go = Resolve-MagicHandyExecutable -Name 'go'

@@ -4,11 +4,11 @@
 
 On Go 1.26.12, with `CGO_ENABLED=0`, `-buildvcs=false -trimpath` and
 `-ldflags "-s -w"`, this branch builds a 27,046,912-byte Windows amd64
-executable, 10,480,949 bytes at gzip level 9. That is 709,120 bytes above
+executable, 10,481,058 bytes at gzip level 9. That is 709,120 bytes above
 the v1.1.0 release build on the same toolchain, including the
 643,854-byte speech model. The [review fixes](autopilot-follow-up-2026-12-13.md#continuation-after-an-independent-review)
-add 2,152 bytes of shipped JavaScript (2,880,176 in all) and 831 bytes
-gzipped per file (873,174), measured against the same sources without them. The detector chunk is now 4,571 bytes. No
+add 2,168 bytes of shipped JavaScript (2,880,192 in all) and 864 bytes
+gzipped per file (873,207), measured against the same sources without them. The detector chunk is now 4,587 bytes. No
 dependency is added. No startup or memory change is claimed.
 
 ## 2026-12-13 — Linked Autopilot follow-up
