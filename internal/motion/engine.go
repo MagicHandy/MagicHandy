@@ -879,7 +879,7 @@ func (e *Engine) retarget(ctx context.Context, runEpoch uint64, target MotionTar
 	}
 	bridgeInserted := e.installEditLocked(previous, previousTransition, &next, handoff, estimatedMillis)
 	if target.Source == "edge" {
-		e.edgeFrameAccepted, e.edgeHandoffMillis = false, handoff
+		e.awaitEdgeFrameLocked(handoff)
 	}
 	if target.Vibration != nil && (e.vibration == nil || e.vibration.spec != *target.Vibration) {
 		e.setVibrationLocked(*target.Vibration, estimatedMillis)
@@ -922,6 +922,17 @@ func (e *Engine) refreshSettings(runEpoch uint64, settings config.MotionSettings
 	bridgeInserted := e.installEditLocked(previous, previousTransition, &next, handoff, estimatedMillis)
 	e.traceRetargetLocked(reason, previous, previousSettings, next, e.settings, current, handoff, leadMillis, recentLatency, bridgeInserted, "")
 	return true, nil
+}
+
+// awaitEdgeFrameLocked waits for an acknowledged frame that reaches the
+// first Edge stroke. A join can wait for the current stroke or an earlier
+// join, so that can be later than the handoff.
+func (e *Engine) awaitEdgeFrameLocked(handoff int64) {
+	start := handoff
+	if e.transition != nil && e.transition.stroke != nil {
+		start = max(start, e.transition.strokeStartMillis)
+	}
+	e.edgeFrameAccepted, e.edgeHandoffMillis = false, start
 }
 
 // startLoop launches the dispatch goroutine on the context whose cancel was

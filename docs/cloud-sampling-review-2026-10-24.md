@@ -59,6 +59,12 @@ Handy, buffered generated continuous curve, outside transitions and imported
 media, uses this preference. Multi-device sessions, Handy 2 profiles, immediate
 owners, imported media and transition windows retain the old fit.
 
+Amended 13 December 2026: a transition now keeps the old fit only for the join
+or crossfade itself and any stroke that changes plan. The ordinary strokes
+before and after it in the same lookahead window use their own plan's budget.
+Previously an edit made about a second of ordinary strokes four times as dense
+as steady playback. See the [smoothness review](motion-smoothness-review-2026-12-13.md).
+
 The budget is at most three semantic percentage points and at most 12% of the
 smallest nonzero authored leg, with the original 0.3-point floor. Narrow strokes
 therefore keep more detail. Mandatory turns, authored holds, endpoints, counts,

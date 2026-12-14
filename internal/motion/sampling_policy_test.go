@@ -131,6 +131,7 @@ func TestSparsePreferenceDoesNotAlterProtectedOutputFrames(t *testing.T) {
 	for _, mode := range []string{"immediate", "transition", "handy2"} {
 		t.Run(mode, func(t *testing.T) {
 			var outputs [2][]MotionSample
+			protectedThrough := int64(math.MaxInt64)
 			for i, enabled := range []bool{false, true} {
 				engine := sparseReviewEngine(t, DefaultFlowSpec(), enabled)
 				switch mode {
@@ -139,6 +140,9 @@ func TestSparsePreferenceDoesNotAlterProtectedOutputFrames(t *testing.T) {
 				case "transition":
 					engine.nextSampleMillis = 1000
 					engine.transition = newPlanTransition(engine.plan, nil, 1000)
+					// The blend through its pinned end stays precise. The
+					// ordinary strokes after it may use the sparse allowance.
+					protectedThrough = engine.transition.endMillis
 				case "handy2":
 					engine.settings.HandyModel = config.HandyModel2Pro
 				}
@@ -148,10 +152,77 @@ func TestSparsePreferenceDoesNotAlterProtectedOutputFrames(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if !reflect.DeepEqual(outputs[0], outputs[1]) {
+			if !reflect.DeepEqual(framesThrough(outputs[0], protectedThrough), framesThrough(outputs[1], protectedThrough)) {
 				t.Fatal("preference altered a protected output frame")
 			}
 		})
+	}
+}
+
+// Joins and crossfades between different plans keep the precise fit, with
+// and without a sent tail, wherever the handoff falls. Chatter removal used
+// to treat a span's end as a reversal and could drop a real turn there.
+func TestSparsePreferenceKeepsJoinsBetweenDifferentPlansPrecise(t *testing.T) {
+	settings := config.DefaultSettings().Motion
+	settings.SpeedMinPercent, settings.SpeedMaxPercent = 1, 100
+	from, err := FlowTarget(layeredSpeedFixture("full", 40), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to, err := FlowTarget(layeredSpeedFixture("short", 25), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := NewMotionPlan("previous", from, settings, 0, 0, time.Unix(0, 0))
+	compared := 0
+	for handoff := int64(2000); handoff < 6000; handoff += 29 {
+		for _, kind := range []string{"crossfade", "join", "crossfade without tail"} {
+			var outputs [2][]MotionSample
+			var protectedFrom, protectedThrough int64
+			for i, enabled := range []bool{false, true} {
+				next := previous.Retarget("next", to, settings, handoff, time.Unix(0, 0))
+				transition := newPlanTransition(previous, nil, handoff)
+				if kind == "join" {
+					transition = layeredTurnTransition(previous, nil, &next, handoff)
+				}
+				if transition == nil {
+					break
+				}
+				engine := sparseReviewEngine(t, DefaultFlowSpec(), enabled)
+				engine.plan, engine.transition, engine.nextSampleMillis = next, transition, handoff
+				if kind != "crossfade without tail" {
+					tail := previous.SampleAt(handoff - 1)
+					engine.lastSample = &tail
+				}
+				outputs[i], err = engine.nextMotionSamplesLocked()
+				if err != nil {
+					t.Fatal(kind, handoff, err)
+				}
+				protectedFrom, protectedThrough = transition.startMillis, transition.endMillis
+				if transition.stroke != nil {
+					protectedFrom = transition.strokeStartMillis
+				}
+			}
+			if outputs[1] == nil {
+				continue
+			}
+			inside := func(samples []MotionSample) []MotionSample {
+				var result []MotionSample
+				for _, sample := range samples {
+					if sample.TimeMillis >= protectedFrom && sample.TimeMillis <= protectedThrough {
+						result = append(result, sample)
+					}
+				}
+				return result
+			}
+			if !reflect.DeepEqual(inside(outputs[0]), inside(outputs[1])) {
+				t.Fatalf("%s at %dms: the sparse preference altered the precise join", kind, handoff)
+			}
+			compared++
+		}
+	}
+	if compared < 100 {
+		t.Fatal("too few joins compared", compared)
 	}
 }
 

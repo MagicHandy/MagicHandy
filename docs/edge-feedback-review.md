@@ -30,6 +30,11 @@ editable score's usual loop length for later changes.
 | 20% starting pace | 56 turns/min | 112 turns/min | 56 turns/min |
 | 35% starting pace | 86 turns/min | 112 turns/min | 56 turns/min |
 
+v1.2.0 replaces the full-span hold above. The moving hold keeps the outgoing
+reversal rate at its lower pace: from a 35% full sweep it turns about 86 times
+a minute over 17-82 instead of 56 times over the full stroke. See the [motion
+smoothness review](motion-smoothness-review-2026-12-13.md#edge-hold-width).
+
 On a deterministic due-refill press, alpha.91 added an extra second of the
 prior pattern. The first editable point moved from 1,500 ms after the press
 to 500 ms with the new order. The accepted or in-flight tail remains binding.

@@ -67,6 +67,17 @@ func fitSpacedMotionSamplesPreferred(probes []MotionSample, floor, preferred int
 // knots and the already submitted append tail keep their exact times.
 // A final interval projection enforces the velocity ceiling after rounding.
 func fitQuantizedMotionTiming(samples, probes []MotionSample, mandatory map[int64]struct{}, resolution, maximumVelocity float64, budget samplingTolerance, floor int64) ([]MotionSample, error) {
+	return fitQuantizedMotionTimingThrough(samples, probes, mandatory, resolution, maximumVelocity, budget, floor, math.MaxInt64)
+}
+
+// fitQuantizedMotionTimingThrough also accepts the time a lookahead window
+// must reach. The leg after the last fixed point at or beyond that time is
+// never sent: the append is cut at or before that point, and the next window
+// fits the leg again. Its final probe is artificial. Rounded just past a real
+// reversal it can demand an impossible whole-percent step, and clamping
+// against it can fail the fidelity check, so leave that leg unfitted rather
+// than stopping playback. Every point that can be sent keeps both checks.
+func fitQuantizedMotionTimingThrough(samples, probes []MotionSample, mandatory map[int64]struct{}, resolution, maximumVelocity float64, budget samplingTolerance, floor, requiredThrough int64) ([]MotionSample, error) {
 	if len(samples) < 2 {
 		return samples, nil
 	}
@@ -89,27 +100,13 @@ func fitQuantizedMotionTiming(samples, probes []MotionSample, mandatory map[int6
 			}
 			end++
 		}
-		// Integer millisecond rounding can consume the slack of a very fast
-		// straight leg. Remove only optional samples, never a reversal/hold.
-		for {
-			var needed int64
-			for index := start + 1; index <= end; index++ {
-				needed += minimum(result[index-1], result[index])
-			}
-			if needed <= result[end].TimeMillis-result[start].TimeMillis {
-				break
-			}
-			if end-start == 1 {
-				return nil, fmt.Errorf("quantized motion exceeds the transport timing or velocity limit between %dms and %dms; slow the motion", result[start].TimeMillis, result[end].TimeMillis)
-			}
-			remove, cost := start+1, math.Inf(1)
-			for index := start + 1; index < end; index++ {
-				if deviation := motionSampleError(result[index-1], result[index+1], result[index]); deviation < cost {
-					remove, cost = index, deviation
-				}
-			}
-			result = append(result[:remove], result[remove+1:]...)
-			end--
+		if unsentFinalLeg(result, start, end, mandatory, requiredThrough) {
+			result = result[:start+1]
+			break
+		}
+		var err error
+		if result, end, err = makeTimingRoom(result, start, end, minimum); err != nil {
+			return nil, err
 		}
 		latest := make([]int64, end-start+1)
 		originalTimes := make([]int64, end-start+1)
@@ -136,6 +133,45 @@ func fitQuantizedMotionTiming(samples, probes []MotionSample, mandatory map[int6
 		start = end
 	}
 	return result, nil
+}
+
+// makeTimingRoom removes optional samples between two fixed points until
+// their whole-percent steps fit the time available. Integer millisecond
+// rounding can consume the slack of a very fast straight leg. A reversal or
+// hold is never removed.
+func makeTimingRoom(result []MotionSample, start, end int, minimum func(MotionSample, MotionSample) int64) ([]MotionSample, int, error) {
+	for {
+		var needed int64
+		for index := start + 1; index <= end; index++ {
+			needed += minimum(result[index-1], result[index])
+		}
+		if needed <= result[end].TimeMillis-result[start].TimeMillis {
+			return result, end, nil
+		}
+		if end-start == 1 {
+			return nil, end, fmt.Errorf("quantized motion exceeds the transport timing or velocity limit between %dms and %dms; slow the motion", result[start].TimeMillis, result[end].TimeMillis)
+		}
+		remove, cost := start+1, math.Inf(1)
+		for index := start + 1; index < end; index++ {
+			if deviation := motionSampleError(result[index-1], result[index+1], result[index]); deviation < cost {
+				remove, cost = index, deviation
+			}
+		}
+		result = append(result[:remove], result[remove+1:]...)
+		end--
+	}
+}
+
+// unsentFinalLeg reports a final leg that starts at a mandatory point at or
+// past the required tail and ends at an artificial probe. Ending the window
+// at that mandatory point keeps the same natural cutoff.
+func unsentFinalLeg(samples []MotionSample, start, end int, mandatory map[int64]struct{}, requiredThrough int64) bool {
+	if end != len(samples)-1 || samples[start].TimeMillis < requiredThrough {
+		return false
+	}
+	_, fixedStart := mandatory[samples[start].TimeMillis]
+	_, fixedEnd := mandatory[samples[end].TimeMillis]
+	return fixedStart && !fixedEnd
 }
 
 func verifyRetimedSamples(samples []MotionSample, originalTimes []int64, probes []MotionSample, resolution float64, budget samplingTolerance) error {
