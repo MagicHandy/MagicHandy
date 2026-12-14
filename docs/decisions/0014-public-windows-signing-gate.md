@@ -8,11 +8,26 @@ corrections, alpha.11's update-discovery and clean-machine voice correction, and
 alpha.13's restored setup distribution after alpha.12 was withdrawn, and the
 reviewed alpha.14 through alpha.64 and alpha.66 through alpha.94
 package-preserving releases, 1.0.0, the first release without a
-prerelease suffix, and 1.1.0. The latest amendment is dated 2026-12-13.
+prerelease suffix, 1.1.0 and 1.2.0. The latest amendment is dated 2026-12-13.
 This supersedes ADR 0013 where that ADR defines public unsigned setup
 publication.
 
 ## Context
+
+### 1.2.0 amendment
+
+The owner requested a Windows release of the speech input and Autopilot
+planning work: neural hands-free detection with the browser-evaluated Silero
+model, more reliable short spoken controls and capture recovery, mode-specific
+vibration choices, bounded hosted Autopilot drafts, a follow-level preview, and
+fixes from an independent review, including a late vibrator write after an
+ordinary Stop. Validation covers the Go and frontend suites, a 136-case speech
+replay with a 30-minute soak, simulated linked and vibrator-only sessions with
+ChatGPT, and a rebuilt bundle. No hardware check was added.
+
+This amendment admits `1.2.0` to `ReviewedUnsignedPublic` under the same
+publication requirements as 1.0.0. The package shape is unchanged. Windows file
+metadata reads `1.2.0.65535`. A later version needs its own amendment.
 
 ### 1.1.0 amendment
 
@@ -1216,7 +1231,7 @@ VirusTotal report:
    payload executable is not x64. These constraints remain mandatory for both
    CI and public setup builds.
 3. **Alpha.8 through alpha.11, alpha.13 through alpha.64, alpha.66 through
-   alpha.94, 1.0.0 and 1.1.0 reviewed unsigned setup are explicit exceptions.** The tag workflow may publish only those
+   alpha.94, 1.0.0, 1.1.0 and 1.2.0 reviewed unsigned setup are explicit exceptions.** The tag workflow may publish only those
    listed unsigned setup versions with the
    `ReviewedUnsignedPublic` verification policy and the completed Microsoft
    case ID above. Alpha.9 corrects installer-script argument handling without
@@ -1330,11 +1345,11 @@ Negative:
   portable ZIP and one-entry checksum file and rejects any setup executable.
 - `Test-WindowsRelease.ps1 -ArtifactPolicy ReviewedUnsignedPublic` requires an
   alpha.8 through alpha.11, alpha.13 through alpha.64, or alpha.66 through
-  alpha.94 version, 1.0.0 or 1.1.0, the recorded Microsoft case ID, the
+  alpha.94 version, 1.0.0, 1.1.0 or 1.2.0, the recorded Microsoft case ID, the
   setup/portable/checksum set, x64 PE headers, unsigned status, exact hashes,
   and supports the complete installer lifecycle.
 - Alpha.9 through alpha.11, alpha.13 through alpha.64, alpha.66 through
-  alpha.94, 1.0.0 and 1.1.0 reviewed setup workflows run Microsoft Defender against the exact
+  alpha.94, 1.0.0, 1.1.0 and 1.2.0 reviewed setup workflows run Microsoft Defender against the exact
   public artifact directory
   before verification or release creation.
 - `Test-WindowsRelease.ps1 -ArtifactPolicy SignedPublic` requires valid,
