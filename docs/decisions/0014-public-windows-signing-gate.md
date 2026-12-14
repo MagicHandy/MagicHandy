@@ -16,14 +16,17 @@ publication.
 
 ### 1.2.0 amendment
 
-The owner requested a Windows release of the speech input and Autopilot
-planning work: neural hands-free detection with the browser-evaluated Silero
-model, more reliable short spoken controls and capture recovery, mode-specific
-vibration choices, bounded hosted Autopilot drafts, a follow-level preview, and
-fixes from an independent review, including a late vibrator write after an
-ordinary Stop. Validation covers the Go and frontend suites, a 136-case speech
-replay with a 30-minute soak, simulated linked and vibrator-only sessions with
-ChatGPT, and a rebuilt bundle. No hardware check was added.
+The owner requested a Windows release of the speech input, Autopilot
+planning and motion smoothness work: neural hands-free detection with the
+browser-evaluated Silero model, more reliable short spoken controls and capture
+recovery, mode-specific vibration choices, bounded hosted Autopilot drafts, a
+follow-level preview, sparser points beside joins, fewer lookahead fail-stops,
+joins for edits during an earlier join, an Edge hold that keeps the outgoing
+cadence, and fixes from independent reviews, including a late vibrator write
+after an ordinary Stop. Validation covers the Go and frontend suites, sampler
+sweeps of steady, edited, fast and back-to-back motion, a 136-case speech replay
+with a 30-minute soak, simulated linked and vibrator-only sessions with ChatGPT,
+and a rebuilt bundle. No hardware check was added.
 
 This amendment admits `1.2.0` to `ReviewedUnsignedPublic` under the same
 publication requirements as 1.0.0. The package shape is unchanged. Windows file
