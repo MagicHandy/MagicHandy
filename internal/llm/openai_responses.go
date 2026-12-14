@@ -168,7 +168,11 @@ func (p *OpenAIResponsesProvider) StreamChat(ctx context.Context, request ChatRe
 		return "", err
 	}
 	defer func() { _ = response.Body.Close() }()
-	raw, err := consumeResponsesStream(response.Body, request.OnProgress)
+	limit := 0
+	if p.options.PlanUsage && len(request.JSONSchema) > 0 {
+		limit = request.StructuredOutputByteLimit
+	}
+	raw, err := consumeResponsesStream(response.Body, request.OnProgress, limit)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
@@ -251,7 +255,25 @@ type responsesEvent struct {
 	} `json:"response"`
 }
 
-func consumeResponsesStream(reader io.Reader, progress func(ProviderProgress)) (string, error) {
+func (event *responsesEvent) activity() ProviderProgress {
+	update := ProviderProgress{Activity: true}
+	if event.Type == "response.output_text.delta" {
+		update.OutputBytes = len(event.Delta)
+	}
+	return update
+}
+
+func appendResponseDelta(output *strings.Builder, delta string, limit int) error {
+	if limit > 0 && len(delta) > limit-output.Len() {
+		return &CloudError{Kind: "plan_too_large"}
+	}
+	if err := appendStreamDelta(output, delta, nil); err != nil {
+		return &CloudError{Kind: "incomplete"}
+	}
+	return nil
+}
+
+func consumeResponsesStream(reader io.Reader, progress func(ProviderProgress), limit int) (string, error) {
 	scanner := bufio.NewScanner(io.LimitReader(reader, 4*maxStreamResponseBytes))
 	scanner.Buffer(make([]byte, 4096), maxStreamResponseBytes)
 	var output strings.Builder
@@ -271,12 +293,12 @@ func consumeResponsesStream(reader io.Reader, progress func(ProviderProgress)) (
 		}
 		data = nil
 		if progress != nil {
-			progress(ProviderProgress{Activity: true})
+			progress(event.activity())
 		}
 		switch event.Type {
 		case "response.output_text.delta":
-			if err := appendStreamDelta(&output, event.Delta, nil); err != nil {
-				return "", &CloudError{Kind: "incomplete"}
+			if err := appendResponseDelta(&output, event.Delta, limit); err != nil {
+				return "", err
 			}
 		case "response.refusal.delta", "response.refusal.done":
 			return "", &CloudError{Kind: "refusal"}

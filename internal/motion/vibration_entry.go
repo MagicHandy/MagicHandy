@@ -96,49 +96,101 @@ func (r VibrationResolution) entryPhase(old vibrationPlan, next VibrationSpec, a
 	return offset
 }
 
-// Preview a complete repetition even when Autopilot asks for its next
-// choice immediately after admitting a target. Use two nominal tick offsets
-// and report the lower number of distinct steps. No changes to user intent.
-func (r VibrationResolution) previewLevels(plan *vibrationPlan) int {
+// Preview complete groups across nominal tick offsets. Measure the
+// coarsest selected motor. This is planning feedback only. The actual
+// renderer, entry phase, envelope and user's limits remain untouched.
+func (r VibrationResolution) previewCycle(plan *vibrationPlan) (int, bool) {
 	if !plan.spec.cyclic() || r.Steps <= 0 {
-		return 0
+		return 0, false
 	}
+	spec := plan.spec
+	beat := spec.beatMillis()
+	accented := spec.Beats > 1 && (spec.Accent == "build" || spec.Accent == "fade" || spec.Accent == "first")
+	merged := false
 	window := int64(math.Ceil(plan.spec.PeriodSeconds * 1000))
 	fewest := math.MaxInt
-	for _, offset := range []int64{0, 50} {
+	for _, offset := range []int64{0, 25, 50, 75} {
+		var peaks [6]int
 		seen := make(map[int]struct{})
 		step := -1
-		for ms := offset; ms < window; ms += 100 {
+		// Carry quantizer hysteresis through the first cycle. A narrow
+		// rise can cross a step once and then never fall far enough to
+		// cross back. Count repeating levels only in the second cycle.
+		for ms := offset; ms < 2*window; ms += 100 {
 			step = r.step(plan.LevelAt(plan.fromMillis+ms), step)
+			if ms < window {
+				continue
+			}
 			seen[step] = struct{}{}
+			if accented {
+				// The current group can start midway through a beat.
+				phase := (ms + plan.phaseMillis) % window
+				if i := int(float64(phase) / beat); i >= 0 && i < spec.Beats && i < len(peaks) {
+					peaks[i] = max(peaks[i], step)
+				}
+			}
 		}
 		fewest = min(fewest, len(seen))
+		if accented && spec.accentCollapsed(peaks) {
+			merged = true
+		}
 	}
-	return fewest
+	return fewest, merged
+}
+
+func (s VibrationSpec) accentCollapsed(peaks [6]int) bool {
+	for i := 1; i < min(s.Beats, len(peaks)); i++ {
+		switch s.Accent {
+		case "build":
+			if peaks[i] <= peaks[i-1] {
+				return true
+			}
+		case "fade":
+			if peaks[i] >= peaks[i-1] {
+				return true
+			}
+		case "first":
+			if peaks[i] >= peaks[0] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // VibrationRecord describes a bounded preview of a previously applied
 // envelope. It neither reports physical feedback nor carries device identity.
 type VibrationRecord struct {
+	AccentMerged  bool          `json:"cycle_accent_may_merge,omitempty"`
 	PreviewLevels int           `json:"cycle_preview_levels,omitempty"`
 	Spec          VibrationSpec `json:"pattern"`
 	Seconds       int           `json:"played_seconds"`
 	Levels        int           `json:"estimated_levels,omitempty"`
 	PlateauMS     int           `json:"estimated_longest_hold_ms,omitempty"`
+	// PositivePlateauMS excludes authored rests and silence. Keep the
+	// ordinary hold measure for backwards-compatible session diagnostics.
+	PositivePlateauMS int `json:"estimated_positive_plateau_ms,omitempty"`
 }
 
 func (r VibrationResolution) summarize(plan *vibrationPlan, at int64) VibrationRecord {
 	duration := max(int64(0), at-plan.fromMillis)
-	row := VibrationRecord{Spec: plan.spec, PreviewLevels: r.previewLevels(plan), Seconds: int((duration + 500) / 1000)}
+	levels, merged := r.previewCycle(plan)
+	row := VibrationRecord{Spec: plan.spec, PreviewLevels: levels, AccentMerged: merged, Seconds: int((duration + 500) / 1000)}
 	if r.Steps <= 0 || plan.spec.Mode == "follow" {
 		return row
 	}
 	seen := make(map[int]struct{})
-	last, held := -1, 0
+	last, held, positive := -1, 0, 0
 	for ms := at - min(duration, 30000); ms < at; ms += 100 {
 		step := r.step(plan.LevelAt(ms), last)
 		if step != last {
-			held = 0
+			held, positive = 0, 0
+		}
+		if step > 0 && plan.inActiveBeat(ms) {
+			positive += 100
+			row.PositivePlateauMS = max(row.PositivePlateauMS, positive)
+		} else {
+			positive = 0
 		}
 		held += 100
 		row.PlateauMS = max(row.PlateauMS, held)
@@ -147,6 +199,17 @@ func (r VibrationResolution) summarize(plan *vibrationPlan, at int64) VibrationR
 	}
 	row.Levels = len(seen)
 	return row
+}
+
+func (p vibrationPlan) inActiveBeat(ms int64) bool {
+	if !p.spec.cyclic() {
+		return false
+	}
+	if p.spec.RestPercent == 0 {
+		return true
+	}
+	phase := math.Mod(float64(max(int64(0), ms-p.fromMillis)+p.phaseMillis), p.spec.PeriodSeconds*1000)
+	return phase < p.spec.beatMillis()*float64(max(1, p.spec.Beats))
 }
 
 func (e *Engine) rememberVibrationLocked(p *vibrationPlan, at int64) {

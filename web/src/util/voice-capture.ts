@@ -1,5 +1,8 @@
 export interface PCMStream {
   sampleRate: number;
+  // Ordinary release drains the partial audio block. Emergency Stop
+  // always calls stop directly and discards anything still in transit.
+  finish?: () => Promise<void>;
   stop: () => void;
 }
 
@@ -8,21 +11,30 @@ const PROCESSOR_SOURCE = `
 class MagicHandyPCMCapture extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.pending = new Float32Array(1024);
+    this.blockSize = Math.round(sampleRate / 50);
+    this.pending = new Float32Array(this.blockSize);
+    this.offset = 0;
+    this.finished = false;
+    this.port.onmessage = () => {
+      this.finished = true;
+      if (this.offset) this.emit();
+      this.port.postMessage(null);
+    };
+  }
+  emit() {
+    const ready = this.pending.subarray(0, this.offset);
+    this.port.postMessage(ready, [ready.buffer]);
     this.offset = 0;
   }
   process(inputs) {
-    const channels = inputs[0];
-    const frames = channels && channels[0] ? channels[0].length : 0;
-    for (let frame = 0; frame < frames; frame += 1) {
-      let sample = 0;
-      for (let channel = 0; channel < channels.length; channel += 1) sample += channels[channel][frame] || 0;
-      this.pending[this.offset++] = channels.length ? sample / channels.length : 0;
-      if (this.offset === this.pending.length) {
-        const ready = this.pending;
-        this.port.postMessage(ready, [ready.buffer]);
-        this.pending = new Float32Array(1024);
-        this.offset = 0;
+    if (this.finished) return false;
+    const mono = inputs[0]?.[0];
+    if (!mono) return true;
+    for (let i = 0; i < mono.length; i++) {
+      this.pending[this.offset++] = mono[i];
+      if (this.offset === this.blockSize) {
+        this.emit();
+        this.pending = new Float32Array(this.blockSize);
       }
     }
     return true;
@@ -31,45 +43,97 @@ class MagicHandyPCMCapture extends AudioWorkletProcessor {
 registerProcessor("${PROCESSOR_NAME}", MagicHandyPCMCapture);
 `;
 
-export async function openPCMStream(stream: MediaStream, onSamples: (samples: Float32Array) => void): Promise<PCMStream> {
-  const context = new AudioContext({ latencyHint: "interactive" });
-  let moduleURL = "";
-  let source: MediaStreamAudioSourceNode | undefined;
+function microphoneContext(stream: MediaStream) {
+  // Let the browser perform filtered rate conversion once, before its
+  // worklet posts anything to the main thread. Some engines only accept
+  // a source at the microphone's native context rate.
+  let context: AudioContext | undefined;
+  try {
+    context = new AudioContext({ latencyHint: "interactive", sampleRate: 16000 });
+    return { context, source: context.createMediaStreamSource(stream) };
+  } catch (error) {
+    if (context) void context.close().catch(() => undefined);
+    if (!(error instanceof DOMException && error.name === "NotSupportedError")) throw error;
+    const fallback = new AudioContext({ latencyHint: "interactive" });
+    try {
+      return { context: fallback, source: fallback.createMediaStreamSource(stream) };
+    } catch (failure) {
+      void fallback.close().catch(() => undefined);
+      throw failure;
+    }
+  }
+}
+
+export async function openPCMStream(
+  stream: MediaStream,
+  onSamples: (samples: Float32Array) => void,
+  signal?: AbortSignal,
+  onFailure?: () => void,
+): Promise<PCMStream> {
+  signal?.throwIfAborted();
+  const { context, source } = microphoneContext(stream);
   let capture: AudioWorkletNode | undefined;
   let silence: GainNode | undefined;
+  let stopped = false;
+  let drained: (() => void) | undefined;
+  let drainTimer: number | undefined;
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    signal?.removeEventListener("abort", stop);
+    window.clearTimeout(drainTimer);
+    if (capture) {
+      capture.port.onmessage = null;
+      capture.onprocessorerror = null;
+      capture.port.close();
+      capture.disconnect();
+    }
+    source.disconnect();
+    silence?.disconnect();
+    void context.close().catch(() => undefined);
+    drained?.();
+  }
+  signal?.addEventListener("abort", stop, { once: true });
+  let moduleURL = "";
   try {
     if (!context.audioWorklet) throw new Error("Continuous voice input requires AudioWorklet support.");
     moduleURL = URL.createObjectURL(new Blob([PROCESSOR_SOURCE], { type: "text/javascript" }));
     await context.audioWorklet.addModule(moduleURL);
-    source = context.createMediaStreamSource(stream);
-    capture = new AudioWorkletNode(context, PROCESSOR_NAME);
+    signal?.throwIfAborted();
+    capture = new AudioWorkletNode(context, PROCESSOR_NAME, { channelCount: 1, channelCountMode: "explicit" });
+    capture.onprocessorerror = () => {
+      stop();
+      onFailure?.();
+    };
     silence = context.createGain();
     silence.gain.value = 0;
-    capture.port.onmessage = (event: MessageEvent<unknown>) => {
-      if (event.data instanceof Float32Array && event.data.length) onSamples(event.data);
-    };
     source.connect(capture);
     capture.connect(silence);
     silence.connect(context.destination);
     await context.resume();
+    signal?.throwIfAborted();
+    if (stopped) throw new Error("Microphone capture ended during startup.");
+    capture.port.onmessage = (event: MessageEvent<unknown>) => {
+      if (stopped) return;
+      if (event.data === null) stop();
+      else if (event.data instanceof Float32Array && event.data.length) onSamples(event.data);
+    };
   } catch (error) {
-    if (moduleURL) URL.revokeObjectURL(moduleURL);
-    await context.close().catch(() => undefined);
+    stop();
     throw error;
+  } finally {
+    if (moduleURL) URL.revokeObjectURL(moduleURL);
   }
 
-  let stopped = false;
+  let finishing: Promise<void> | undefined;
   return {
     sampleRate: context.sampleRate,
-    stop: () => {
-      if (stopped) return;
-      stopped = true;
-      capture!.port.onmessage = null;
-      source!.disconnect();
-      capture!.disconnect();
-      silence!.disconnect();
-      URL.revokeObjectURL(moduleURL);
-      void context.close().catch(() => undefined);
-    },
+    stop,
+    finish: () => finishing ??= new Promise<void>((resolve) => {
+      if (stopped) return resolve();
+      drained = resolve;
+      drainTimer = window.setTimeout(stop, 250);
+      try { capture!.port.postMessage("finish"); } catch { stop(); }
+    }),
   };
 }

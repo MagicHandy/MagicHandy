@@ -2320,8 +2320,8 @@ Mitigation:
   enter the pure-Go core
 - keep user-started hands-free capture active until manual stop; use bounded
   browser VAD with pre-roll, calibration, sensitivity/end-of-speech controls,
-  and a three-phrase pending queue while the browser remains the
-  permission/device owner
+  and a bounded queue of three phrases plus one reserved short candidate.
+  The browser owns microphone permission and device selection
 - upload raw audio and use a private process-session worker `audio_ref`; never
   log or diagnose captures, remove terminal work immediately, remove the owned
   session on shutdown, and reap stale crashed sessions after the bounded request
@@ -2348,6 +2348,15 @@ runner and pinned model, transcribed the official Dave WAV after canonical
 16 kHz normalization, stopped the worker, and left no related process running.
 A real Chrome/Edge run through the pinned runner/model remains required to close
 the risk and quantify first-word accuracy and end-to-end latency.
+
+On 13 December 2026 the [Silero evaluation](speech-detectors-2026-12-13.md)
+confirmed two expected WAVs and no late frames in Edge with a synthetic
+media stream. The isolated CUDA ASR run completed 346/346 uploads and
+matched 335 prompts exactly. Noise can still change Pause or Stop into a
+different word. All detectors accepted speech playback alone. Hands-free
+overlap with scheduled app speech stays in the draft. Acoustic echo-rejection
+testing is planned. The independent Emergency Stop remains essential.
+Physical microphone acceptance remains open.
 
 Relates to R17 (voice dependency and latency risk) and R18 (browser security and
 LAN microphone access).

@@ -75,6 +75,11 @@ func managedServerAddress(args []string) (string, int, bool) {
 	port := 0
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
+		case "--threads":
+			if i+1 >= len(args) || args[i+1] != "12" {
+				return "", 0, false
+			}
+			i++
 		case "--host":
 			if i+1 >= len(args) {
 				return "", 0, false
@@ -374,6 +379,15 @@ func TestTranscribeBeforeLoadFails(t *testing.T) {
 	}
 }
 
+func TestServerThreads(t *testing.T) {
+	for _, n := range []int{-1, 0, 1, 12, 256, 257} {
+		err := validateOptions(Options{ServerPath: "local", ServerModel: "model", ServerThreads: n})
+		if (err != nil) != (n < 0 || n > 256) {
+			t.Errorf("server threads %d: %v", n, err)
+		}
+	}
+}
+
 func TestManagedServerLoadsOnceAndStopsOnUnload(t *testing.T) {
 	modelPath := filepath.Join(t.TempDir(), "parakeet.gguf")
 	if err := os.WriteFile(modelPath, []byte("test model"), 0o600); err != nil {
@@ -385,9 +399,10 @@ func TestManagedServerLoadsOnceAndStopsOnUnload(t *testing.T) {
 	t.Setenv("MAGICHANDY_TEST_PARAKEET_SERVER_COUNT", countPath)
 
 	d := startWorker(t, Options{
-		ServerPath:  os.Args[0],
-		ServerModel: modelPath,
-		ServerPort:  port,
+		ServerPath:    os.Args[0],
+		ServerModel:   modelPath,
+		ServerPort:    port,
+		ServerThreads: 12,
 	})
 	d.send(t, protocol.Request{Type: protocol.RequestLoad, ID: "l1"})
 	if response := d.next(t); response.Type != protocol.ResponseHealth || response.ModelState != protocol.ModelStateReady {

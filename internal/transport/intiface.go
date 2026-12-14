@@ -208,8 +208,9 @@ func (i *Intiface) paceAlive(time.Time) bool {
 
 // invalidateForEmergency ends playback before the session's StopAllDevices,
 // so no paced LinearCmd from this generation can follow it.
-func (i *Intiface) invalidateForEmergency() {
+func (i *Intiface) invalidateForEmergency() func() {
 	i.cancelPlayback("idle")
+	return nil
 }
 
 // Close stops pacing, attempts a device stop, and tears down the session.

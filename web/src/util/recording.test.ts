@@ -4,7 +4,7 @@ import { encodePCM16WAV, recordingToWAV } from "./recording";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("encodePCM16WAV", () => {
-  it("downmixes and resamples browser audio into a valid 16 kHz mono WAV", () => {
+  it("downmixes browser audio into a valid 16 kHz mono WAV", () => {
     const wav = encodePCM16WAV([
       new Float32Array([1, 0, -1, 0]),
       new Float32Array([0, 0, 0, 0]),
@@ -21,6 +21,20 @@ describe("encodePCM16WAV", () => {
     expect(view.getInt16(44, true)).toBe(16384);
     expect(view.getInt16(46, true)).toBe(0);
     expect(view.getInt16(48, true)).toBe(-16384);
+  });
+
+  it.each([44100, 48000, 96000])("filters frequencies above Nyquist at %i Hz", (rate) => {
+    function rms(hz: number) {
+      const samples = Float32Array.from({ length: rate / 4 }, (_, i) => 0.3 * Math.sin(2 * Math.PI * hz * i / rate));
+      const wav = encodePCM16WAV([samples], rate);
+      const pcm = new Int16Array(wav.buffer, 44);
+      expect(pcm.length).toBe(4000);
+      const interior = pcm.subarray(30, -30);
+      return Math.sqrt(interior.reduce((sum, x) => sum + x * x, 0) / interior.length) / 32768;
+    }
+    expect(rms(1000)).toBeCloseTo(0.3 / Math.SQRT2, 3);
+    expect(rms(5000)).toBeCloseTo(0.3 / Math.SQRT2, 3);
+    expect(rms(12000)).toBeLessThan(0.001);
   });
 
   it("rejects empty recordings", () => {

@@ -227,8 +227,11 @@ func applyLayeredLayers(next *motion.FlowSpec, edits []LayeredLayerEdit, remove 
 		if edit.PeriodCycles != nil && edit.PeriodChangeCycles != nil {
 			return errors.New("set or adjust a layer period, not both")
 		}
-		if !layeredAxis(edit.Axis) || seen[edit.Axis] {
-			return errors.New("layer edits need distinct axes and cannot update an axis being removed")
+		if !layeredAxis(edit.Axis) {
+			return errors.New("layer edits require a range, center or pace axis")
+		}
+		if seen[edit.Axis] {
+			return errLayerAxisConflict
 		}
 		seen[edit.Axis] = true
 		index := slices.IndexFunc(next.Layers, func(layer motion.FlowLayer) bool { return layer.Axis == edit.Axis })

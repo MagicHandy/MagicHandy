@@ -111,8 +111,7 @@ func (p *PendingRequest) completeAudio() error {
 	if p.audioFormat == "pcm_s16le_24000" && len(p.audio)%2 != 0 {
 		return errors.New("PCM audio ended on an incomplete sample")
 	}
-	p.state = RequestStateDone
-	p.completedAt = time.Now()
+	p.finishLocked(RequestStateDone)
 	return nil
 }
 
@@ -146,7 +145,6 @@ func (p *PendingRequest) completeTranscript(response Response) error {
 	}
 	p.transcript = append([]TranscriptCandidate(nil), response.Candidates...)
 	p.rejected = response.Rejected
-	p.state = RequestStateDone
-	p.completedAt = time.Now()
+	p.finishLocked(RequestStateDone)
 	return nil
 }

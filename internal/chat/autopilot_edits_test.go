@@ -40,6 +40,7 @@ func TestAutopilotCorrectsCoupledMotionOnce(t *testing.T) {
 		{"geometry", MotionModeLayered, `{"edits":{"geometry":"full_and_base","stroke_width":{"min_percent":100,"max_percent":100}},"reply":"No."}`, correctedWidths, "conflict"},
 		{"envelope", MotionModeLayered, `{"edits":{"geometry":"wander","stroke_width":{"min_percent":10,"max_percent":95}},"reply":"No."}`, correctedWidths, "outer width"},
 		{"floor", MotionModeLayered, `{"edits":{"stroke_width":{"min_percent":100,"max_percent":100}},"reply":"No."}`, correctedWidths, "range_floor_percent"},
+		{"overlap", MotionModeLayered, `{"basis":"discarded","edits":{"layers":[{"axis":"pace","amount_percent":30}],"remove_layers":["pace"],"controls":{"speed_percent":55}},"reply":"No."}`, correctedWidths, "Choose each layer axis once"},
 		{"rebounds", MotionModeCreativeV2, rejectedRebounds, correctedRebounds, "positive rebounds"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,6 +74,11 @@ func checkWidthGuidance(t *testing.T, scenario string, retry llm.ChatRequest) {
 	switch scenario {
 	case "inverted", "floor", "envelope":
 		want = "Omit stroke_width entirely"
+		if !strings.Contains(retry.Messages[len(retry.Messages)-1].Content, "Do not use remove_layers") {
+			t.Fatal("width retry can still suggest deleting the geometry layer")
+		}
+	case "overlap":
+		want = "Choose each layer axis once"
 	case "geometry":
 		want = "Do not use remove_layers"
 	case "rebounds":
@@ -238,6 +244,73 @@ func TestAutopilotCancellationBeforeAndDuringCorrection(t *testing.T) {
 			if !errors.Is(err, context.Canceled) || res.Motion != nil || len(p.requests) != at {
 				t.Fatalf("tempo=%v call %d err=%v result=%+v calls=%d", tempo, at, err, res, len(p.requests))
 			}
+		}
+	}
+}
+
+func TestAutopilotRestatedAccentsSurviveOtherEdits(t *testing.T) {
+	const keep = `{"basis":"keep the accents","edits":[{"sweep":{"faster_direction":"tip","contrast_percent":70}},{"rebounds":{"count":2,"retained_width_percent":75}},{"inertia_percent":70},{"variation_percent":30}],"reply":"Changed rhythm."}`
+	const omit = `{"basis":"let accents fade","edits":[{"variation_percent":30}],"reply":"Changed rhythm."}`
+	for _, tc := range []struct {
+		name   string
+		drafts []string
+		keep   bool
+	}{
+		{"explicit", []string{keep}, true}, {"omitted", []string{omit}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &scriptedProvider{responses: tc.drafts}
+			s := compactPlanningFixture(MotionModeCreativeV2, p)
+			g := s.MotionContext.Layered.Gesture
+			g.FasterDirection, g.ContrastPercent, g.InertiaPercent = "tip", 70, 70
+			g.FocusWidthPercent, g.ReboundCount, g.ReboundDecayPercent = 45, 2, 75
+			g.FocusMixPercent = 60
+			before := *g
+			res, err := s.Complete(t.Context(), AutopilotKindMotion, Request{Message: "Keep the selected accents while varying rhythm."})
+			if err != nil || res.Motion == nil || res.Motion.Layered == nil {
+				t.Fatalf("missing authorized edit: %v", err)
+			}
+			next := res.Motion.Layered.Gesture
+			if *g != before || next.VariationPercent != 30 {
+				t.Fatal("lost edit or mutated active score")
+			}
+			if tc.keep {
+				before.VariationPercent = 30
+				if *next != before {
+					t.Fatalf("restated accent faded: %+v", next)
+				}
+			} else if next.ContrastPercent >= 70 || next.InertiaPercent >= 70 {
+				t.Fatal("omitted accent never faded")
+			}
+		})
+	}
+}
+
+func TestAutopilotCorrectsInvisibleReboundWithoutChangingReach(t *testing.T) {
+	const bad = `{"basis":"requested","edits":[{"rebounds":{"count":2,"retained_width_percent":40}},{"speed_percent":55}],"reply":"Discard me."}`
+	const good = `{"basis":"same reach","edits":[{"rebounds":{"count":2,"retained_width_percent":80}}],"reply":"Two returns."}`
+	for _, second := range []string{bad, good} {
+		p := &scriptedProvider{responses: []string{bad, second}}
+		s := compactPlanningFixture(MotionModeCreativeV2, p)
+		s.MotionContext.Layered.Seed = 2315174745
+		s.MotionContext.Layered.Gesture.FocusMixPercent = 40
+		before := motion.CloneFlowSpec(s.MotionContext.Layered)
+		response, err := s.Complete(t.Context(), AutopilotKindMotion, Request{Message: "Give me two rebounds, same reach and speed."})
+		if !reflect.DeepEqual(before, s.MotionContext.Layered) || len(p.requests) != 2 {
+			t.Fatalf("mutated score or retried %d times", len(p.requests))
+		}
+		if second == bad {
+			if err == nil || response.Motion != nil {
+				t.Fatal("accepted ineffective replacement")
+			}
+			continue
+		}
+		if err != nil || !response.Repaired || response.Motion == nil || response.Motion.Layered == nil {
+			t.Fatalf("missing correction: %v", err)
+		}
+		next := response.Motion.Layered
+		if next.SpeedPercent != 30 || next.Gesture.FocusWidthPercent != 25 || !next.ReboundsAffectTravel() {
+			t.Fatalf("incorrect replacement %+v", next)
 		}
 	}
 }

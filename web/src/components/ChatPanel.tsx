@@ -271,8 +271,12 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
 
   useEffect(flushVoice, [busy, locked, queuedVoice, state?.stop_sequence]);
 
-  function acceptTranscript(text: string, stopSequence?: number) {
+  function acceptTranscript(text: string, stopSequence?: number, review = false) {
     if (!mounted.current || locked || stopSequence !== state?.stop_sequence) return;
+    if (review) {
+      setDraft(current => [current, text].filter(Boolean).join("\n"));
+      return;
+    }
     if (immediateChatControl(text)) {
       if (!canSubmit(text)) {
         returnQueuedVoiceToDraft(text);

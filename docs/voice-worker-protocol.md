@@ -128,6 +128,11 @@ enter chat history, TTS playback, or motion (ADR 0003).
 - `POST /api/voice/workers/{role}/test` — `{"text": "...", "delay_ms": n}`;
   submits a stub-scale request, returns its ID.
 - `GET /api/voice/requests/{id}` / `POST /api/voice/requests/{id}/cancel`.
+- `GET /api/voice/requests/{id}?wait=1` waits up to five seconds for an
+  ASR request to reach a terminal state. It returns the usual snapshot,
+  which can still be queued or active at expiry. A disconnected reader
+  stops waiting. Explicit cancellation uses the cancel endpoint. All
+  TTS reads and status requests without the option return immediately.
 - `GET /api/voice/requests/{id}/audio` — retained clip bytes; gated by the
   single-owner audio lease (the active controller), so two tabs never speak
   the same clip. Retention is bounded (per request and to the newest few

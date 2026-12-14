@@ -37,6 +37,34 @@ var (
 	ErrUnsavedSessionConflict = errors.New("the active unsaved chat must be saved or discarded first")
 )
 
+// OutputProposals summarizes the validated interactive reply before
+// dispatch. It records neither acknowledgement nor device telemetry.
+// An absent block in an older transcript means the channels are unknown.
+type OutputProposals struct {
+	SpeedSetting int  `json:"speed_setting,omitempty"`
+	Vibration    bool `json:"vibration,omitempty"`
+	Level        bool `json:"vibration_level,omitempty"`
+	Tempo        bool `json:"tempo,omitempty"`
+	AirSteps     bool `json:"air_steps,omitempty"`
+}
+
+// ProposedOutputs keeps independent edits visible even when the main
+// motion action is "none". Never include provider text or raw commands.
+func (c *MotionCommand) ProposedOutputs() *OutputProposals {
+	p := &OutputProposals{}
+	if c == nil {
+		return p
+	}
+	if c.Layered != nil {
+		p.SpeedSetting = c.Layered.SpeedPercent
+	} else if c.SpeedPercent != nil {
+		p.SpeedSetting = *c.SpeedPercent
+	}
+	p.Vibration, p.Level = c.Vibration != nil, c.VibrationLevel != nil
+	p.Tempo, p.AirSteps = c.Tempo != nil, c.AirSteps != nil
+	return p
+}
+
 // MessageDiagnostics is the non-secret provenance retained with one visible
 // assistant reply. Prompts, memories, request bodies, and credentials never
 // enter this payload.
@@ -52,30 +80,31 @@ type MessageDiagnostics struct {
 	// alongside the id is what lets the transcript stay readable after a persona
 	// is renamed or deleted, and it is what a mid-conversation persona divider is
 	// derived from — no new message role required.
-	PersonaID              string `json:"persona_id,omitempty"`
-	PersonaName            string `json:"persona_name,omitempty"`
-	RequestMillis          int64  `json:"request_ms,omitempty"`
-	PreparationMillis      int64  `json:"preparation_ms,omitempty"`
-	SchedulerWaitMillis    int64  `json:"scheduler_wait_ms,omitempty"`
-	FirstTokenMillis       int64  `json:"first_token_ms,omitempty"`
-	FirstActivityMillis    int64  `json:"first_activity_ms,omitempty"`
-	ModelLoadMillis        int64  `json:"model_load_ms,omitempty"`
-	PromptEvalMillis       int64  `json:"prompt_eval_ms,omitempty"`
-	PromptTokens           int    `json:"prompt_tokens,omitempty"`
-	CachedPromptTokens     int    `json:"cached_prompt_tokens,omitempty"`
-	GeneratedTokens        int    `json:"generated_tokens,omitempty"`
-	GenerationMillis       int64  `json:"generation_ms,omitempty"`
-	RepairMillis           int64  `json:"repair_ms,omitempty"`
-	ProviderCalls          int    `json:"provider_calls,omitempty"`
-	PromptBytes            int    `json:"prompt_bytes,omitempty"`
-	PromptLimitBytes       int    `json:"prompt_limit_bytes,omitempty"`
-	HistoryMessagesDropped int    `json:"history_messages_dropped,omitempty"`
-	Repaired               bool   `json:"repaired,omitempty"`
-	SemanticFallback       bool   `json:"semantic_fallback,omitempty"`
-	InitialMalformed       bool   `json:"initial_malformed,omitempty"`
-	MotionAction           string `json:"motion_action,omitempty"`
-	Mood                   Mood   `json:"mood,omitempty"`
-	MoodChanged            bool   `json:"mood_changed,omitempty"`
+	PersonaID              string           `json:"persona_id,omitempty"`
+	PersonaName            string           `json:"persona_name,omitempty"`
+	RequestMillis          int64            `json:"request_ms,omitempty"`
+	PreparationMillis      int64            `json:"preparation_ms,omitempty"`
+	SchedulerWaitMillis    int64            `json:"scheduler_wait_ms,omitempty"`
+	FirstTokenMillis       int64            `json:"first_token_ms,omitempty"`
+	FirstActivityMillis    int64            `json:"first_activity_ms,omitempty"`
+	ModelLoadMillis        int64            `json:"model_load_ms,omitempty"`
+	PromptEvalMillis       int64            `json:"prompt_eval_ms,omitempty"`
+	PromptTokens           int              `json:"prompt_tokens,omitempty"`
+	CachedPromptTokens     int              `json:"cached_prompt_tokens,omitempty"`
+	GeneratedTokens        int              `json:"generated_tokens,omitempty"`
+	GenerationMillis       int64            `json:"generation_ms,omitempty"`
+	RepairMillis           int64            `json:"repair_ms,omitempty"`
+	ProviderCalls          int              `json:"provider_calls,omitempty"`
+	PromptBytes            int              `json:"prompt_bytes,omitempty"`
+	PromptLimitBytes       int              `json:"prompt_limit_bytes,omitempty"`
+	HistoryMessagesDropped int              `json:"history_messages_dropped,omitempty"`
+	Repaired               bool             `json:"repaired,omitempty"`
+	SemanticFallback       bool             `json:"semantic_fallback,omitempty"`
+	InitialMalformed       bool             `json:"initial_malformed,omitempty"`
+	MotionAction           string           `json:"motion_action,omitempty"`
+	ProposedOutputs        *OutputProposals `json:"proposed_outputs,omitempty"`
+	Mood                   Mood             `json:"mood,omitempty"`
+	MoodChanged            bool             `json:"mood_changed,omitempty"`
 }
 
 // SessionPromptContext is the backend-owned per-session continuity snapshot

@@ -53,6 +53,9 @@ type ChatRequest struct {
 	JSONSchema json.RawMessage
 	// CompactJSON allows a tested structured decoder to suppress indentation.
 	CompactJSON bool `json:"-"`
+	// StructuredOutputByteLimit is an optional client-side bound for
+	// small autonomous Responses plans. Never sent to a provider.
+	StructuredOutputByteLimit int `json:"-"`
 	// ReasoningBudgetTokens is used only by providers with an explicit bounded-thinking API.
 	ReasoningBudgetTokens int
 	// OnBudget receives bounded prompt accounting without prompt contents.

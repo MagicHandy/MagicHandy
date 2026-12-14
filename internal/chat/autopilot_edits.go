@@ -8,7 +8,9 @@ import (
 )
 
 var (
+	errLayerAxisConflict    = errors.New("layer edits need distinct axes and cannot update an axis being removed")
 	errStrokeWidthOrder     = errors.New("stroke_width requires both min_percent and max_percent, with 10 <= min <= max")
+	errNoReboundTravel      = errors.New("rebounds vanish at the ten-point travel floor")
 	errReboundsWithoutFocus = errors.New("positive rebounds need local strokes: set focus.mix_percent to 1..99 for broad plus local, or 100 for local only")
 )
 

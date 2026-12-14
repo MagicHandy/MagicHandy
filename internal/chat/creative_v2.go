@@ -79,7 +79,7 @@ func ParseCreativeV2Reply(raw string, current motion.FlowSpec, limits config.Mot
 	if err != nil {
 		return AssistantResponse{}, current, nil, err
 	}
-	return AssistantResponse{Reply: proposal.Reply, NewMood: proposal.NewMood, StayUnchanged: proposal.StayUnchanged, continuousAction: proposal.Action}, next, labChangedControls(current, next), nil
+	return AssistantResponse{creativeAccents: explicitAccents(items), Reply: proposal.Reply, NewMood: proposal.NewMood, StayUnchanged: proposal.StayUnchanged, continuousAction: proposal.Action}, next, labChangedControls(current, next), nil
 }
 
 // creativeV2EditItems returns one item per named control. The contract asks

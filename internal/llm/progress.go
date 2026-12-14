@@ -3,6 +3,9 @@ package llm
 // ProviderProgress carries timing and counters only. Hidden reasoning and
 // prompt contents are deliberately excluded from diagnostics and callbacks.
 type ProviderProgress struct {
+	// OutputBytes counts uncommitted output text in this event. It is
+	// timing evidence only. A terminal success is still required.
+	OutputBytes        int
 	Activity           bool
 	LoadMillis         int64
 	PromptEvalMillis   int64

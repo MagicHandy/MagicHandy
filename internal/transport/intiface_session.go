@@ -25,7 +25,9 @@ type intifaceSessionOwner interface {
 	sessionReady(sessionCtx context.Context)
 	sessionFailedLocked(err error) func()
 	deviceRemovedLocked(deviceIndex uint32) func()
-	invalidateForEmergency()
+	// Optional completion runs only after a confirmed StopAllDevices,
+	// while the session write barrier is still held.
+	invalidateForEmergency() func()
 	paceAlive(now time.Time) bool
 	invalidateForClose()
 	stopForClose(connected bool) error
@@ -561,12 +563,18 @@ func (s *intifaceSession) EmergencyStop(ctx context.Context) error {
 		s.barrier--
 		s.mu.Unlock()
 	}()
+	var confirmed []func()
 	for _, owner := range owners {
-		owner.invalidateForEmergency()
+		if finish := owner.invalidateForEmergency(); finish != nil {
+			confirmed = append(confirmed, finish)
+		}
 	}
 	if err := s.requestOK(ctx, "StopAllDevices", nil); err != nil {
 		s.setSessionFailure(fmt.Errorf("Intiface StopAllDevices could not be confirmed: %w", err))
 		return err
+	}
+	for _, finish := range confirmed {
+		finish()
 	}
 	return nil
 }

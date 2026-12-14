@@ -640,6 +640,7 @@ func (s *Server) persistPendingChatCompletion(sessionID string, result chat.Resu
 	diagnostics.Repaired = result.Repaired
 	diagnostics.SemanticFallback = result.SemanticFallback
 	diagnostics.InitialMalformed = result.InitialMalformed
+	diagnostics.ProposedOutputs = result.Response.Motion.ProposedOutputs()
 	if result.Response.Motion != nil {
 		diagnostics.MotionAction = result.Response.Motion.Action
 	}

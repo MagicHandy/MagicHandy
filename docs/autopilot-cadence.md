@@ -1,11 +1,60 @@
 # Autopilot cadence and autonomy
 
+## Preserving a choice across decisions
+
+Creative v2 keeps an explicitly repeated sweep, inertia or rebound group
+while changing other controls. Recalling the full score retains all three.
+An omitted accent can still relax. A local planner can spend its existing
+single correction on a positive rebound edit that makes no difference
+to the seeded travel, or a Layered edit that removes and updates one axis.
+The previous plan remains active on rejection.
+
+The independent vibration planner can see when motor resolution and
+smoothing could merge distinct accents. The preview checks four possible
+tick offsets on the coarsest motor. This is advice for a free choice.
+Requested counts, levels, output limits and holds remain authoritative.
+The [December experiments](autopilot-execution-2026-12-13.md) also
+compare pace guidance and preferences. These remain opt-in tests.
+
+For interactive chat, the saved diagnostics separate the validated
+proposal from transport delivery. The main motion action can remain
+`none` alongside a proposed vibration change. The optional
+`proposed_outputs` block records a proposed speed setting and flags for
+vibration envelope, level, tempo and air steps. Missing data in older
+history does not establish whether any of those outputs changed.
+
+## Hosted motion reliability
+
+The vibration response schema separates follow, steady, cyclic modes
+(wave and pulse) and off. Steady takes a single `level_percent` of Max.
+The parser also accepts earlier valid steady envelopes with equal endpoints
+and a zero period. Only the cyclic branch accepts
+beat, rise, rest, accent and restart controls. Null preserves an existing
+output when the action allows it. Starting still requires a concrete
+choice. Missing, paused and suspended devices retain their restrictions.
+
+For continuous autonomous ChatGPT motion, the Responses adapter discards
+a structured draft exceeding 8,192 decoded UTF-8 bytes. An overrun holds
+motion through the existing failure path. Only a complete, validated
+proposal may enter the engine. This bound is local to the application and
+does not affect ordinary chat, spoken check-ins or local models.
+The trace records `planner_stream_limit` or `planner_stream_deadline`
+with event timing, draft byte counts and segment number. It omits content.
+See the [follow-up trials](autopilot-follow-up-2026-12-13.md).
+
 ## Independent vibration phrases
 
 For a vibrator playing independently, Advanced models can plan up to six
 beats and one final rest per group. The change preference controls how
 often the planner revisits the pattern. A group can repeat many times
-between decisions. The last four admitted envelopes include estimates
+between decisions. The planner measures repeating motor steps after
+allowing the quantizer to settle for one cycle. It distinguishes long
+unchanged positive levels from silence and authored rests. An available
+linked vibrator following a moving source can also report a positive
+command unchanged for more than two seconds. This is advice when the
+pattern is free. It does not force a change to the level or following mode.
+
+The last four admitted envelopes include estimates
 of motor resolution and holds. Repetition feedback guides improvisation
 and leaves explicit user holds in force. See
 [ADR 0078](decisions/0078-vibration-phrases.md) and the

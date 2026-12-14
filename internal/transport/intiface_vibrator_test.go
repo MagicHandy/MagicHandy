@@ -403,3 +403,51 @@ func TestLinkedSessionStartsTheVibratorOnTheStrokersClock(t *testing.T) {
 		t.Fatalf("vibrator origin %v, want the stroker's %v", got, start)
 	}
 }
+
+func TestVibratorConfirmedEmergencyRetiresPreparedSilence(t *testing.T) {
+	f := newVibratorFixture(t, nil)
+	run := f.selectAndArm(.4, vibration.FollowSteady)
+	ctx := context.Background()
+	if _, err := run.AppendPoints(ctx, strokeCommand("s", 10000)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Play(ctx, PlayCommand{StreamID: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	f.pace(2 * time.Second)
+	if err := f.hub.EmergencyStop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	writes := countKind(f.server, "ScalarCmd")
+	for range 4 {
+		f.pace(100 * time.Millisecond)
+	}
+	if got := countKind(f.server, "ScalarCmd"); got != writes {
+		t.Fatalf("writes after Stop: %d -> %d", writes, got)
+	}
+	if status := f.vibrator.Status(); !status.Suspended || status.LevelPercent != 0 {
+		t.Fatal("Stop did not persist")
+	}
+}
+
+func TestVibratorEmergencyConfirmationCannotAffectFreshRun(t *testing.T) {
+	f := newVibratorFixture(t, nil)
+	run := f.selectAndArm(.4, vibration.FollowSteady)
+	ctx := context.Background()
+	finish := f.vibrator.invalidateForEmergency()
+	if err := f.vibrator.ResumeAt(f.vibrator.ControlGeneration()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.AppendPoints(ctx, strokeCommand("fresh", 10000)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Play(ctx, PlayCommand{StreamID: "fresh"}); err != nil {
+		t.Fatal(err)
+	}
+	f.pace(2 * time.Second)
+	before := f.vibrator.Status().LevelPercent
+	finish()
+	if before == 0 || f.vibrator.Status().LevelPercent != before {
+		t.Fatal("stale confirmation altered a new run")
+	}
+}

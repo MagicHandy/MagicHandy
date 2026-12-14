@@ -17,6 +17,8 @@ func (e *CloudError) HoldMotion() bool { return true }
 
 func (e *CloudError) Error() string {
 	switch e.Kind {
+	case "plan_too_large":
+		return "The planner exceeded the structured response size limit."
 	case "refusal":
 		return "The selected cloud provider declined this request."
 	case "quota":

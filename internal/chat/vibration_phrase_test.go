@@ -95,3 +95,62 @@ func TestLinkedVibrationHoldsPreserveOnlyRequestedOutputs(t *testing.T) {
 		}
 	}
 }
+
+func TestVibrationPhrasePreviewAdviceOnlyForPlanning(t *testing.T) {
+	v := &VibrationContext{Ready: true, Independent: true, Recent: []motion.VibrationRecord{
+		{Spec: motion.VibrationSpec{Mode: "wave", Beats: 5, Accent: "build"}, PreviewLevels: 3, AccentMerged: true},
+	}}
+	for _, planning := range []bool{false, true} {
+		var b strings.Builder
+		writeVibrationPlanningFacts(&b, v, planning)
+		if got := strings.Contains(b.String(), "round distinct beat peaks together"); got != planning {
+			t.Fatalf("planning=%v: %s", planning, b.String())
+		}
+	}
+}
+
+func TestVibrationPhraseLongStepAdvice(t *testing.T) {
+	v := &VibrationContext{Ready: true, Independent: true, Recent: []motion.VibrationRecord{
+		{Spec: motion.VibrationSpec{Mode: "wave", PeriodSeconds: 8}, PreviewLevels: 3, PlateauMS: 5200},
+	}}
+	for _, ms := range []int{0, 2000, 2300} {
+		v.Recent[0].PositivePlateauMS = ms
+		for _, plan := range []bool{false, true} {
+			var b strings.Builder
+			writeVibrationPlanningFacts(&b, v, plan)
+			if strings.Contains(b.String(), "2.3s outside rests") != (ms == 2300 && plan) {
+				t.Fatal(b.String())
+			}
+		}
+	}
+}
+
+func TestVibrationPhraseLinkedWriteAgeScope(t *testing.T) {
+	v := &VibrationContext{Ready: true, Independent: true, Follow: "depth", Current: &motion.VibrationSpec{Mode: "follow"}, PositiveWriteAgeMS: 15000}
+	s := &MotionContext{Running: true, Outputs: &OutputContext{Strokers: 1, Vibrator: v}}
+	c := Capabilities{Motion: true, MotionMode: MotionModeLayered, AdvancedMotion: true}
+	check := func(want bool) {
+		t.Helper()
+		if strings.Contains(motionContinuation(c, s), "positive motor command") != want {
+			t.Fatalf("unexpected guidance for %+v", v)
+		}
+	}
+	check(true)
+	v.PositiveWriteAgeMS = 2000
+	check(false)
+	v.PositiveWriteAgeMS = 2300
+	s.Paused = true
+	check(false)
+	s.Paused = false
+	v.Stopped = true
+	check(false)
+	v.Stopped = false
+	v.Follow = "steady"
+	check(false)
+	v.Follow = "depth"
+	v.Current.Mode = "wave"
+	check(false)
+	v.Current.Mode = "follow"
+	s.Outputs.Strokers = 0
+	check(false)
+}

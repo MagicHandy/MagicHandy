@@ -30,6 +30,10 @@ func motionContinuation(c Capabilities, state *MotionContext) string {
 		suffix += autonomousEditGuide(c.MotionMode)
 	}
 	if vibrationControlAvailable(c, state) && state.Outputs.Strokers > 0 && state.Outputs.Vibrator.Available() && !state.Paused {
+		v := state.Outputs.Vibrator
+		if state.Running && v.Current != nil && v.Current.Mode == "follow" && v.Follow != "steady" && v.PositiveWriteAgeMS > 2000 {
+			suffix += " The linked vibrator's last positive motor command has stayed unchanged for over two seconds. If variation is wanted and vibration is free, develop its rhythm within the requested strength. Preserve requested following, holds and stroker settings."
+		}
 		return continuousOpening + strings.Replace(linkedVibrationHold, "%s", empty, 1) + continuousDevelopment + suffix
 	}
 	return continuousAutopilotMessage(empty) + suffix

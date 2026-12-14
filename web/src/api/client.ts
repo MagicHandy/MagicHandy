@@ -1046,8 +1046,8 @@ export const api = {
     request<{ model_state?: string; worker: VoiceWorkerStatus }>("POST", `/api/voice/workers/${role}/model`, { loaded }),
   voiceWorkerTest: (role: "tts" | "asr", body: { text: string; delay_ms: number }) =>
     request<{ request: VoiceRequestSnapshot }>("POST", `/api/voice/workers/${role}/test`, body),
-  voiceRequest: (id: string, signal?: AbortSignal) =>
-    request<{ request: VoiceRequestSnapshot }>("GET", `/api/voice/requests/${encodeURIComponent(id)}`, undefined, signal),
+  voiceRequest: (id: string, signal?: AbortSignal, waitForTranscript = false) =>
+    request<{ request: VoiceRequestSnapshot }>("GET", `/api/voice/requests/${encodeURIComponent(id)}${waitForTranscript ? "?wait=1" : ""}`, undefined, signal),
   voiceRequestCancel: (id: string) =>
     request<{ request: VoiceRequestSnapshot }>("POST", `/api/voice/requests/${encodeURIComponent(id)}/cancel`),
   voiceRequestPlayed: (id: string) =>

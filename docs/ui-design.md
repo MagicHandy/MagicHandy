@@ -1308,6 +1308,13 @@ Stop red or running green. Emergency Stop closes capture and invalidates queued
 transcription and speech playback before recognized text can enter Chat; stale
 request generations cannot dispatch motion afterward.
 
+During hands-free capture the menu identifies Silero or the energy
+fallback. Confident neural endpoints may shorten pauses set to 900 ms
+or less. Hands-free speech captured during local playback goes to the
+message draft for review, including apparent controls. The permanent
+Emergency Stop and hold-to-talk remain available through their existing
+paths. See [speech detection](speech-detectors-2026-12-13.md).
+
 Local TTS uses one provider dropdown: Faster Qwen3-TTS (managed),
 Chatterbox Turbo (managed), an external OpenAI-compatible endpoint, ElevenLabs,
 or a custom worker. Managed choices expose only their module root, model,

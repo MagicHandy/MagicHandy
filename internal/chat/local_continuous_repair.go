@@ -46,7 +46,11 @@ func AutopilotEditCorrection(cause error) string {
 	case errors.As(cause, &conflict):
 		return "The geometry already sets the required controls. Omit conflicting fields from the JSON. Do not use remove_layers to omit fields. Keep independent pace edits if wanted, or omit geometry for custom work."
 	case errors.Is(cause, errStrokeWidthOrder), errors.Is(cause, motion.ErrFlowRangeFloor), errors.Is(cause, motion.ErrFlowRangeCeiling):
-		return "Omit stroke_width entirely for named full or alternating geometry. full_and_base and full_and_tip already mix short and full strokes. Only for custom distances set 10 <= min_percent <= max_percent <= outer band width."
+		return "Omit stroke_width entirely for named full or alternating geometry. full_and_base and full_and_tip by themselves set the anchor and alternate short and full strokes. Do not use remove_layers or rebuild their range or center layers. Omit layers unless a separate pace change is requested. Only for custom distances set 10 <= min_percent <= max_percent <= outer band width."
+	case errors.Is(cause, errLayerAxisConflict):
+		return "Choose each layer axis once. To replace a layer, edit its fields together under layers and leave that axis out of remove_layers. To delete it, include it only in remove_layers. Preserve independent edits."
+	case errors.Is(cause, errNoReboundTravel):
+		return "The proposed rebounds produce no change in travel. Retain more width per return so local width times the retained fraction stays above 10, e.g. 75 percent retained at width 30. Respect fixed reach, speed and all requested controls."
 	case errors.Is(cause, errReboundsWithoutFocus):
 		return "Include a complete focus edit alongside positive rebounds. For full plus short strokes use a mixed focus (1..99) with a shorter local width such as 30 and enough room for the shrinking returns. For full strokes alone omit rebounds."
 	}

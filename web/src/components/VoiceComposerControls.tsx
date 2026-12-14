@@ -3,15 +3,15 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { MicrophoneIcon } from "../shell/icons";
 import { encodePCM16WAV, recordingToWAV } from "../util/recording";
-import { VoiceActivitySegmenter } from "../util/voice-activity";
+import { HandsFreeInput, prepareDetector } from "../util/hands-free";
+import { VoiceSegmentQueue, type VoiceSegment } from "../util/voice-queue";
+import { hasSpeechPlayback } from "../util/audio";
 import { openPCMStream, type PCMStream } from "../util/voice-capture";
-import { readVoice, waitForVoice } from "../util/voice-read";
+import { transcribeRecording } from "../util/transcription";
 import { RangeInput } from "./RangeInput";
 
 const HOLD_RECORDING_LIMIT_SECONDS = 30;
 const WARM_MICROPHONE_MS = 60_000;
-const UPLOAD_TIMEOUT_MS = 30_000;
-const MAX_PENDING_SEGMENTS = 3;
 const VOICE_STOP_EVENT = "magichandy:emergency-stop";
 
 type CaptureMode = "hands_free" | "hold";
@@ -32,7 +32,7 @@ interface VoiceComposerControlsProps {
   onActivityChange: (active: boolean) => void;
   // Handoff ends when the composer accepts the words. Recognition of the
   // next phrase can start even while the conversation model is answering.
-  onTranscript: (transcript: string, stopSequence?: number) => void | Promise<void>;
+  onTranscript: (transcript: string, stopSequence?: number, review?: boolean) => void | Promise<void>;
   queuedTranscripts?: number;
   showError: (message: string) => void;
 }
@@ -42,11 +42,23 @@ interface AudioInput {
   label: string;
 }
 
-interface PendingSegment {
-  samples: Float32Array;
-  sampleRate: number;
+interface CaptureInput {
+  pcm: PCMStream;
+  vad: HandsFreeInput | null;
   session: number;
-  stopSequence?: number;
+  sequence?: number;
+  held: Float32Array[];
+  frames: number;
+}
+
+function joinBlocks(blocks: Float32Array[], frames: number) {
+  const samples = new Float32Array(frames);
+  let offset = 0;
+  for (const block of blocks) {
+    samples.set(block, offset);
+    offset += block.length;
+  }
+  return samples;
 }
 
 export function VoiceComposerControls({
@@ -81,17 +93,16 @@ export function VoiceComposerControls({
   const mounted = useRef(true);
   const wantsCapture = useRef(false);
   const recorder = useRef<MediaRecorder | null>(null);
-  const discardedRecorders = useRef(new WeakSet<MediaRecorder>());
   const microphoneStream = useRef<MediaStream | null>(null);
   const decoderContext = useRef<AudioContext | null>(null);
-  const pcmStream = useRef<PCMStream | null>(null);
-  const segmenter = useRef<VoiceActivitySegmenter | null>(null);
-  const segmentQueue = useRef<PendingSegment[]>([]);
-  const drainingSegments = useRef(false);
-  const activeRequestID = useRef("");
+  const input = useRef<CaptureInput | null>(null);
+  const openingPCM = useRef<AbortController | null>(null);
+  const wasSpeaking = useRef(false);
+  const segmentQueue = useRef(new VoiceSegmentQueue());
+  const [neural, setNeural] = useState(false);
+  const drainingSession = useRef<number | null>(null);
   const activeRequestAbort = useRef<AbortController | null>(null);
   const captureSession = useRef(0);
-  const handsFreeStopSequence = useRef<number | undefined>(undefined);
   const recordingTimer = useRef<number | null>(null);
   const countdownTimer = useRef<number | null>(null);
   const warmTimer = useRef<number | null>(null);
@@ -136,6 +147,7 @@ export function VoiceComposerControls({
     setMode(normalizeMode(next.input_mode));
     setSensitivity(next.input_sensitivity);
     setSilenceMillis(next.input_silence_ms);
+    if (next.input_noise_suppression !== noiseSuppression) releaseMicrophone();
     setNoiseSuppression(next.input_noise_suppression);
   }
 
@@ -143,9 +155,11 @@ export function VoiceComposerControls({
     mounted.current = true;
     const emergencyStop = () => abortCapture();
     window.addEventListener(VOICE_STOP_EVENT, emergencyStop);
+    window.addEventListener("pagehide", emergencyStop);
     return () => {
       mounted.current = false;
       window.removeEventListener(VOICE_STOP_EVENT, emergencyStop);
+      window.removeEventListener("pagehide", emergencyStop);
       abortCapture();
       onActivityChange(false);
     };
@@ -205,7 +219,6 @@ export function VoiceComposerControls({
       return null;
     }
 
-    setArming(true);
     try {
       const audio: MediaTrackConstraints = {
         echoCancellation: true,
@@ -231,149 +244,208 @@ export function VoiceComposerControls({
       void refreshAudioInputs();
       return stream;
     } catch (error) {
-      releaseMicrophone();
-      if (mounted.current) showError(error instanceof Error ? error.message : t("Microphone permission was denied."));
+      if (mounted.current && session === captureSession.current) {
+        releaseMicrophone();
+        showError(error instanceof Error ? error.message : t("Microphone permission was denied."));
+      }
       return null;
-    } finally {
-      if (mounted.current) setArming(false);
     }
   }
 
-  async function startHandsFree() {
-    if (disabled || !ready || active) return;
-    wantsCapture.current = true;
-    clearWarmTimer();
-    const session = ++captureSession.current;
-    const captureStopSequence = stopSequenceRef.current;
-    handsFreeStopSequence.current = captureStopSequence;
-    const stream = await acquireMicrophone(session);
-    if (!stream || !mounted.current || session !== captureSession.current) {
-      wantsCapture.current = false;
-      if (session === captureSession.current) handsFreeStopSequence.current = undefined;
+  async function startCapture(handsFree: boolean) {
+    if (disabled || !ready || active || wantsCapture.current || recorder.current || input.current) return;
+    const direct = handsFree || typeof AudioWorkletNode !== "undefined";
+    if (!direct && typeof MediaRecorder === "undefined") {
+      showError(t("Hold-to-talk requires MediaRecorder support in this browser."));
       return;
     }
-    const buffered: Float32Array[] = [];
-    let vad: VoiceActivitySegmenter | null = null;
-    try {
-      const pcm = await openPCMStream(stream, (samples) => {
-        if (vad) handlePCMSamples(vad, samples, pcm.sampleRate, session, captureStopSequence);
-        else buffered.push(samples);
-      });
-      if (!wantsCapture.current || session !== captureSession.current) {
-        pcm.stop();
-        releaseMicrophone();
-        return;
-      }
-      vad = new VoiceActivitySegmenter({
-        sampleRate: pcm.sampleRate,
-        sensitivity,
-        silenceMillis,
-      });
-      pcmStream.current = pcm;
-      segmenter.current = vad;
-      setListening(true);
-      setSpeechDetected(false);
-      for (const samples of buffered) handlePCMSamples(vad, samples, pcm.sampleRate, session, captureStopSequence);
-    } catch (error) {
+    const session = ++captureSession.current;
+    const sequence = stopSequenceRef.current;
+    wantsCapture.current = true;
+    setArming(true);
+    clearWarmTimer();
+    const controller = new AbortController();
+    openingPCM.current = controller;
+    const preparing = handsFree ? prepareDetector(controller.signal) : undefined;
+    const stream = await acquireMicrophone(session);
+    if (!mounted.current || session !== captureSession.current) return;
+    if (!stream || !wantsCapture.current) {
+      controller.abort();
+      openingPCM.current = null;
       wantsCapture.current = false;
-      if (session === captureSession.current) handsFreeStopSequence.current = undefined;
-      releaseMicrophone();
-      if (mounted.current) showError(error instanceof Error ? error.message : t("Continuous microphone capture could not start."));
+      setArming(false);
+      return;
     }
+    if (direct) {
+      try {
+        const detector = preparing && await preparing;
+        if (session !== captureSession.current || controller.signal.aborted) return;
+        const pcm = await openPCMStream(stream, (samples) => {
+          if (session === captureSession.current) acceptSamples(samples);
+        }, controller.signal, () => {
+          if (session !== captureSession.current) return;
+          abortCapture();
+          showError(t("The browser could not record from the selected microphone."));
+        });
+        if (session !== captureSession.current || !wantsCapture.current) {
+          pcm.stop();
+          return;
+        }
+        const vad = handsFree ? new HandsFreeInput({ sampleRate: pcm.sampleRate, sensitivity, silenceMillis, detector }) : null;
+        input.current = { pcm, vad, sequence, session, held: [], frames: 0 };
+        setArming(false);
+        if (handsFree) {
+          setNeural(!!detector);
+          setListening(true);
+          setSpeechDetected(false);
+        } else {
+          setRecording(true);
+          startRecordingTimers();
+        }
+        return;
+      } catch (error) {
+        controller.abort();
+        if (session !== captureSession.current) return;
+        if (handsFree || typeof MediaRecorder === "undefined") {
+          abortCapture();
+          showError(error instanceof Error ? error.message : t("Continuous microphone capture could not start."));
+          return;
+        }
+        // A browser without working AudioWorklet can still use hold-to-talk.
+      } finally {
+        if (openingPCM.current === controller) openingPCM.current = null;
+      }
+    }
+    openingPCM.current = null;
+    startRecorder(stream, session, sequence);
   }
 
-  function handlePCMSamples(vad: VoiceActivitySegmenter, samples: Float32Array, sampleRate: number, session: number, captureStopSequence?: number) {
-    if (session !== captureSession.current || !wantsCapture.current) return;
-    const result = vad.push(samples);
-    setSpeechDetected(result.speaking);
+  function acceptSamples(samples: Float32Array) {
+    const current = input.current;
+    if (!current) return;
+    const { pcm, vad, sequence, session } = current;
+    if (!vad) {
+      // Limit by audio time as well as the UI timer in a throttled tab.
+      const left = pcm.sampleRate * HOLD_RECORDING_LIMIT_SECONDS - current.frames;
+      if (left <= 0) return;
+      const block = samples.length <= left ? samples : samples.subarray(0, left);
+      current.held.push(block);
+      current.frames += block.length;
+      if (samples.length >= left) stopHoldRecording();
+      return;
+    }
+    const result = vad.push(samples, hasSpeechPlayback());
+    if (result.speaking !== wasSpeaking.current) {
+      wasSpeaking.current = result.speaking;
+      setSpeechDetected(result.speaking);
+    }
     const now = performance.now();
     if (now - lastLevelUpdate.current >= 80) {
       lastLevelUpdate.current = now;
       setInputLevel(result.level);
     }
-    if (result.segment) enqueueSegment({ samples: result.segment, sampleRate, session, stopSequence: captureStopSequence });
-  }
-
-  function stopHandsFree(discard = false) {
-    wantsCapture.current = false;
-    const activeVAD = segmenter.current;
-    const sampleRate = pcmStream.current?.sampleRate;
-    const captureStopSequence = handsFreeStopSequence.current;
-    handsFreeStopSequence.current = undefined;
-    pcmStream.current?.stop();
-    pcmStream.current = null;
-    segmenter.current = null;
-    setListening(false);
-    setSpeechDetected(false);
-    setInputLevel(0);
-    releaseMicrophone();
-    if (!discard && activeVAD && sampleRate) {
-      const finalSegment = activeVAD.flush();
-      if (finalSegment) enqueueSegment({
-        samples: finalSegment,
-        sampleRate,
-        session: captureSession.current,
-        stopSequence: captureStopSequence,
-      });
+    if (result.segment) {
+      const { brief, controlOnly, review } = result;
+      enqueueSegment(result.segment, pcm.sampleRate, session, { sequence, brief, controlOnly, review });
     }
   }
 
-  function enqueueSegment(next: PendingSegment) {
-    if (next.session !== captureSession.current) return;
-    if (segmentQueue.current.length >= MAX_PENDING_SEGMENTS) {
+  async function finishPCM() {
+    const current = input.current;
+    if (!current || !wantsCapture.current) return;
+    wantsCapture.current = false;
+    const { session, pcm, vad, sequence } = current;
+    setListening(false);
+    setRecording(false);
+    setProcessing(true);
+    try {
+      // finish() has a bounded drain inside the worklet adapter.
+      if (pcm.finish) await pcm.finish();
+      else pcm.stop();
+    } catch {
+      if (session === captureSession.current) {
+        abortCapture();
+        showError(t("The browser could not record from the selected microphone."));
+      }
+      return;
+    }
+    if (current !== input.current || session !== captureSession.current) return;
+    input.current = null;
+    wasSpeaking.current = false;
+    setSpeechDetected(false);
+    setInputLevel(0);
+    if (vad) releaseMicrophone();
+    else scheduleWarmRelease();
+    const final = vad?.flush();
+    const samples = vad ? final?.segment : joinBlocks(current.held, current.frames);
+    if (!vad && !samples?.some(value => Math.abs(value) >= 1 / 65536)) {
+      // Skip only digital silence. A minimum-duration gate can lose a
+      // very short instruction, and manual capture allows quiet words.
+      showError(t("No speech was recognized."));
+    } else if (samples?.length) {
+      enqueueSegment(samples, pcm.sampleRate, session, { sequence, manual: !vad, review: final?.review });
+    }
+    if (drainingSession.current === null) setProcessing(false);
+  }
+
+  function enqueueSegment(samples: Float32Array, rate: number, session: number, options: Omit<VoiceSegment, "wav">) {
+    if (session !== captureSession.current) return;
+    // Keep only recognizer-rate PCM16 while the worker is busy.
+    const wav = new Blob([encodePCM16WAV([samples], rate)], { type: "audio/wav" });
+    if (!segmentQueue.current.add({ wav, ...options })) {
       showError(t("Voice transcription is falling behind; pause briefly before continuing."));
       return;
     }
-    segmentQueue.current.push(next);
     setQueuedSegments(segmentQueue.current.length);
     setProcessing(true);
-    void drainSegmentQueue();
+    void drainSegmentQueue(session);
   }
 
-  async function drainSegmentQueue() {
-    if (drainingSegments.current) return;
-    drainingSegments.current = true;
+  async function drainSegmentQueue(session: number) {
+    if (drainingSession.current !== null) return;
+    drainingSession.current = session;
     try {
-      while (segmentQueue.current.length) {
-        const next = segmentQueue.current.shift();
-        setQueuedSegments(segmentQueue.current.length);
-        if (!next || next.session !== captureSession.current) continue;
-        try {
-          const bytes = encodePCM16WAV([next.samples], next.sampleRate);
-          const payload = new Uint8Array(bytes.byteLength);
-          payload.set(bytes);
-          const transcript = await transcribe(new Blob([payload], { type: "audio/wav" }), next.session, next.stopSequence);
-          if (transcript && next.session === captureSession.current) {
-            await onTranscriptRef.current(transcript, next.stopSequence);
-          }
-        } catch (error) {
-          if (mounted.current && next.session === captureSession.current) {
-            showError(error instanceof Error ? error.message : t("Transcription failed."));
-          }
-        }
+      while (session === captureSession.current && segmentQueue.current.length) {
+        const queue = segmentQueue.current;
+        const pending = queue.next(item => recognize(item, session));
+        setQueuedSegments(queue.length);
+        const next = await pending;
+        if (!mounted.current || session !== captureSession.current) return;
+        setQueuedSegments(queue.length);
+        if (next?.review) await onTranscriptRef.current(next.text, next.sequence, true);
+        else if (next) await onTranscriptRef.current(next.text, next.sequence);
+      }
+    } catch (error) {
+      if (mounted.current && session === captureSession.current) {
+        showError(error instanceof Error ? error.message : t("Transcription failed."));
       }
     } finally {
-      drainingSegments.current = false;
-      if (mounted.current) setProcessing(false);
+      if (drainingSession.current === session) {
+        drainingSession.current = null;
+        if (mounted.current && (!input.current || wantsCapture.current)) setProcessing(false);
+      }
     }
   }
 
-  async function startHoldRecording() {
-    if (disabled || !ready || active || recorder.current) return;
-    if (typeof MediaRecorder === "undefined") {
-      showError(t("Hold-to-talk requires MediaRecorder support in this browser."));
-      return;
+  async function recognize({ wav, sequence, manual }: VoiceSegment, session: number) {
+    if (!mounted.current || session !== captureSession.current) return;
+    const job = new AbortController();
+    activeRequestAbort.current = job;
+    try {
+      const transcript = await transcribeRecording(wav, sequence, job);
+      if (!mounted.current || session !== captureSession.current) return;
+      if (transcript) return transcript;
+      if (manual) showError(t("No speech was recognized."));
+    } catch (error) {
+      if (mounted.current && session === captureSession.current) {
+        showError(error instanceof Error ? error.message : t("Transcription failed."));
+      }
+    } finally {
+      if (activeRequestAbort.current === job) activeRequestAbort.current = null;
     }
-    wantsCapture.current = true;
-    clearWarmTimer();
-    const session = ++captureSession.current;
-    const captureStopSequence = stopSequenceRef.current;
-    const stream = await acquireMicrophone(session);
-    if (!stream || !mounted.current || session !== captureSession.current) {
-      wantsCapture.current = false;
-      return;
-    }
+  }
 
+  function startRecorder(stream: MediaStream, session: number, captureStopSequence?: number) {
     try {
       const preferred = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"]
         .find((mime) => MediaRecorder.isTypeSupported(mime));
@@ -382,30 +454,31 @@ export function VoiceComposerControls({
       recorder.current = nextRecorder;
       nextRecorder.ondataavailable = (event) => { if (event.data.size > 0) chunks.push(event.data); };
       nextRecorder.onerror = () => {
-        discardedRecorders.current.add(nextRecorder);
+        if (session !== captureSession.current || recorder.current !== nextRecorder) return;
         showError(t("The browser could not record from the selected microphone."));
-        stopHoldRecording(true);
+        abortCapture();
       };
       nextRecorder.onstart = () => {
-        if (!mounted.current || nextRecorder !== recorder.current) return;
+        if (!mounted.current || session !== captureSession.current || !wantsCapture.current || nextRecorder !== recorder.current) return;
         setArming(false);
         setRecording(true);
         startRecordingTimers();
       };
       nextRecorder.onstop = () => {
-        if (recorder.current === nextRecorder) recorder.current = null;
+        if (session !== captureSession.current || recorder.current !== nextRecorder) return;
+        recorder.current = null;
+        wantsCapture.current = false;
+        setArming(false);
         clearRecordingTimers();
         scheduleWarmRelease();
         if (mounted.current) setRecording(false);
-        if (discardedRecorders.current.has(nextRecorder)) {
-          if (mounted.current) setProcessing(false);
-          return;
-        }
+        setProcessing(true);
         void finishHoldRecording(nextRecorder.mimeType || preferred || "audio/webm", chunks, session, captureStopSequence);
       };
       nextRecorder.start(100);
     } catch (error) {
       recorder.current = null;
+      setArming(false);
       wantsCapture.current = false;
       releaseMicrophone();
       if (mounted.current) showError(error instanceof Error ? error.message : t("The browser could not start microphone recording."));
@@ -413,12 +486,20 @@ export function VoiceComposerControls({
   }
 
   function stopHoldRecording(discard = false) {
-    wantsCapture.current = false;
     clearRecordingTimers();
+    if (!discard && input.current && !input.current.vad) {
+      void finishPCM();
+      return;
+    }
+    if (!discard && wantsCapture.current && !recorder.current) {
+      abortCapture();
+      return;
+    }
+    wantsCapture.current = false;
     const current = recorder.current;
+    if (discard) recorder.current = null;
     if (current && current.state !== "inactive") {
-      if (discard) discardedRecorders.current.add(current);
-      else if (mounted.current) setProcessing(true);
+      if (!discard && mounted.current) setProcessing(true);
       current.stop();
     }
     if (mounted.current) {
@@ -430,77 +511,39 @@ export function VoiceComposerControls({
   async function finishHoldRecording(mimeType: string, chunks: Blob[], session: number, captureStopSequence?: number) {
     const blob = new Blob(chunks, { type: mimeType });
     if (blob.size === 0 || !mounted.current || session !== captureSession.current) {
-      if (mounted.current) setProcessing(false);
+      if (mounted.current && session === captureSession.current) setProcessing(false);
       return;
     }
     try {
       const context = decoderContext.current ?? new AudioContext();
       decoderContext.current = context;
       const wav = await recordingToWAV(blob, context);
-      const transcript = await transcribe(wav, session, captureStopSequence);
+      const transcript = await recognize({ wav, sequence: captureStopSequence, manual: true }, session);
       if (transcript && mounted.current && session === captureSession.current) {
         await onTranscriptRef.current(transcript, captureStopSequence);
-      } else if (mounted.current && session === captureSession.current) {
-        showError(t("No speech was recognized."));
       }
     } catch (error) {
       if (mounted.current && session === captureSession.current) showError(error instanceof Error ? error.message : t("Transcription failed."));
     } finally {
-      if (mounted.current && session === captureSession.current) setProcessing(false);
-      scheduleWarmRelease();
-    }
-  }
-
-  async function transcribe(wav: Blob, session: number, captureStopSequence?: number): Promise<string> {
-    const requestAbort = new AbortController();
-    activeRequestAbort.current = requestAbort;
-    let uploadTimedOut = false;
-    const uploadTimer = window.setTimeout(() => {
-      uploadTimedOut = true;
-      requestAbort.abort();
-    }, UPLOAD_TIMEOUT_MS);
-    try {
-      const submitted = await api.voiceTranscribe(wav, "wav", captureStopSequence, requestAbort.signal);
-      window.clearTimeout(uploadTimer);
-      activeRequestID.current = submitted.request.id;
-      let transcriptionTimedOut = false;
-      const transcriptionTimer = window.setTimeout(() => {
-        transcriptionTimedOut = true;
-        requestAbort.abort();
-        void api.voiceRequestCancel(submitted.request.id).catch(() => undefined);
-      }, 90_000);
-      try {
-        return await waitForTranscript(submitted.request.id, () => session !== captureSession.current, requestAbort.signal);
-      } catch (error) {
-        if (transcriptionTimedOut && session === captureSession.current) throw new Error(t("Transcription timed out."));
-        throw error;
-      } finally {
-        window.clearTimeout(transcriptionTimer);
+      if (mounted.current && session === captureSession.current) {
+        setProcessing(false);
+        scheduleWarmRelease();
       }
-    } catch (error) {
-      if (uploadTimedOut && session === captureSession.current) throw new Error(t("Transcription upload timed out."));
-      throw error;
-    } finally {
-      window.clearTimeout(uploadTimer);
-      activeRequestID.current = "";
-      if (activeRequestAbort.current === requestAbort) activeRequestAbort.current = null;
     }
   }
 
   function abortCapture() {
     captureSession.current++;
     wantsCapture.current = false;
-    segmentQueue.current = [];
-    handsFreeStopSequence.current = undefined;
-    segmenter.current?.reset();
-    segmenter.current = null;
-    pcmStream.current?.stop();
-    pcmStream.current = null;
-    const requestID = activeRequestID.current;
-    activeRequestID.current = "";
+    segmentQueue.current = new VoiceSegmentQueue();
+    drainingSession.current = null;
+    wasSpeaking.current = false;
+    openingPCM.current?.abort();
+    openingPCM.current = null;
+    input.current?.pcm.stop();
+    input.current = null;
     activeRequestAbort.current?.abort();
     activeRequestAbort.current = null;
-    if (requestID) void api.voiceRequestCancel(requestID).catch(() => undefined);
     stopHoldRecording(true);
     releaseMicrophone();
     if (mounted.current) {
@@ -546,7 +589,7 @@ export function VoiceComposerControls({
     if (warmTimer.current !== null || !microphoneStream.current || !mounted.current) return;
     warmTimer.current = window.setTimeout(() => {
       warmTimer.current = null;
-      if (!recorder.current) releaseMicrophone();
+      if (!recorder.current && !input.current && !wantsCapture.current) releaseMicrophone();
     }, WARM_MICROPHONE_MS);
   }
 
@@ -562,6 +605,7 @@ export function VoiceComposerControls({
       setMode(normalizeMode(saved.input_mode));
       setSensitivity(saved.input_sensitivity);
       setSilenceMillis(saved.input_silence_ms);
+      if (saved.input_noise_suppression !== noiseSuppression && !wantsCapture.current) releaseMicrophone();
       setNoiseSuppression(saved.input_noise_suppression);
     } catch (error) {
       setMode(normalizeMode(preferences.input_mode));
@@ -605,18 +649,20 @@ export function VoiceComposerControls({
           aria-label={label}
           aria-pressed={listening || recording}
           title={title}
-          onClick={mode === "hands_free" ? () => arming ? abortCapture() : listening ? stopHandsFree() : void startHandsFree() : undefined}
+          onClick={mode === "hands_free" ? () => arming ? abortCapture() : listening ? void finishPCM() : void startCapture(true) : undefined}
           onPointerDown={mode === "hold" ? (event) => {
             event.preventDefault();
             event.currentTarget.setPointerCapture(event.pointerId);
-            void startHoldRecording();
+            void startCapture(false);
           } : undefined}
           onPointerUp={mode === "hold" ? (event) => { event.preventDefault(); stopHoldRecording(); } : undefined}
-          onPointerCancel={mode === "hold" ? () => stopHoldRecording() : undefined}
+          onPointerCancel={mode === "hold" ? abortCapture : undefined}
+          onLostPointerCapture={mode === "hold" ? () => { if (wantsCapture.current) abortCapture(); } : undefined}
+          onBlur={mode === "hold" ? () => { if (wantsCapture.current) abortCapture(); } : undefined}
           onKeyDown={mode === "hold" ? (event) => {
             if ((event.key === " " || event.key === "Enter") && !event.repeat) {
               event.preventDefault();
-              void startHoldRecording();
+              void startCapture(false);
             }
           } : undefined}
           onKeyUp={mode === "hold" ? (event) => {
@@ -651,6 +697,10 @@ export function VoiceComposerControls({
           <button type="button" disabled={savingPreferences} aria-pressed={mode === "hold"} onClick={() => { setMode("hold"); void savePreference({ input_mode: "hold" }); }}>{t("Hold to talk")}</button>
           <button type="button" disabled={savingPreferences} aria-pressed={mode === "hands_free"} onClick={() => { setMode("hands_free"); void savePreference({ input_mode: "hands_free" }); }}>{t("Hands-free")}</button>
         </div>
+        {mode === "hands_free" && <span className="voice-input-hint">
+          {listening && (neural ? t("Silero active.") : t("Energy detector active."))}{" "}
+          {t("Clear speech can finish early. Speech during playback goes to the draft.")}
+        </span>}
         <label className="field-label" htmlFor="voice-input-device">{t("Microphone")}</label>
         <select id="voice-input-device" value={selectedDevice} disabled={active} onChange={(event) => selectInput(event.target.value)}>
           <option value="default">{t("Default microphone")}</option>
@@ -709,20 +759,4 @@ export function VoiceComposerControls({
 
 function normalizeMode(mode: string): CaptureMode {
   return mode === "hold" ? "hold" : "hands_free";
-}
-
-async function waitForTranscript(requestID: string, canceled: () => boolean, signal: AbortSignal): Promise<string> {
-  for (;;) {
-    if (canceled() || signal.aborted) {
-      await api.voiceRequestCancel(requestID).catch(() => undefined);
-      return "";
-    }
-    const res = await readVoice(() => api.voiceRequest(requestID, signal), signal);
-    const request = res.request;
-    if (request.role !== "asr" || request.type !== "transcribe") throw new Error(t("The voice worker returned the wrong request."));
-    if (request.state === "done") return request.transcript?.[0]?.text?.trim() ?? "";
-    if (request.state === "failed") throw new Error(request.error?.message || t("Transcription failed."));
-    if (request.state === "canceled") return "";
-    await waitForVoice(150, signal);
-  }
 }

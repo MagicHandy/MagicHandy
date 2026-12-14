@@ -9,7 +9,7 @@ import (
 	"io/fs"
 )
 
-//go:embed all:dist
+//go:embed all:dist assets/silero-9e2449e1.onnx assets/silero-LICENSE.txt
 var assets embed.FS
 
 // FS returns the embedded browser UI filesystem rooted at the built output.
@@ -18,5 +18,18 @@ func FS() fs.FS {
 	if err != nil {
 		panic("web: embedded dist is missing; run `npm run build` in web/: " + err.Error())
 	}
-	return sub
+	return browserFiles{sub}
+}
+
+// The pinned model lives once outside Vite's generated tree. Serve it under
+// the same path in development and in the embedded application.
+type browserFiles struct{ fs.FS }
+
+func (files browserFiles) Open(name string) (fs.File, error) {
+	switch name {
+	case "assets/silero-9e2449e1.onnx", "assets/silero-LICENSE.txt":
+		return assets.Open(name)
+	default:
+		return files.FS.Open(name)
+	}
 }

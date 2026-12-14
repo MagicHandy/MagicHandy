@@ -53,6 +53,8 @@ type Options struct {
 	// ServerPort is the managed server's loopback port. Zero uses
 	// DefaultServerPort.
 	ServerPort int
+	// ServerThreads is optional. Zero preserves the runner default.
+	ServerThreads int
 }
 
 // Run speaks the worker protocol over reader/writer until EOF or shutdown.
@@ -65,7 +67,7 @@ func Run(reader io.Reader, writer io.Writer, options Options) error {
 
 	var runner *managedServer
 	if usesManagedServer(options) {
-		runner = newManagedServer(options.ServerPath, options.ServerModel, options.ServerPort)
+		runner = newManagedServer(options.ServerPath, options.ServerModel, options.ServerPort, options.ServerThreads)
 		options.BaseURL = runner.BaseURL()
 	}
 
@@ -521,6 +523,9 @@ func validateOptions(options Options) error {
 		}
 		if strings.TrimSpace(options.ServerModel) == "" {
 			return fmt.Errorf("managed ASR requires -server-model pointing at a local GGUF file")
+		}
+		if options.ServerThreads < 0 || options.ServerThreads > 256 {
+			return fmt.Errorf("-server-threads must be between 0 and 256")
 		}
 		if options.ServerPort < 0 || options.ServerPort > 65535 {
 			return fmt.Errorf("-server-port must be between 1 and 65535")

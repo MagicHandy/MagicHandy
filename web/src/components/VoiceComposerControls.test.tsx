@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, streamChat } from "../api/client";
+import { recordingToWAV } from "../util/recording";
+import * as audio from "../util/audio";
 import { openPCMStream } from "../util/voice-capture";
-import { VoiceComposerControls } from "./VoiceComposerControls";
+import { VoiceComposerControls, type VoiceInputPreferences } from "./VoiceComposerControls";
 import { EdgeSessionKeys } from "../shell/EdgeSessionKeys";
 import { ChatPanel } from "./ChatPanel";
 
@@ -127,7 +129,7 @@ describe("VoiceComposerControls", () => {
     vi.unstubAllGlobals();
   });
 
-  function renderControls(onTranscript = vi.fn(async () => undefined), inputPreferences = preferences) {
+  function renderControls(onTranscript = vi.fn(async () => undefined), inputPreferences: VoiceInputPreferences = preferences) {
     const result = render(
       <VoiceComposerControls
         disabled={false}
@@ -239,6 +241,17 @@ describe("VoiceComposerControls", () => {
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("A little faster\nPause if I say so");
     expect(getUserMedia).toHaveBeenCalledOnce();
     expect(voiceTranscribe).toHaveBeenCalledTimes(5);
+  });
+
+  it("returns speech captured during local playback to the draft even for a control", async () => {
+    const playback = vi.spyOn(audio, "hasSpeechPlayback").mockReturnValue(true);
+    const chat = vi.mocked(streamChat);
+    chat.mockReset();
+    const speak = await startVoiceChat(["Pause."]);
+    await speak();
+    playback.mockReturnValue(false);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Pause."));
+    expect(chat).not.toHaveBeenCalled();
   });
 
   it("recovers a dropped transcript poll without submitting the recording twice", async () => {
@@ -499,5 +512,123 @@ describe("VoiceComposerControls", () => {
 
     await waitFor(() => expect(track.stop).toHaveBeenCalled());
     expect(showError).toHaveBeenCalledWith("recorder startup failed");
+  });
+
+  it("prefers PCM for hold-to-talk, drains the last block and skips lossy decoding", async () => {
+    vi.stubGlobal("AudioWorkletNode", class {});
+    const encoder = vi.mocked((await import("../util/recording")).encodePCM16WAV);
+    const finish = vi.fn(async () => emitPCM(new Float32Array(67)));
+    openPCM.mockImplementationOnce(async (_stream, push) => {
+      emitPCM = push;
+      return { sampleRate: 16000, stop: stopPCM, finish };
+    });
+    const { onTranscript } = renderControls(vi.fn(), { ...preferences, input_mode: "hold" });
+    const mic = screen.getByRole("button", { name: "Hold to talk" });
+    fireEvent.keyDown(mic, { key: "Enter" });
+    await screen.findByRole("button", { name: /stop and transcribe/i });
+    act(() => emitPCM(new Float32Array(320).fill(0.1)));
+    fireEvent.keyUp(mic, { key: "Enter" });
+    await waitFor(() => expect(onTranscript).toHaveBeenCalledTimes(1));
+    expect(finish).toHaveBeenCalledOnce();
+    expect(encoder.mock.calls[encoder.mock.calls.length - 1]?.[0][0]).toHaveLength(387);
+    expect(FakeMediaRecorder.instances).toHaveLength(0);
+    expect(voiceRequest).toHaveBeenCalledWith("asr-3", expect.any(AbortSignal), true);
+  });
+
+  it("does not let an old permission failure shut down a newer microphone", async () => {
+    let fail!: (reason: Error) => void;
+    getUserMedia.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    renderControls();
+    fireEvent.click(screen.getByRole("button", { name: /start hands-free/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /cancel microphone/i }));
+    fireEvent.click(screen.getByRole("button", { name: /start hands-free/i }));
+    await screen.findByRole("button", { name: /stop hands-free/i });
+    await act(async () => fail(new Error("stale")));
+    expect(track.stop).not.toHaveBeenCalled();
+    expect(stopPCM).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /stop hands-free/i })).toBeEnabled();
+  });
+
+  it("discards a hold when Stop arrives during worklet drain", async () => {
+    vi.stubGlobal("AudioWorkletNode", class {});
+    let drained!: () => void;
+    openPCM.mockImplementationOnce(async (_stream, push) => {
+      emitPCM = push;
+      return { sampleRate: 16000, stop: stopPCM, finish: () => new Promise<void>((resolve) => { drained = resolve; }) };
+    });
+    renderControls(vi.fn(), { ...preferences, input_mode: "hold" });
+    const mic = screen.getByRole("button", { name: "Hold to talk" });
+    fireEvent.keyDown(mic, { key: "Enter" });
+    await screen.findByRole("button", { name: /stop and transcribe/i });
+    act(() => emitPCM(new Float32Array(320)));
+    fireEvent.keyUp(mic, { key: "Enter" });
+    await act(async () => {
+      window.dispatchEvent(new Event("magichandy:emergency-stop"));
+      drained();
+    });
+    expect(stopPCM).toHaveBeenCalledOnce();
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(voiceTranscribe).not.toHaveBeenCalled();
+  });
+
+  it("never uploads a recording after Stop during fallback decoding", async () => {
+    let finish!: (wav: Blob) => void;
+    vi.mocked(recordingToWAV).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    renderControls(vi.fn(), { ...preferences, input_mode: "hold" });
+    const mic = screen.getByRole("button", { name: "Hold to talk" });
+    fireEvent.keyDown(mic, { key: "Enter" });
+    await screen.findByRole("button", { name: /stop and transcribe/i });
+    fireEvent.keyUp(mic, { key: "Enter" });
+    await act(async () => {
+      window.dispatchEvent(new Event("magichandy:emergency-stop"));
+      finish(new Blob(["wav"]));
+    });
+    expect(voiceTranscribe).not.toHaveBeenCalled();
+  });
+
+  it("drops digital silence on manual release", async () => {
+    vi.stubGlobal("AudioWorkletNode", class {});
+    renderControls(vi.fn(), { ...preferences, input_mode: "hold" });
+    const mic = screen.getByRole("button", { name: "Hold to talk" });
+    fireEvent.keyDown(mic, { key: "Enter" });
+    await screen.findByRole("button", { name: /stop and transcribe/i });
+    act(() => emitPCM(new Float32Array(640)));
+    fireEvent.keyUp(mic, { key: "Enter" });
+    await screen.findByRole("button", { name: "Hold to talk" });
+    expect(voiceTranscribe).not.toHaveBeenCalled();
+  });
+
+  it("recovers the microphone if the final worklet drain fails", async () => {
+    openPCM.mockResolvedValueOnce({ sampleRate: 16000, stop: stopPCM, finish: async () => { throw new Error("closed"); } });
+    renderControls();
+    fireEvent.click(screen.getByRole("button", { name: /start hands-free/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /stop hands-free/i }));
+    expect(await screen.findByRole("button", { name: /start hands-free/i })).toBeEnabled();
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(voiceTranscribe).not.toHaveBeenCalled();
+  });
+
+  it("isolates a new session from late upload acceptance after Stop", async () => {
+    let accept!: (response: Awaited<ReturnType<typeof api.voiceTranscribe>>) => void;
+    voiceTranscribe.mockReturnValueOnce(new Promise(resolve => { accept = resolve; }));
+    const { onTranscript } = renderControls();
+    const start = async () => {
+      fireEvent.click(screen.getByRole("button", { name: /start hands-free/i }));
+      await screen.findByRole("button", { name: /stop hands-free/i });
+      act(() => {
+        for (let i = 0; i < 6; i++) emitPCM(new Float32Array(50).fill(0.2));
+        for (let i = 0; i < 6; i++) emitPCM(new Float32Array(50));
+      });
+    };
+    await start();
+    expect(voiceTranscribe).toHaveBeenCalledOnce();
+    act(() => { window.dispatchEvent(new Event("magichandy:emergency-stop")); });
+    track = new FakeTrack();
+    await start();
+    await waitFor(() => expect(onTranscript).toHaveBeenCalledOnce());
+    await act(async () => accept({ request: { id: "asr-older", created_at: "now", role: "asr", type: "transcribe", state: "active" } }));
+    expect(voiceRequestCancel).toHaveBeenCalledWith("asr-older");
+    expect(onTranscript).toHaveBeenCalledOnce();
+    expect(track.stop).not.toHaveBeenCalled();
   });
 });

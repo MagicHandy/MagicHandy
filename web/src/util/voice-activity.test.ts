@@ -62,4 +62,67 @@ describe("VoiceActivitySegmenter", () => {
     for (let index = 0; index < 5; index += 1) vad.push(chunk(0.12));
     expect(vad.flush()).toBeDefined();
   });
+
+  it("keeps a clear short word spoken before calibration finishes", () => {
+    const vad = new VoiceActivitySegmenter({ sampleRate: 16000, sensitivity: 55, silenceMillis: 300 });
+    for (let i = 0; i < 10; i++) vad.push(chunk(0.1, 320));
+    let result;
+    for (let i = 0; i < 15; i++) result = vad.push(chunk(0, 320));
+    expect(result?.segment?.length).toBe(3200 + 4000);
+    expect(result?.segment?.[0]).toBeCloseTo(0.1);
+    expect(vad.flush()).toBeUndefined();
+  });
+
+  it("keeps a soft ending but requires a full onset to interrupt a pause", () => {
+    const vad = new VoiceActivitySegmenter({ sampleRate: 16000, sensitivity: 55, silenceMillis: 300 });
+    for (let i = 0; i < 15; i++) vad.push(chunk(0, 320));
+    for (let i = 0; i < 10; i++) vad.push(chunk(0.1, 320));
+    for (let i = 0; i < 20; i++) expect(vad.push(chunk(0.0038, 320)).speaking).toBe(true);
+    vad.push(chunk(0, 320));
+    for (let i = 0; i < 13; i++) expect(vad.push(chunk(0.0038, 320)).segment).toBeUndefined();
+    expect(vad.push(chunk(0, 320)).segment).toBeDefined();
+  });
+
+  it("detects a quiet word rising above a quiet startup background", () => {
+    const vad = new VoiceActivitySegmenter({ sampleRate: 16000, sensitivity: 55, silenceMillis: 300 });
+    for (let i = 0; i < 3; i++) vad.push(chunk(0.001, 320));
+    for (let i = 0; i < 10; i++) vad.push(chunk(0.012, 320));
+    expect(vad.flush()).toBeDefined();
+  });
+
+  it.each([0, 0.002, 0.01, 0.02])("ignores room tone %f after device startup silence and isolated clicks", (amplitude) => {
+    const vad = new VoiceActivitySegmenter({ sampleRate: 16000, sensitivity: 55, silenceMillis: 300 });
+    for (let i = 0; i < 2; i++) vad.push(chunk(0, 320));
+    for (let i = 0; i < 250; i++) {
+      const result = vad.push(chunk(i % 25 === 20 ? 0.15 : amplitude, 320));
+      expect(result.segment).toBeUndefined();
+      expect(result.speaking).toBe(false);
+    }
+    expect(vad.flush()).toBeUndefined();
+  });
+
+  it("learns a sustained loud background without uploading it, then detects a voice above it", () => {
+    const vad = new VoiceActivitySegmenter({ sampleRate: 16000, sensitivity: 55, silenceMillis: 300 });
+    for (let i = 0; i < 1200; i++) {
+      const result = vad.push(chunk(i < 100 ? 0.004 : 0.05 + 0.003 * Math.sin(i / 4), 320));
+      expect(result.segment).toBeUndefined();
+    }
+    expect(vad.flush()).toBeUndefined();
+    for (let i = 0; i < 15; i++) vad.push(chunk(0.17, 320));
+    for (let i = 0; i < 14; i++) expect(vad.push(chunk(0.05, 320)).segment).toBeUndefined();
+    expect(vad.push(chunk(0.05, 320)).segment).toBeDefined();
+  });
+
+  it("splits at a recent pause without duplicating or losing the resumed words", () => {
+    const vad = new VoiceActivitySegmenter({ sampleRate: 1000, sensitivity: 55, silenceMillis: 500, maxPhraseSeconds: 5 });
+    const phrase = [];
+    for (let i = 0; i < 100; i++) {
+      const block = chunk(i < 80 ? (i % 2 ? 0.08 : 0.25) : i < 84 ? 0 : 0.4);
+      const result = vad.push(block);
+      if (result.segment) phrase.push(result.segment);
+    }
+    expect(phrase).toHaveLength(1);
+    expect(phrase[0]).toHaveLength(4200);
+    expect(vad.flush()).toEqual(chunk(0.4, 800));
+  });
 });

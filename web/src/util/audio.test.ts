@@ -37,11 +37,14 @@ class FakeAudioContext {
 
 describe("shared audio playback", () => {
   it("schedules PCM before the producer finishes and rejects later audio after cancellation", async () => {
-    const { audioPlaybackToken, playPCMChunks, stopAllAudioPlayback } = await import("./audio");
+    const { audioPlaybackToken, playPCMChunks, stopAllAudioPlayback, hasSpeechPlayback } = await import("./audio");
     const controller = new AbortController();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     async function* chunks() {
+      // Keep this scheduled source alive until cancellation rather than
+      // letting the fake context end it on the next microtask.
+      FakeAudioContext.instances[0].source.start.mockImplementation(() => undefined);
       const samples = new Float32Array(24000);
       samples[1] = 0.5;
       yield { samples, sampleRate: 24000, channels: 1 };
@@ -52,11 +55,13 @@ describe("shared audio playback", () => {
     const rejected = expect(playing).rejects.toMatchObject({ name: "AbortError" });
     await vi.waitFor(() => expect(FakeAudioContext.instances[0].source.start).toHaveBeenCalledOnce());
     const audioContext = FakeAudioContext.instances[0];
+    expect(hasSpeechPlayback()).toBe(true);
     expect([...audioContext.createBuffer.mock.results[0].value.getChannelData(0).slice(0, 2)]).toEqual([0, 0.5]);
     controller.abort();
     stopAllAudioPlayback();
     release();
     await rejected;
+    expect(hasSpeechPlayback()).toBe(false);
     expect(audioContext.createBufferSource).toHaveBeenCalledOnce();
   });
   const cleanup: Array<() => void> = [];
@@ -103,7 +108,7 @@ describe("shared audio playback", () => {
   });
 
   it("stops active speech immediately", async () => {
-    const { installAudioPlaybackUnlock, playBlob, stopAllAudioPlayback } = await import("./audio");
+    const { installAudioPlaybackUnlock, playBlob, stopAllAudioPlayback, hasSpeechPlayback } = await import("./audio");
     const remove = installAudioPlaybackUnlock();
     cleanup.push(remove);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
@@ -113,8 +118,10 @@ describe("shared audio playback", () => {
     audioContext.source.start.mockImplementation(() => undefined);
     const playback = playBlob({ arrayBuffer: async () => new ArrayBuffer(8) } as unknown as Blob);
     await vi.waitFor(() => expect(audioContext.source.start).toHaveBeenCalledOnce());
+    expect(hasSpeechPlayback()).toBe(true);
     stopAllAudioPlayback();
     await playback;
+    expect(hasSpeechPlayback()).toBe(false);
 
     expect(audioContext.source.stop).toHaveBeenCalledOnce();
   });

@@ -82,6 +82,9 @@ type IntifaceVibratorMotor struct {
 // highest level the motors can deliver at or below it. The model level is a
 // percentage of Max.
 type IntifaceVibratorStatus struct {
+	// PositiveWriteAgeMS is a lower bound on how long the last active
+	// scalar command has been unchanged. Internal planning observation only.
+	PositiveWriteAgeMS      int64                   `json:"-"`
 	TestAvailable           bool                    `json:"test_available"`
 	Selected                bool                    `json:"selected"`
 	DeviceIndex             *uint32                 `json:"device_index,omitempty"`
@@ -529,6 +532,9 @@ func (v *IntifaceVibrator) Status() IntifaceVibratorStatus {
 		SilentReason:      v.silentReasonLocked(),
 		TestAvailable:     v.selection.selected && !v.stream.playing && !v.stalled.Load() && v.testUntil.IsZero() && v.effectiveLimitLocked(vibratorTestCeiling) > 0,
 	}
+	if status.PlaybackState == "playing" && status.Selected && !status.Testing && !status.Suspended && status.SilentReason == "" && v.level > 0 && !v.lastSent.IsZero() {
+		status.PositiveWriteAgeMS = max(0, v.clock().Sub(v.lastSent).Milliseconds())
+	}
 	if v.levelChosen && v.modelLevel == 0 {
 		status.PreviousLevelPercent = percent(v.lastLevel)
 	}
@@ -657,13 +663,29 @@ func (v *IntifaceVibrator) deviceRemovedLocked(deviceIndex uint32) func() {
 // invalidateForEmergency ends playback before StopAllDevices and suspends the
 // vibrator. A fresh manual chat request, Resume now or choosing the device
 // again lifts the suspension; autonomous work cannot (ADR 0061).
-func (v *IntifaceVibrator) invalidateForEmergency() {
+func (v *IntifaceVibrator) invalidateForEmergency() func() {
 	v.mu.Lock()
 	v.invalidateLocked("idle")
 	v.suspended = v.selection.selected
 	v.glide = levelGlide{}
 	v.addEventLocked("emergency_stop", 0, nil)
+	epoch := v.epoch
 	v.mu.Unlock()
+	return func() {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		// The engine can concurrently stop the same selection and
+		// advance control. A new run, test, resume or different binding
+		// must never inherit this acknowledgement.
+		if v.epoch != epoch || v.stream.playing || !v.testUntil.IsZero() || !v.suspended || !v.selection.selected {
+			return
+		}
+		// Invalidation made motor.last unknown. Once StopAllDevices is
+		// confirmed, retire even a zero prepared while admission was
+		// closed. Do not schedule another ScalarCmd on the next tick.
+		v.invalidateOutputLocked()
+		v.markSilentLocked()
+	}
 }
 
 func (v *IntifaceVibrator) invalidateForClose() {

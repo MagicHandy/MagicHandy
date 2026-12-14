@@ -74,6 +74,9 @@ func addVibrationCommandFacts(v *chat.VibrationContext, state transport.Intiface
 	if !state.Testing && state.PlaybackState == "playing" && state.CeilingPercent > 0 {
 		commanded := min(100, (state.LevelPercent*100+state.CeilingPercent/2)/state.CeilingPercent)
 		v.CommandedOfMax = &commanded
+		if commanded > 0 && !state.Suspended && state.SilentReason == "" {
+			v.PositiveWriteAgeMS = state.PositiveWriteAgeMS
+		}
 	}
 }
 

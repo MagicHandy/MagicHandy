@@ -52,6 +52,8 @@ type EstimContext struct {
 // (ADR 0061). Independent is the Advanced envelope; LevelControl is the
 // Simple/Intermediate level.
 type VibrationContext struct {
+	// Only a linked autonomous turn may use this observation for advice.
+	PositiveWriteAgeMS int64 `json:"-"`
 	// Coarsest usable resolution under Max. Never expose hardware identifiers.
 	StepsUnderMax         int  `json:"steps_under_max,omitempty"`
 	CommandedOfMax        *int `json:"last_command_percent_of_max,omitempty"`
