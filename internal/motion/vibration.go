@@ -243,7 +243,7 @@ func (e *Engine) applyVibration(ctx context.Context, spec VibrationSpec, admissi
 	err := e.sendVibrationLocked(context.WithoutCancel(ctx), epoch)
 	e.commandMu.Unlock()
 	if err != nil && !errors.Is(err, transport.ErrVibrationUnavailable) && e.validateRun(epoch) == nil {
-		err = errors.Join(err, e.stopForRecovery(ctx, epoch, "vibration_dispatch_failed", FaultOutputFailed, err.Error()))
+		err = errors.Join(err, e.stopForRecovery(ctx, epoch, "vibration_dispatch_failed", dispatchFaultKind(err, FaultOutputFailed), err.Error()))
 	}
 	return e.Snapshot(), err
 }
@@ -264,7 +264,7 @@ func (e *Engine) dispatchVibrationIfNeeded(ctx context.Context, epoch uint64) er
 		return nil
 	}
 	if err != nil && e.validateRun(epoch) == nil {
-		return errors.Join(err, e.stopForRecovery(ctx, epoch, "vibration_dispatch_failed", FaultOutputFailed, err.Error()))
+		return errors.Join(err, e.stopForRecovery(ctx, epoch, "vibration_dispatch_failed", dispatchFaultKind(err, FaultOutputFailed), err.Error()))
 	}
 	return err
 }

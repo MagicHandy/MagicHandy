@@ -33,6 +33,23 @@ The mechanism, from the code and Codex's alpha.91 regression:
    Now playing ([ADR 0071](0071-vacuglide-native-tempo.md)) never showed a
    reason. The next run's Stop then overwrote the faulted run's trace.
 
+## Confirmed vibrator removal (December 2026)
+
+A selected vibrator removed by Intiface produces the bounded event
+`device_removed` and an explicit `vibrator_disconnected` fault if the
+session must stop. A lost socket produces a separate `session_failed`
+event. A playback buffer that runs dry still uses starvation recovery.
+The distinction comes from the binding that lost the device. It does
+not depend on a user label, server message or matching a raw error string.
+
+The existing continue-healthy policy preserves a running linked engine
+across edits after that removal. Its owner identity stays tied to the
+original selection until the run ends or another selection replaces it.
+The transport itself immediately rejects the old binding. A scalar-only
+edit that encounters removal cannot report success. No hot rejoin, change
+in saved policy, automatic reconnect or unconfirmed acknowledgement is
+introduced. See the [reproduction and trace review](../linked-vibrator-removal.md).
+
 ## Decision
 
 1. **More slack for Cloud refills.** Interactive Cloud refills aim to land

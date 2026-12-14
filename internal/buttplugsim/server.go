@@ -157,3 +157,23 @@ func devices() []map[string]any {
 		},
 	}
 }
+
+// NotifyVibratorRemoved simulates an unsolicited DeviceRemoved event on
+// the current WebSocket. It leaves the client and the other output online.
+func (s *Server) NotifyVibratorRemoved(ctx context.Context) error {
+	s.mu.Lock()
+	conns := make([]*websocket.Conn, 0, len(s.conns))
+	for conn := range s.conns {
+		conns = append(conns, conn)
+	}
+	s.mu.Unlock()
+	if len(conns) == 0 {
+		return errors.New("no simulated Intiface client")
+	}
+	for _, conn := range conns {
+		if err := conn.Write(ctx, websocket.MessageText, []byte(`[{"DeviceRemoved":{"Id":0,"DeviceIndex":1}}]`)); err != nil {
+			return err
+		}
+	}
+	return nil
+}

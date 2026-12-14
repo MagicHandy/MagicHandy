@@ -3905,6 +3905,7 @@
   "The connection was too slow to keep the device supplied with motion.": "连接太慢，无法持续为设备提供动作。",
   "The device paused playback itself, for example from its button or another app.": "设备自行暂停了播放，例如通过其按钮或其他应用。",
   "The device stopped playback itself.": "设备自行停止了播放。",
+  "The vibrator disconnected from Intiface. Reconnect and select it again, or remove it from playback.": "振动器已与 Intiface 断开连接。请重新连接并再次选择振动器，或将其从播放设备中移除。",
   "The device stopped accepting motion.": "设备不再接受动作。",
   "A motion update could not be delivered to the device.": "无法将动作更新发送到设备。",
   "The motion plan could not continue.": "动作计划无法继续。",

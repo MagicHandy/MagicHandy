@@ -1,5 +1,23 @@
 # Performance Baseline
 
+## 2026-12-14 — Linked vibrator disconnection
+
+Three interleaved launches per stripped Windows amd64 build used separate
+fresh data folders, simulated motion, no model load, and loopback health
+polling. Go tests ran concurrently. The candidate working set was above 40 MB. An earlier
+comparison measured both builds near 28 MB. Private bytes and startup
+were much less variable. Repeat under quiet conditions before attributing
+the working set difference to the change.
+
+| Median | v1.3.1 | Linked disconnect fix |
+| --- | ---: | ---: |
+| Ready | 516.1 ms | 516.6 ms |
+| Initial working set | 28,200,960 B | 45,780,992 B |
+| Later working set | 28,200,960 B | 45,780,992 B |
+| Later private bytes | 59,432,960 B | 59,727,872 B |
+
+See the [scorecard](goal-scorecard.md) for binary and browser size.
+
 ## 2026-12-13 — Linked Autopilot follow-up
 
 Three interleaved launches per stripped Windows amd64 binary repeated

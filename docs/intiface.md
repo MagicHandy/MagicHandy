@@ -159,8 +159,17 @@ Behavior and safety:
   `ScalarCmd` on a 100 ms tick, only when the step changes and never faster
   than the device's advisory timing gap. A 2 s fade-in starts every Play and
   Resume.
-- **Stopping.** Pause, Stop, loss of coverage, the end of Test, Exclude and
-  removal send an explicit zero, because a vibrator keeps its last level.
+- **Unexpected disconnection.** Intiface can stay connected while the vibrator
+  drops off Bluetooth. When Intiface reports the selected vibrator removed,
+  MagicHandy invalidates that selection. Under **Stop every device** the
+  other outputs stop too. Reconnect and select the vibrator again, or take
+  it out of playback before starting again. Under **Keep going on healthy
+  devices** a running Handy can still accept changes. The removed vibrator
+  cannot rejoin automatically. Choose the policy under **Settings → Devices
+  → Playback → On device failure**. Changing the policy stops a running session.
+- **Stopping.** Pause, Stop, loss of coverage, the end of Test and Exclude
+  send an explicit zero to a connected vibrator. If Intiface has already
+  removed the device, MagicHandy cannot confirm its physical state.
   Stop also sends `StopDeviceCmd`. A rejected or missing response stops the
   vibrator and applies the linked failure policy. Emergency Stop also pauses
   the vibrator: your next manual chat request, **Resume now** in the device

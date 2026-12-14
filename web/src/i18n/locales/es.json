@@ -3905,6 +3905,7 @@
   "The connection was too slow to keep the device supplied with motion.": "La conexión era demasiado lenta para mantener el dispositivo abastecido de movimiento.",
   "The device paused playback itself, for example from its button or another app.": "El dispositivo pausó la reproducción por sí mismo, por ejemplo desde su botón u otra aplicación.",
   "The device stopped playback itself.": "El dispositivo detuvo la reproducción por sí mismo.",
+  "The vibrator disconnected from Intiface. Reconnect and select it again, or remove it from playback.": "El vibrador se desconectó de Intiface. Vuelve a conectarlo y seleccionarlo, o quítalo de la reproducción.",
   "The device stopped accepting motion.": "El dispositivo dejó de aceptar movimiento.",
   "A motion update could not be delivered to the device.": "No se pudo entregar una actualización de movimiento al dispositivo.",
   "The motion plan could not continue.": "El plan de movimiento no pudo continuar.",

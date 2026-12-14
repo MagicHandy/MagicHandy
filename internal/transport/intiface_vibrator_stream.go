@@ -79,8 +79,9 @@ func (v *IntifaceVibrator) appendPoints(ctx context.Context, command AppendPoint
 	}
 	v.mu.Lock()
 	if epoch != 0 && v.epoch != epoch {
+		err := v.bindingErrorLocked(epoch)
 		v.mu.Unlock()
-		return CommandResult{}, errVibratorStale
+		return CommandResult{}, err
 	}
 	newStream := command.StreamID != v.stream.id
 	if !newStream && command.Vibration != nil && command.Vibration.Revision < v.stream.vibrationRevision {
@@ -189,10 +190,13 @@ func (v *IntifaceVibrator) playBound(ctx context.Context, command PlayCommand, s
 	connected := v.session.connected
 	v.session.mu.Unlock()
 	v.mu.Lock()
+	if epoch != 0 && v.epoch != epoch {
+		err := v.bindingErrorLocked(epoch)
+		v.mu.Unlock()
+		return CommandResult{}, err
+	}
 	var err error
 	switch {
-	case epoch != 0 && v.epoch != epoch:
-		err = errVibratorStale
 	case !connected:
 		err = errors.New("Intiface connection is stale")
 	case !v.selection.selected:
@@ -414,6 +418,13 @@ type vibratorRun struct {
 	epoch uint64
 }
 
+func (v *IntifaceVibrator) bindingErrorLocked(epoch uint64) error {
+	if epoch != 0 && v.removedEpoch == epoch {
+		return ErrVibratorDisconnected
+	}
+	return errVibratorStale
+}
+
 func (r *vibratorRun) current() bool {
 	r.owner.mu.Lock()
 	defer r.owner.mu.Unlock()
@@ -421,23 +432,14 @@ func (r *vibratorRun) current() bool {
 }
 
 func (r *vibratorRun) AppendPoints(ctx context.Context, command AppendPointsCommand) (CommandResult, error) {
-	if !r.current() {
-		return CommandResult{}, errVibratorStale
-	}
 	return r.owner.appendPoints(ctx, command, r.epoch)
 }
 
 func (r *vibratorRun) Play(ctx context.Context, command PlayCommand) (CommandResult, error) {
-	if !r.current() {
-		return CommandResult{}, errVibratorStale
-	}
 	return r.owner.playBound(ctx, command, time.Time{}, r.epoch)
 }
 
 func (r *vibratorRun) PlayAligned(ctx context.Context, command PlayCommand, start time.Time) (CommandResult, error) {
-	if !r.current() {
-		return CommandResult{}, errVibratorStale
-	}
 	return r.owner.playBound(ctx, command, start, r.epoch)
 }
 
@@ -456,10 +458,14 @@ func (r *vibratorRun) SetStrokeWindow(ctx context.Context, command StrokeWindowC
 
 func (r *vibratorRun) Diagnostics() TransportDiagnostics {
 	diagnostics := r.owner.Diagnostics()
-	if !r.current() {
+	r.owner.mu.Lock()
+	defer r.owner.mu.Unlock()
+	if r.owner.epoch != r.epoch {
 		diagnostics.Connected = false
 		diagnostics.PlaybackState = "stale"
-		diagnostics.LastError = errVibratorStale.Error()
+		err := r.owner.bindingErrorLocked(r.epoch)
+		diagnostics.VibratorDisconnected = errors.Is(err, ErrVibratorDisconnected)
+		diagnostics.LastError = err.Error()
 	}
 	return diagnostics
 }

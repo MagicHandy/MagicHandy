@@ -3905,6 +3905,7 @@
   "The connection was too slow to keep the device supplied with motion.": "The connection was too slow to keep the device supplied with motion.",
   "The device paused playback itself, for example from its button or another app.": "The device paused playback itself, for example from its button or another app.",
   "The device stopped playback itself.": "The device stopped playback itself.",
+  "The vibrator disconnected from Intiface. Reconnect and select it again, or remove it from playback.": "The vibrator disconnected from Intiface. Reconnect and select it again, or remove it from playback.",
   "The device stopped accepting motion.": "The device stopped accepting motion.",
   "A motion update could not be delivered to the device.": "A motion update could not be delivered to the device.",
   "The motion plan could not continue.": "The motion plan could not continue.",

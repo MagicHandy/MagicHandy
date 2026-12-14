@@ -79,7 +79,7 @@ func (e *Engine) dispatchThrough(
 	}
 
 	message := fmt.Sprintf("motion recovery stopped active stream after point dispatch failed during %s", reason)
-	recovery, prepareErr := e.prepareRecovery(runEpoch, FaultDispatchFailed, message)
+	recovery, prepareErr := e.prepareRecovery(runEpoch, dispatchFaultKind(err, FaultDispatchFailed), message)
 	e.commandMu.Unlock()
 	if prepareErr != nil {
 		return prepareErr
@@ -205,7 +205,7 @@ func (e *Engine) setStrokeWindowCommand(
 	}
 
 	message := fmt.Sprintf("motion recovery stopped active stream after stroke-window update failed during %s", reason)
-	recovery, prepareErr := e.prepareRecovery(runEpoch, FaultStrokeWindow, message)
+	recovery, prepareErr := e.prepareRecovery(runEpoch, dispatchFaultKind(err, FaultStrokeWindow), message)
 	e.commandMu.Unlock()
 	if prepareErr != nil {
 		return prepareErr
@@ -492,4 +492,13 @@ func (e *Engine) finishStopped(result transport.CommandResult, err error) {
 		return
 	}
 	e.lastError = ""
+}
+
+// A removal can win the race with the next health check. Classify the
+// same fault whether the write path or Diagnostics observes it first.
+func dispatchFaultKind(err error, fallback string) string {
+	if errors.Is(err, transport.ErrVibratorDisconnected) {
+		return FaultVibratorDisconnected
+	}
+	return fallback
 }

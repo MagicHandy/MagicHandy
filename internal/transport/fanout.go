@@ -260,6 +260,7 @@ func (f *FanOut) dispatchSelected(ctx context.Context, only scalarSelection, kin
 	var result CommandResult
 	var latency int64
 	allConfirmed := true
+	delivered := 0
 	for index, p := range f.participants {
 		if retired[index] {
 			continue
@@ -278,15 +279,29 @@ func (f *FanOut) dispatchSelected(ctx context.Context, only scalarSelection, kin
 			}
 			return results[index], f.failedCommand(ctx, p.Label, err)
 		}
+		delivered++
 		latency = max(latency, results[index].LatencyMillis)
 		allConfirmed = results[index].Confirms(kind) && allConfirmed
 		if !result.OK {
 			result = results[index]
 		}
 	}
+	// A scalar-only edit can race participant removal before Diagnostics
+	// retires the recipient. Keep the healthy primary live, but do not
+	// report delivery when no scalar recipient accepted the frame.
+	if delivered == 0 && only != scalarAll {
+		return CommandResult{}, scalarUnavailableError(only)
+	}
 	result.LatencyMillis = max(result.LatencyMillis, latency, time.Since(started).Milliseconds())
 	result.OK = result.OK && allConfirmed
 	return result, nil
+}
+
+func scalarUnavailableError(only scalarSelection) error {
+	if only == scalarTempo {
+		return ErrTempoUnavailable
+	}
+	return ErrVibrationUnavailable
 }
 
 func (f *FanOut) selectOutputs(inactive []bool, only scalarSelection) error {
@@ -301,10 +316,7 @@ func (f *FanOut) selectOutputs(inactive []bool, only scalarSelection) error {
 	if active {
 		return nil
 	}
-	if only == scalarTempo {
-		return ErrTempoUnavailable
-	}
-	return ErrVibrationUnavailable
+	return scalarUnavailableError(only)
 }
 
 // Play establishes one clock, then starts the companions concurrently at its
@@ -474,6 +486,9 @@ func (f *FanOut) Diagnostics() TransportDiagnostics {
 			}
 			if !state.Connected || linkedParticipantPlaybackUnhealthy(f.participants[index].Transport, state.PlaybackState) {
 				cause := fmt.Errorf("playback lost (%s); linked session stopped", state.PlaybackState)
+				if state.VibratorDisconnected {
+					cause = ErrVibratorDisconnected
+				}
 				if !f.retire(context.Background(), index, cause) {
 					faultState := "stale"
 					if state.Connected && linkedPlaybackStarvation(state.PlaybackState) {
@@ -522,7 +537,11 @@ func (f *FanOut) diagnosticSummaryLocked(states []TransportDiagnostics, latency 
 	result.LastLatencyMillis = latency
 	result.Connected = connected
 	if f.fault != nil {
-		if f.faultPlaybackState == "starved" {
+		result.VibratorDisconnected = errors.Is(f.fault, ErrVibratorDisconnected)
+		if result.VibratorDisconnected {
+			result.PlaybackState = "stale"
+			result.LastError = "Vibrator disconnected from Intiface; linked session stopped."
+		} else if f.faultPlaybackState == "starved" {
 			result.PlaybackState = "starved"
 			result.LastError = f.faultParticipant + " ran out of motion data; linked session stopped. Start a new session."
 		} else {
