@@ -31,7 +31,7 @@ type planningStreamObserver struct {
 func (p planningStreamObserver) StreamChat(ctx context.Context, req llm.ChatRequest, emit func(string) error) (string, error) {
 	start := time.Now()
 	var firstEvent, firstText, lastText, lastEvent int64
-	var bytes int
+	var bytes, whitespace, longest int
 	progress := req.OnProgress
 	req.OnProgress = func(event llm.ProviderProgress) {
 		if event.Activity {
@@ -45,6 +45,8 @@ func (p planningStreamObserver) StreamChat(ctx context.Context, req llm.ChatRequ
 				}
 				lastText = lastEvent
 				bytes += event.OutputBytes
+				whitespace += event.OutputWhitespaceBytes
+				longest = max(longest, event.LongestWhitespaceRun)
 			}
 		}
 		if progress != nil {
@@ -58,7 +60,7 @@ func (p planningStreamObserver) StreamChat(ctx context.Context, req llm.ChatRequ
 			Planner: &diagnostics.MotionTracePlanner{
 				Mode: "autopilot", Event: reason, SegmentIndex: p.segment,
 				DurationMillis: time.Since(start).Milliseconds(),
-				Note:           fmt.Sprintf("first_event_ms=%d first_text_ms=%d last_text_ms=%d last_event_ms=%d output_bytes=%d", firstEvent, firstText, lastText, lastEvent, bytes),
+				Note:           fmt.Sprintf("first_event_ms=%d first_text_ms=%d last_text_ms=%d last_event_ms=%d output_bytes=%d whitespace_bytes=%d longest_whitespace=%d", firstEvent, firstText, lastText, lastEvent, bytes, whitespace, longest),
 			},
 		})
 	}
@@ -73,8 +75,13 @@ func planningStreamRejection(ctx context.Context, err error) string {
 		return "planner_stream_deadline"
 	}
 	var cloud *llm.CloudError
-	if errors.As(err, &cloud) && cloud.Kind == "plan_too_large" {
-		return "planner_stream_limit"
+	if errors.As(err, &cloud) {
+		switch cloud.Kind {
+		case "plan_too_large":
+			return "planner_stream_limit"
+		case "plan_padding":
+			return "planner_stream_padding"
+		}
 	}
 	return ""
 }

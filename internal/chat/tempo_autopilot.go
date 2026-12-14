@@ -112,6 +112,9 @@ func (s AutopilotService) completeTempoAutopilot(ctx context.Context, request Re
 		ReasoningBudgetTokens:  s.ReasoningBudgetTokens,
 		JSONSchema:             schema,
 	}
+	if kind == AutopilotKindMotion && !s.Capabilities.LocalInference {
+		input.StructuredOutputByteLimit = autonomousPlanByteLimit
+	}
 	parse := func(raw string) (AutopilotResponse, error) {
 		if kind == AutopilotKindSpeech {
 			return parseTempoSpeech(raw, tier, s.MotionContext, s.Capabilities.Motion)

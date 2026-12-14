@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/mapledaemon/MagicHandy/internal/companion"
 	"github.com/mapledaemon/MagicHandy/internal/vibration"
 )
 
@@ -13,6 +14,51 @@ type VibrationResolution struct {
 	Steps        int
 	MaxPercent   int
 	OffsetMillis int
+	// Profile is the saved follow conversion, for the follow preview only.
+	Profile vibration.Profile
+}
+
+// Follow preview window: settle the quantizer first, then count steps.
+const (
+	followPreviewSettleMillis = 2000
+	followPreviewMillis       = 8000
+)
+
+// followPreview estimates the distinct motor steps a follow range reaches
+// over the coming stroke, through the transport's own renderer, range
+// mapping and quantizer. A narrow range on a coarse motor can round to one
+// step. Planning feedback only: the transport renders the played frames.
+func (r VibrationResolution) followPreview(spec VibrationSpec, at int64, position func(int64) float64) int {
+	if r.Steps <= 0 || r.MaxPercent <= 0 || spec.Mode != "follow" || spec.MaxPercent <= 0 || position == nil {
+		return 0
+	}
+	from := max(0, at-vibration.SpeedWindowMillis-100)
+	points := make([]companion.Point, 0, (at+followPreviewMillis-from)/25+1)
+	for ms := from; ms <= at+followPreviewMillis; ms += 25 {
+		points = append(points, companion.Point{TimeMillis: ms, Position: math.Max(0, math.Min(100, position(ms)))})
+	}
+	var timeline companion.Timeline
+	if timeline.Append(points) != nil {
+		return 0
+	}
+	renderer := vibration.NewRenderer(r.Profile)
+	// Past the start-up fade, as during steady playback.
+	renderer.Restart(float64(from - vibration.FadeMillis))
+	ceiling := float64(r.MaxPercent) / 100
+	low, high := float64(spec.MinPercent)/100, float64(spec.MaxPercent)/100
+	seen := make(map[int]struct{})
+	last := -1
+	for ms := at; ms <= at+followPreviewMillis; ms += 100 {
+		level := 0.0
+		if drive, covered := renderer.Drive(&timeline, float64(ms)); covered && drive > 0 {
+			level = ceiling * (low + drive*(high-low))
+		}
+		last = vibration.Quantize(level, r.Steps, last, ceiling)
+		if ms >= at+followPreviewSettleMillis {
+			seen[last] = struct{}{}
+		}
+	}
+	return len(seen)
 }
 
 // SetVibrationResolution updates the preview when motor selection or Max changes.
@@ -219,7 +265,20 @@ func (e *Engine) rememberVibrationLocked(p *vibrationPlan, at int64) {
 	if len(e.vibrationHistory) == 3 {
 		e.vibrationHistory = e.vibrationHistory[1:]
 	}
-	e.vibrationHistory = append(e.vibrationHistory, e.vibrationResolution.summarize(p, at))
+	e.vibrationHistory = append(e.vibrationHistory, e.summarizeVibrationLocked(p, at))
+}
+
+// summarizeVibrationLocked adds the follow preview, which needs the stroker
+// path, to the envelope summary.
+func (e *Engine) summarizeVibrationLocked(p *vibrationPlan, at int64) VibrationRecord {
+	row := e.vibrationResolution.summarize(p, at)
+	if p.spec.Mode == "follow" && e.plan.ID != "" {
+		plan, transition := e.plan, e.transition
+		row.PreviewLevels = e.vibrationResolution.followPreview(p.spec, at, func(ms int64) float64 {
+			return sampleMotionPath(plan, transition, ms).PositionPercent
+		})
+	}
+	return row
 }
 
 // RecentVibration returns this run's admitted patterns in order, including
@@ -231,5 +290,5 @@ func (e *Engine) RecentVibration() []VibrationRecord {
 		return nil
 	}
 	at := e.estimatedPlaybackMillisLocked(e.now())
-	return append(slices.Clone(e.vibrationHistory), e.vibrationResolution.summarize(e.vibration, at))
+	return append(slices.Clone(e.vibrationHistory), e.summarizeVibrationLocked(e.vibration, at))
 }

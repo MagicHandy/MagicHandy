@@ -87,3 +87,22 @@ By default the benchmark evaluates boundaries and continuous replay without any 
 ## Planned work
 
 **Acoustic echo-rejection testing is planned and was not performed.** Measure the playback reference, speaker-to-microphone path, simultaneous speech and residual audio across headset and speaker setups before changing the draft safeguard. Separate release checks still need real Chrome and Edge microphone sessions, real device noise, multilingual speakers, Bluetooth changes, CPU contention and longer wall-clock stability. Record only with consent. Keep hardware disconnected during speech evaluation.
+
+## Review follow-up
+
+An independent review found four detector edge cases, each fixed with a
+test. Until four texture blocks are measured, the texture counts as
+unknown rather than steady, so a short word after silence keeps the
+ordinary onset. Texture is measured on the 16 kHz signal the model
+hears. The energy fallback no longer learns clipped blocks as its floor.
+A phrase split at the length cap keeps playback review only if playback
+overlapped the carried remainder. Capture now tries one resume when the
+audio context is suspended or interrupted, then ends with a visible
+failure. A failed transcript handoff no longer strands queued phrases.
+
+These changes left every replay row and the 30-minute soak unchanged.
+A radix-2 FFT now computes the windowed spectrum after a one-time basis
+check, and the resampler keeps its kernels. One inference fell from
+0.42 to 0.11 ms and four seconds of 44.1 kHz audio from 141 to 44 ms in
+Node on this host. The model is cached as immutable and served
+uncompressed. Results are in the [Autopilot follow-up](autopilot-follow-up-2026-12-13.md#speech-detector-cost).

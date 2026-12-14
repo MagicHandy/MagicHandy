@@ -11,7 +11,14 @@ import (
 )
 
 // Vite names content-addressed script and style files with a terminal hash.
-var hashedBrowserAsset = regexp.MustCompile(`^assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\.(js|css)$`)
+// The speech detector model carries its SHA-256 prefix the same way.
+var hashedBrowserAsset = regexp.MustCompile(`^assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\.(js|css|onnx)$`)
+
+// compressibleAsset excludes model weights: gzip saves under a fifth of
+// them, and the cached compressed copy would stay resident.
+func compressibleAsset(name string) bool {
+	return !strings.HasSuffix(name, ".onnx")
+}
 
 type assetRepresentation struct {
 	bytes          []byte

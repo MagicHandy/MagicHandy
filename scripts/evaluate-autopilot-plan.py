@@ -56,6 +56,11 @@ def timing(rows):
                 first_headers_ms=median([c["HeadersMS"] for c in calls if c.get("HeadersMS")]),
                 first_activity_ms=median([c["ActivityMS"] for c in calls if c.get("ActivityMS")]),
                 deadlines=sum(r["Error"] == "deadline exceeded" for r in rows),
+                # Shape only, never content: the whitespace share of failed drafts.
+                failed_drafts=[dict(bytes=c["OutputBytes"], whitespace=c.get("WhitespaceBytes", 0),
+                                    longest_whitespace=c.get("LongestWhitespace", 0),
+                                    last_text_ms=c.get("LastTextMS"), ms=c["MS"])
+                               for r in rows for c in r["Calls"] if c.get("Failed") and c.get("OutputBytes")],
                 prefill_ms=median([c["PrefillMS"] for c in calls if c["PrefillMS"]]),
                 decode_ms=median([c["DecodeMS"] for c in calls if c["DecodeMS"]]),
                 tokens=sum(c["Tokens"] for c in calls), prompt=sum(c["Prompt"] for c in calls),

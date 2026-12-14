@@ -20,6 +20,11 @@ type ProviderProgress struct {
 	// provider reports it, for a tokens-per-second figure.
 	DecodeMillis int64
 	DecodeTokens int
+	// OutputWhitespaceBytes counts ASCII whitespace within OutputBytes.
+	// LongestWhitespaceRun is the longest consecutive run so far in this
+	// response. Both describe a draft's shape, never its content.
+	OutputWhitespaceBytes int
+	LongestWhitespaceRun  int
 }
 
 func reportProgress(callbacks []func(ProviderProgress), progress ProviderProgress) {

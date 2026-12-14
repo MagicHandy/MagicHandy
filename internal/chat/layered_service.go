@@ -209,10 +209,10 @@ func (s Service) completeLayered(ctx context.Context, request Request, emit func
 		MaxTokens: maxTokens, ReasoningMode: s.ReasoningMode,
 		ReasoningBudgetTokens: s.ReasoningBudgetTokens, JSONSchema: schema}
 	input = s.guideContinuousRequest(input, request, prompt, state, capabilities)
-	if s.autonomousMotion && capabilities.AdvancedMotion && !capabilities.LocalInference {
+	if s.autonomousMotion && !capabilities.LocalInference {
 		// A runaway structured draft emitted 38 KiB over 45 s. Only the
 		// ChatGPT plan adapter uses this bound, before publishing text.
-		input.StructuredOutputByteLimit = 8192
+		input.StructuredOutputByteLimit = autonomousPlanByteLimit
 	}
 	raw, lookup, err := s.streamInitial(ctx, input, request, emit)
 	if lookup != nil {
@@ -391,6 +391,10 @@ func (s Service) parseLayeredProposal(capabilities Capabilities, raw string, cur
 	response.nextCheckSeconds = nextCheck
 	return response, err
 }
+
+// autonomousPlanByteLimit bounds one hosted autonomous motion draft at every
+// tier and for native tempo. Successful drafts have stayed under 4.1 KiB.
+const autonomousPlanByteLimit = 8192
 
 // Run this on the validated score before granting any part of the edit.
 // Existing accents can remain dormant after reach changes or an exact recall.

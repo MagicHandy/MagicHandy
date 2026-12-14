@@ -19,6 +19,8 @@ func (e *CloudError) Error() string {
 	switch e.Kind {
 	case "plan_too_large":
 		return "The planner exceeded the structured response size limit."
+	case "plan_padding":
+		return "The planner produced an invalid structured response."
 	case "refusal":
 		return "The selected cloud provider declined this request."
 	case "quota":

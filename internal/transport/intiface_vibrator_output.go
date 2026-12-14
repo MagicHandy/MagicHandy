@@ -251,9 +251,14 @@ func (v *IntifaceVibrator) silenceWithoutFailure(ctx context.Context, selection 
 func (v *IntifaceVibrator) markSilent(deviceIndex uint32) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if !v.selection.selected || v.selection.deviceIndex != deviceIndex {
+	// A run or test that began after this Stop keeps its own output.
+	if !v.selection.selected || v.selection.deviceIndex != deviceIndex || v.stream.playing || !v.testUntil.IsZero() {
 		return
 	}
+	// As after a confirmed emergency Stop, retire a zero the pacer prepared
+	// while silence was pending. It must not reach the wire after Stop, and
+	// its rejection must not mark the motors unknown again.
+	v.invalidateOutputLocked()
 	v.markSilentLocked()
 }
 

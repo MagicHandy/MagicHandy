@@ -46,6 +46,74 @@ function tensors(model: ArrayBuffer) {
 
 type Model = ReturnType<typeof tensors>;
 
+// The STFT basis is a windowed 256-point DFT whose first row is the window.
+// A radix-2 FFT of the windowed frame gives the same magnitudes with a
+// small fraction of the arithmetic. Verify that layout once per model, and
+// keep the basis product for any graph that does not match it.
+const fftSize = 256;
+const unitCos = Float64Array.from({ length: fftSize }, (_, i) => Math.cos(2 * Math.PI * i / fftSize));
+const unitSin = Float64Array.from({ length: fftSize }, (_, i) => Math.sin(2 * Math.PI * i / fftSize));
+const bitReversed = Uint8Array.from({ length: fftSize }, (_, i) => {
+  let reversed = 0;
+  for (let bit = 0; bit < 8; bit++) reversed |= ((i >> bit) & 1) << (7 - bit);
+  return reversed;
+});
+const fftWindows = new WeakMap<Model, Float64Array | null>();
+
+function fftWindow(model: Model): Float64Array | null {
+  const known = fftWindows.get(model);
+  if (known !== undefined) return known;
+  const { basis } = model;
+  const window = Float64Array.from(basis.subarray(0, fftSize));
+  const sign = Math.sign(basis[130 * fftSize + 64]) || 1;
+  let matches = true;
+  for (let f = 0; f < 129 && matches; f++) {
+    for (let k = 0; k < fftSize; k++) {
+      const turn = (f * k) % fftSize;
+      if (Math.abs(basis[f * fftSize + k] - window[k] * unitCos[turn]) > 1e-5 ||
+        Math.abs(basis[(f + 129) * fftSize + k] - sign * window[k] * unitSin[turn]) > 1e-5) {
+        matches = false;
+        break;
+      }
+    }
+  }
+  const result = matches ? window : null;
+  fftWindows.set(model, result);
+  return result;
+}
+
+class FrameSpectrum {
+  private readonly re = new Float64Array(fftSize);
+  private readonly im = new Float64Array(fftSize);
+  constructor(private readonly window: Float64Array) {}
+
+  // Writes |X[f]| for f = 0..128 of the windowed frame x[start, start + 256).
+  magnitudes(x: Vector, start: number, out: Float64Array) {
+    const { re, im, window } = this;
+    for (let i = 0; i < fftSize; i++) {
+      const j = bitReversed[i];
+      re[j] = x[start + i] * window[i];
+      im[j] = 0;
+    }
+    for (let size = 2; size <= fftSize; size <<= 1) {
+      const half = size >> 1, step = fftSize / size;
+      for (let base = 0; base < fftSize; base += size) {
+        for (let k = 0; k < half; k++) {
+          const c = unitCos[k * step], s = unitSin[k * step];
+          const a = base + k, b = a + half;
+          const tr = re[b] * c + im[b] * s;
+          const ti = im[b] * c - re[b] * s;
+          re[b] = re[a] - tr;
+          im[b] = im[a] - ti;
+          re[a] += tr;
+          im[a] += ti;
+        }
+      }
+    }
+    for (let f = 0; f <= 128; f++) out[f] = Math.sqrt(re[f] * re[f] + im[f] * im[f]);
+  }
+}
+
 export async function verifySilero(bytes: ArrayBuffer) {
   const sha = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   if (Array.from(sha, b => b.toString(16).padStart(2, "0")).join("") !== digest) {
@@ -113,12 +181,16 @@ export class Silero {
   private readonly padded = vector(704);
   private readonly features = Array.from({ length: 8 }, () => vector(258));
   private readonly means = vector(8);
+  private readonly spectrum = new Float64Array(129);
+  private readonly fft?: FrameSpectrum;
   private readonly encode;
   private readonly recurrent;
 
   constructor(private readonly model: Model) {
     this.encode = model.blocks.map((block, i) => encoder(block, 8 >> i));
     this.recurrent = model.lstm.map(recurrentLayer);
+    const window = fftWindow(model);
+    if (window) this.fft = new FrameSpectrum(window);
   }
 
   // The graph expects contiguous, non-overlapping 32 ms windows.
@@ -132,10 +204,14 @@ export class Silero {
     }
     for (let t = 0; t < 8; t++) {
       let sum = 0;
+      this.fft?.magnitudes(padded, 64 * t, this.spectrum);
       for (let f = 0; f < 129; f++) {
-        const re = dot(model.basis, f, padded, 64 * t, 256);
-        const im = dot(model.basis, f + 129, padded, 64 * t, 256);
-        const magnitude = Math.sqrt(re * re + im * im);
+        let magnitude = this.spectrum[f];
+        if (!this.fft) {
+          const re = dot(model.basis, f, padded, 64 * t, 256);
+          const im = dot(model.basis, f + 129, padded, 64 * t, 256);
+          magnitude = Math.sqrt(re * re + im * im);
+        }
         features[t][f] = magnitude;
         sum += features[t][129 + f] = Math.log1p(1048576 * magnitude);
       }

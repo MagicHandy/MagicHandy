@@ -10,7 +10,7 @@ to the seeded travel, or a Layered edit that removes and updates one axis.
 The previous plan remains active on rejection.
 
 The independent vibration planner can see when motor resolution and
-smoothing could merge distinct accents. The preview checks four possible
+quantizer hysteresis could merge distinct accents. The preview checks four possible
 tick offsets on the coarsest motor. This is advice for a free choice.
 Requested counts, levels, output limits and holds remain authoritative.
 The [December experiments](autopilot-execution-2026-12-13.md) also

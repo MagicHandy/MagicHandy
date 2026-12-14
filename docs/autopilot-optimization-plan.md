@@ -26,9 +26,9 @@ plan authorizes a hardware connection or automatically tunes a live session.
 
 | Checkpoint | Current status | Next action |
 | --- | --- | --- |
-| Planner reliability | 66/66 on both matched local paths. Linked starts 4/9 to 9/9 on Terra | Confirm longer runs and slow streams below the byte limit |
+| Planner reliability | 66/66 on both matched local paths. Linked starts 4/9 to 9/9 on Terra. Byte and whitespace bounds on every hosted tier | Confirm longer runs and capture the shape of a slow stream |
 | Effective pace | Frozen, independent intent checks implemented | Confirm the conditional estimate without losing direction or free choices |
-| Vibrator output | 240 merged groups and 20 flat cycles detected across 2,320 simulations | Compare long linked plateaus across sessions |
+| Vibrator output | 240 merged groups and 20 flat cycles detected across 2,320 simulations. A linked Creative v2 follow held one level for 24.8 s. Follow now has a level preview | Check whether the follow preview shortens linked plateaus |
 | Autopilot latency | With matching weights, managed 1,879 ms vs Ollama 2,204 ms median | Counterbalance runner order and repeat with the 512 fallback |
 | Physical feel | Unverified | Keep physical acceptance separate from simulated results |
 

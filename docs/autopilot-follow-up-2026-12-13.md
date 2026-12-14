@@ -212,3 +212,95 @@ summaries and the paired-launch measurements. Two interrupted initial
 test processes were restarted in new output directories. Only complete
 comparisons appear in the tables. No credentials, generated plots,
 runtime databases or installed conversation content are committed.
+
+## Continuation after an independent review
+
+### Linked sessions on the final schema
+
+The interrupted linked capture was repeated with Terra on simulated
+devices. Layered made five decisions with 139 writes, a 25% peak under
+the 40% Max and a longest unchanged positive level of 2.4 s. Creative v2
+made six decisions but only 28 writes, and one level held for 24.8 s.
+The linked advisory reached decisions four and five. Decision five chose
+a two-beat wave. The Resume scenario made four decisions before the
+ChatGPT plan reported its usage limit. The two failures that followed
+were quota refusals, not planning failures. A one-request probe
+confirmed the limit. The remaining hosted comparisons wait for it.
+
+The 24.8 s level is a rendering limit, not a transport fault. Depth
+follow at 15-45% of a 40% Max spans about 2.4 steps of the 20-step
+motor. Depth is weighted by its 1.5 power, so a mid-band stroke moves
+less than the 0.75-step hysteresis and stays on one step. A wider range
+or a longer stroke crosses steps, but the planner could not see this:
+the cycle preview covered only waves and pulses.
+
+### Changes
+
+- **Follow preview.** `cycle_preview_levels` now also estimates follow
+  over the next eight seconds of the playing stroke. It uses the
+  transport's renderer, range mapping and quantizer after a two-second
+  settle. A narrow mid-band stroke at 15-45% previews one level. A full
+  stroke at 0-100% previews five or more. This is planning feedback only.
+- **Whitespace bound.** Plan sign-in cannot send an output token limit.
+  A hosted autonomous draft is now also rejected as soon as it contains
+  a whitespace run longer than 256 bytes, which no valid plan needs.
+  Both bounds keep the current plan. The stream trace and live trials
+  record whitespace bytes and the longest run, never content. No live
+  draft has crossed this bound yet.
+- **Every hosted tier.** The byte and whitespace bounds now cover
+  autonomous motion at Simple and Intermediate and native tempo, not
+  only Advanced. Local inference and spoken check-ins stay unbounded.
+
+### Independent review
+
+A separate offline review of the changes since v1.1.0 left a failing
+test for each defect. All are fixed, and each test is kept and fails
+without its fix.
+
+| Finding | Fix |
+| --- | --- |
+| A zero `ScalarCmd` prepared during an ordinary vibrator Stop could reach the wire after Stop returned. A rejected one could make the next tick write again. Present in v1.1.0 | A confirmed silence retires prepared output, as the emergency path already did, unless a new run or test has started |
+| Fewer than four texture blocks after silence forced the 0.97 motor threshold, so a short word could be dropped | Texture counts as steady only once four blocks are measured |
+| At a native capture rate, texture included sound above the model's band | Texture is measured on the 16 kHz signal the model hears |
+| The energy fallback learned sustained clipped speech as its noise floor | Clipped blocks never train the floor |
+| Playback review spread to every later part of a phrase split at the length cap | A split keeps review only if playback overlapped the carried remainder. Flush resets it |
+| A failed transcript handoff stranded the queued phrases | The failure is reported and draining continues |
+| A suspended or interrupted audio context stalled capture silently | One resume is attempted. Otherwise capture ends with a visible failure |
+| The content-addressed speech model was served without cache headers | It is cached as immutable and served uncompressed. Gzip saves 18.7%, and the compressed copy would stay resident |
+| Vibration branches listed numeric fields before `mode` for local decoders, and an escaped mode was rejected | `mode` is first in every branch and is decoded as a string |
+
+The replay of the 136 synthetic speech cases and the 30-minute soak gave
+identical results before and after the detector changes: one segment
+per speech case, none for motor-only audio, and 346 starts and clips
+with no mismatch. Splitting the wave and pulse branch into single-beat
+and multi-beat forms would prevent more invalid drafts, but it changes
+the decoded contract and needs a live comparison first.
+
+### Speech detector cost
+
+The detector's spectrum is a windowed 256-point DFT. After a one-time
+check of the model's basis, a radix-2 FFT computes it. Any other basis
+keeps the matrix product. Outputs stay within 1e-5 of the product and
+within the existing ONNX Runtime reference. The resampler also keeps
+its kernels between blocks. Node on this host, alternating runs:
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| One 512-sample inference | 0.42 ms | 0.11 ms |
+| 4 s of 16 kHz audio through the detector | 55 ms | 16 ms |
+| 4 s of 44.1 kHz audio through the detector | 141 ms | 44 ms |
+| Replay of the 136 cases | 6,788 ms | 2,193 ms |
+
+### Still open
+
+- Once hosted usage is available, confirm the conditional pace estimate
+  with `--confirm-terra`. Repeat the compact linked comparison under the
+  final schema and capture the shape of a slow stream.
+- Counterbalance the managed and Ollama runners without concurrent test
+  load, including the 512 fallback.
+- Measure before adopting:
+  - the single-beat and multi-beat vibration branches;
+  - static output guidance placed before live data, for prompt caching;
+  - planning history whose ages do not rewrite earlier messages;
+  - detection off the main thread;
+  - the Parakeet thread threshold on other hosts.

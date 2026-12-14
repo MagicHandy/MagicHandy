@@ -77,11 +77,31 @@ export async function openPCMStream(
   let stopped = false;
   let drained: (() => void) | undefined;
   let drainTimer: number | undefined;
+  let resumeTimer: number | undefined;
+  let recovering = false;
+  // A suspended or interrupted context delivers no samples and raises no
+  // processor error. Try one resume. If capture does not run again within
+  // a second, end it visibly instead of listening to nothing.
+  function stateChanged() {
+    if (stopped || recovering || context.state === "running" || context.state === "closed") return;
+    recovering = true;
+    const timedOut = new Promise<boolean>(resolve => { resumeTimer = window.setTimeout(() => resolve(false), 1000); });
+    const resumed = context.resume().then(() => context.state === "running", () => false);
+    void Promise.race([resumed, timedOut]).then(running => {
+      window.clearTimeout(resumeTimer);
+      recovering = false;
+      if (running || stopped) return;
+      stop();
+      onFailure?.();
+    });
+  }
   function stop() {
     if (stopped) return;
     stopped = true;
     signal?.removeEventListener("abort", stop);
+    context.removeEventListener?.("statechange", stateChanged);
     window.clearTimeout(drainTimer);
+    window.clearTimeout(resumeTimer);
     if (capture) {
       capture.port.onmessage = null;
       capture.onprocessorerror = null;
@@ -118,6 +138,7 @@ export async function openPCMStream(
       if (event.data === null) stop();
       else if (event.data instanceof Float32Array && event.data.length) onSamples(event.data);
     };
+    context.addEventListener?.("statechange", stateChanged);
   } catch (error) {
     stop();
     throw error;

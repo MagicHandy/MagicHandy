@@ -31,6 +31,7 @@ export class HandsFreeInput {
   private readonly vad: VoiceActivitySegmenter;
   private readonly prefixFrames: number;
   private playbackLeft = 0;
+  private sinceOverlap = Infinity;
   private overlap = false;
 
   constructor(options: VoiceActivityOptions) {
@@ -41,12 +42,21 @@ export class HandsFreeInput {
   push(samples: Float32Array, playing: boolean) {
     if (playing) this.playbackLeft = this.prefixFrames;
     const result = this.vad.push(samples);
-    this.overlap ||= this.playbackLeft > 0;
+    const overlapping = this.playbackLeft > 0;
+    this.sinceOverlap = overlapping ? 0 : this.sinceOverlap + samples.length;
+    this.overlap ||= overlapping;
     this.playbackLeft = Math.max(0, this.playbackLeft - samples.length);
     const review = this.overlap;
     if (!result.speaking) this.overlap = false;
+    // A phrase split at the length cap carries only the speech after it.
+    // Keep review for that remainder only if playback overlapped it.
+    else if (result.segment) this.overlap = this.sinceOverlap < (result.carried ?? 0);
     return { ...result, review };
   }
 
-  flush() { return { segment: this.vad.flush(), review: this.overlap }; }
+  flush() {
+    const review = this.overlap;
+    this.overlap = false;
+    return { segment: this.vad.flush(), review };
+  }
 }

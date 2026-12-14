@@ -181,3 +181,31 @@ func TestSteadyVibrationHasOneAuthoritativeLevel(t *testing.T) {
 		}
 	}
 }
+
+func TestVibrationBranchesNameTheModeFirst(t *testing.T) {
+	caps := Capabilities{Motion: true, AdvancedMotion: true, MotionMode: MotionModeCreativeV2}
+	for _, v := range []*VibrationContext{{Independent: true, Ready: true}, {Independent: true, Ready: true, Stopped: true}} {
+		// The full response schema as a local decoder receives it.
+		state := MotionContext{Outputs: &OutputContext{Strokers: 1, Vibrator: v}}
+		encoded := withVibrationSchema(json.RawMessage(`{"type":"object","properties":{"reply":{"type":"string"}},"required":["reply"]}`), caps, &state)
+		vibration := string(encoded[strings.Index(string(encoded), `"vibration"`):])
+		branches := strings.Split(vibration, `"properties":{`)[1:]
+		if len(branches) == 0 {
+			t.Fatal("no object branches")
+		}
+		for _, branch := range branches {
+			if !strings.HasPrefix(branch, `"mode":`) {
+				t.Fatalf("mode is not the first property: %.60s", branch)
+			}
+		}
+	}
+	// An escaped discriminator decodes like a plain one.
+	for _, raw := range []string{
+		`{"mode":"steady","level_percent":40}`,
+		`{"mode":"wave","min_percent":10,"max_percent":60,"period_seconds":2,"beats":2}`,
+	} {
+		if _, err := parseVibrationSpec([]byte(raw)); err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+	}
+}

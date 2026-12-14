@@ -255,15 +255,44 @@ type responsesEvent struct {
 	} `json:"response"`
 }
 
-func (event *responsesEvent) activity() ProviderProgress {
+func (event *responsesEvent) activity(shape *draftShape) ProviderProgress {
 	update := ProviderProgress{Activity: true}
 	if event.Type == "response.output_text.delta" {
 		update.OutputBytes = len(event.Delta)
+		update.OutputWhitespaceBytes = shape.observe(event.Delta)
+		update.LongestWhitespaceRun = shape.longest
 	}
 	return update
 }
 
-func appendResponseDelta(output *strings.Builder, delta string, limit int) error {
+// maxPlanWhitespaceRun bounds insignificant whitespace in a bounded plan.
+// Compact or indented motion JSON needs a few bytes between tokens. A
+// structured decoder can instead loop on whitespace until the deadline,
+// and plan sign-in cannot send an output token limit.
+const maxPlanWhitespaceRun = 256
+
+// draftShape tracks whitespace across streamed deltas without keeping text.
+type draftShape struct{ run, longest int }
+
+func (s *draftShape) observe(delta string) (whitespace int) {
+	for i := 0; i < len(delta); i++ {
+		switch delta[i] {
+		case ' ', '\t', '\n', '\r':
+			whitespace++
+			s.run++
+			s.longest = max(s.longest, s.run)
+		default:
+			s.run = 0
+		}
+	}
+	return whitespace
+}
+
+// appendResponseDelta applies the bounded-plan checks only when limit is set.
+func appendResponseDelta(output *strings.Builder, delta string, limit int, shape draftShape) error {
+	if limit > 0 && shape.longest > maxPlanWhitespaceRun {
+		return &CloudError{Kind: "plan_padding"}
+	}
 	if limit > 0 && len(delta) > limit-output.Len() {
 		return &CloudError{Kind: "plan_too_large"}
 	}
@@ -278,6 +307,7 @@ func consumeResponsesStream(reader io.Reader, progress func(ProviderProgress), l
 	scanner.Buffer(make([]byte, 4096), maxStreamResponseBytes)
 	var output strings.Builder
 	var data []string
+	var shape draftShape
 	for scanner.Scan() {
 		line := scanner.Text()
 		if strings.HasPrefix(line, "data:") {
@@ -292,12 +322,13 @@ func consumeResponsesStream(reader io.Reader, progress func(ProviderProgress), l
 			return "", &CloudError{Kind: "incomplete"}
 		}
 		data = nil
+		update := event.activity(&shape)
 		if progress != nil {
-			progress(event.activity())
+			progress(update)
 		}
 		switch event.Type {
 		case "response.output_text.delta":
-			if err := appendResponseDelta(&output, event.Delta, limit); err != nil {
+			if err := appendResponseDelta(&output, event.Delta, limit, shape); err != nil {
 				return "", err
 			}
 		case "response.refusal.delta", "response.refusal.done":

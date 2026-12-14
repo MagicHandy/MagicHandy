@@ -33,6 +33,30 @@ describe("hands-free detection", () => {
     }
   });
 
+  it("computes the spectrum with a verified FFT that matches the basis product", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    try {
+      const model = await verifySilero(Uint8Array.from(readFileSync("assets/silero-9e2449e1.onnx")).buffer);
+      const fast = new Silero(model);
+      const reference = new Silero(model);
+      expect(fast.fft).toBeDefined();
+      reference.fft = undefined;
+      let seed = 7;
+      const noise = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) - 0.5;
+      for (let k = 0; k < 40; k++) {
+        const frame = Float32Array.from({ length: 512 }, (_, i) =>
+          0.03 * Math.sin(2 * Math.PI * (180 + 37 * k) * i / 16000) + 0.02 * noise());
+        expect(Math.abs(fast.probability(frame) - reference.probability(frame))).toBeLessThan(1e-5);
+      }
+      // A basis that is not a windowed DFT keeps the original product.
+      const altered = { ...model, basis: model.basis.slice() };
+      altered.basis[129 * 256 + 3] += 0.01;
+      expect(new Silero(altered).fft).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("handles a missing asset, timeout and cancellation before retrying with fresh recurrent state", async () => {
     const bytes = Uint8Array.from(readFileSync("assets/silero-9e2449e1.onnx"));
     const request = vi.fn()

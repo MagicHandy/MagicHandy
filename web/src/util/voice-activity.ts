@@ -18,6 +18,9 @@ export interface VoiceActivityResult {
   segment?: Float32Array;
   brief?: boolean;
   controlOnly?: boolean;
+  // Frames already buffered for the next phrase when a long phrase is
+  // split while speech continues.
+  carried?: number;
 }
 
 // Browser-side VAD only decides phrase boundaries. The recorded speech still
@@ -123,7 +126,9 @@ export class VoiceActivitySegmenter {
     }
     // A sustained noise rise can start as apparent speech. Learn it
     // even while active, or it can keep reopening maximum-length clips.
-    const steady = this.neural ? 0 : this.stable.observe(voiced ? rms : 0, samples.length);
+    // Clipped input is overload, usually loud speech, never a floor.
+    const clipped = peakAbsolute(samples) >= 0.98;
+    const steady = this.neural ? 0 : this.stable.observe(voiced && !clipped ? rms : 0, samples.length);
     if (steady) {
       this.noiseFloor = rms;
       this.calibratedFrames = this.calibrationFrames;
@@ -151,12 +156,12 @@ export class VoiceActivitySegmenter {
         this.phraseLength -= cut.frames;
         this.voicedLength -= cut.voiced;
         this.lastBreak = undefined;
-        return { level, speaking: true, segment };
+        return { level, speaking: true, segment, carried: this.phraseLength };
       }
       const continuing = this.quietLength === 0;
       const segment = this.flush();
       this.active = continuing;
-      return { level, speaking: continuing, segment };
+      return { level, speaking: continuing, segment, carried: 0 };
     }
     return { level, speaking: true };
   }
@@ -228,8 +233,15 @@ class NeuralGate {
     const step = this.rate / 16000;
     const count = Math.round(block.length / step);
     const sample = step === 1 ? undefined : filteredSampler(block, step);
+    // Measure texture on the 16 kHz signal the model hears, so sound above
+    // its band at a native capture rate cannot mask changing speech.
+    let difference = 0, energy = 0, previous = 0;
     for (let i = 0; i < count; i++) {
-      this.window[this.offset++] = sample ? sample(i) : block[i];
+      const value = sample ? sample(i) : block[i];
+      energy += value * value;
+      if (i) difference += (value - previous) ** 2;
+      previous = value;
+      this.window[this.offset++] = value;
       if (this.offset === this.window.length) {
         // Raise low-level input for classification only. Leave the
         // microphone waveform and the recognizer's PCM untouched.
@@ -242,13 +254,13 @@ class NeuralGate {
     // A motor starting up can briefly score like speech. Compare the
     // high-frequency fraction (first-difference RMS / RMS) across 140 ms.
     // A changing level alone is insufficient. Ignore single click outliers.
-    let difference = 0;
-    for (let i = 1; i < block.length; i++) difference += (block[i] - block[i - 1]) ** 2;
-    this.texture[this.position] = rms > 0.00012 ? Math.sqrt(difference / block.length) / rms : 0;
+    const level = count ? Math.sqrt(energy / count) : 0;
+    this.texture[this.position] = rms > 0.00012 && level > 0 ? Math.sqrt(difference / count) / level : 0;
     this.position = (this.position + 1) % this.texture.length;
-    let low = Infinity, high = 0, secondLow = Infinity, secondHigh = 0;
+    let low = Infinity, high = 0, secondLow = Infinity, secondHigh = 0, measured = 0;
     for (const value of this.texture) {
       if (!value) continue;
+      measured++;
       secondLow = Math.min(secondLow, Math.max(value, low));
       secondHigh = Math.max(secondHigh, Math.min(value, high));
       low = Math.min(low, value);
@@ -256,7 +268,10 @@ class NeuralGate {
     }
     const varied = secondHigh >= 1.2 * secondLow;
     this.variableTail = varied ? this.rate * 0.08 : Math.max(0, this.variableTail - block.length);
-    const steady = !varied && !(continuing && this.variableTail);
+    // Ignoring one outlier at each end needs four measured blocks. Until
+    // then the texture is unknown, not steady: a short word after silence
+    // keeps the ordinary onset instead of the motor threshold.
+    const steady = measured >= 4 && !varied && !(continuing && this.variableTail);
     const threshold = steady ? Math.min(0.99, 0.97 + (this.onset - 0.48) * 0.25) : this.onset;
     const active = rms > 0.00012 && this.probability >= threshold - (continuing ? (steady ? 0.12 : 0.15) : 0);
     if (active) this.peak = Math.max(this.peak, this.probability);
@@ -308,6 +323,12 @@ function rootMeanSquare(samples: Float32Array): number {
   let sum = 0;
   for (const sample of samples) sum += sample * sample;
   return Math.sqrt(sum / samples.length);
+}
+
+function peakAbsolute(samples: Float32Array): number {
+  let peak = 0;
+  for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+  return peak;
 }
 
 function rmsLevel(rms: number): number {

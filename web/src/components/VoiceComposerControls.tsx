@@ -412,8 +412,16 @@ export function VoiceComposerControls({
         const next = await pending;
         if (!mounted.current || session !== captureSession.current) return;
         setQueuedSegments(queue.length);
-        if (next?.review) await onTranscriptRef.current(next.text, next.sequence, true);
-        else if (next) await onTranscriptRef.current(next.text, next.sequence);
+        if (!next) continue;
+        try {
+          if (next.review) await onTranscriptRef.current(next.text, next.sequence, true);
+          else await onTranscriptRef.current(next.text, next.sequence);
+        } catch (error) {
+          // One failed handoff must not strand the phrases queued behind it.
+          if (mounted.current && session === captureSession.current) {
+            showError(error instanceof Error ? error.message : t("Transcription failed."));
+          }
+        }
       }
     } catch (error) {
       if (mounted.current && session === captureSession.current) {

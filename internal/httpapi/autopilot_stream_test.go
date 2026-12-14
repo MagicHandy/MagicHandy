@@ -15,13 +15,13 @@ import (
 
 type planningStreamStub struct {
 	llm.Provider
-	bytes int
-	err   error
+	bytes, whitespace int
+	err               error
 }
 
 func (stub planningStreamStub) StreamChat(_ context.Context, req llm.ChatRequest, emit func(string) error) (string, error) {
 	req.OnProgress(llm.ProviderProgress{Activity: true})
-	req.OnProgress(llm.ProviderProgress{Activity: true, OutputBytes: stub.bytes})
+	req.OnProgress(llm.ProviderProgress{Activity: true, OutputBytes: stub.bytes, OutputWhitespaceBytes: stub.whitespace, LongestWhitespaceRun: stub.whitespace})
 	if stub.err != nil {
 		return "", stub.err
 	}
@@ -91,6 +91,20 @@ func TestAutopilotStreamScopeAndOversizedTrace(t *testing.T) {
 	}
 	rows := s.traces.Rows()
 	if len(rows) != 1 || rows[0].Reason != "planner_stream_limit" || rows[0].Planner.SegmentIndex != 7 || !strings.Contains(rows[0].Planner.Note, "output_bytes=8200") {
+		t.Fatalf("bad trace %+v", rows)
+	}
+}
+
+func TestAutopilotStreamPaddingTraceKeepsShapeOnly(t *testing.T) {
+	s := &Server{traces: diagnostics.NewTraceRing(4)}
+	stub := planningStreamStub{err: &llm.CloudError{Kind: "plan_padding"}, bytes: 300, whitespace: 290}
+	wrapped := s.observePlanningStream(stub, chat.AutopilotKindMotion, config.LLMProviderChatGPT, 3)
+	if _, err := wrapped.StreamChat(t.Context(), llm.ChatRequest{OnProgress: func(llm.ProviderProgress) {}}, nil); !errors.Is(err, stub.err) {
+		t.Fatal(err)
+	}
+	rows := s.traces.Rows()
+	if len(rows) != 1 || rows[0].Reason != "planner_stream_padding" || rows[0].Planner.SegmentIndex != 3 ||
+		!strings.Contains(rows[0].Planner.Note, "output_bytes=300 whitespace_bytes=290 longest_whitespace=290") {
 		t.Fatalf("bad trace %+v", rows)
 	}
 }

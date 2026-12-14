@@ -72,11 +72,16 @@ export function encodePCM16WAV(channels: Float32Array[], sourceSampleRate: numbe
 // the device rate, suppress energy above the output Nyquist limit instead
 // of simply taking every third sample. Reuse each fractional-delay kernel
 // for the rest of the phrase (one kernel for the common 48 kHz fallback).
+// Kernels depend only on the rate ratio and phase. Keep them across calls:
+// hands-free detection resamples every 20 ms block at native capture rates.
+const samplerKernels = new Map<number, Float32Array[]>();
+
 export function filteredSampler(input: Float32Array, step: number) {
   if (step === 1) return (i: number) => input[i];
   const radius = Math.min(128, Math.ceil(14 * Math.max(step, 1)));
   const cutoff = 0.875 / Math.max(step, 1);
-  const kernels: Float32Array[] = [];
+  let kernels = samplerKernels.get(step);
+  if (!kernels) samplerKernels.set(step, kernels = []);
   function kernel(phase: number) {
     const weights = new Float32Array(radius * 2);
     let sum = 0;

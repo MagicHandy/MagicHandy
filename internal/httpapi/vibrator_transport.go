@@ -214,7 +214,7 @@ func (s *Server) applyVibratorSettingsTransition(ctx context.Context, previous, 
 			hub.Vibrator().Configure(vibratorConfig(next))
 			if next.Device.Plays(config.DeviceVibrator) {
 				if engine := s.currentMotionEngine(); engine != nil {
-					setVibrationResolution(engine, hub.Vibrator().Status(), next.Vibration.TimingOffsetMillis)
+					setVibrationResolution(engine, hub.Vibrator().Status(), next)
 				}
 			}
 			// Lowering the only output below a usable step cancels pending plans
@@ -232,8 +232,9 @@ func (s *Server) applyVibratorSettingsTransition(ctx context.Context, previous, 
 	return nil
 }
 
-func setVibrationResolution(engine *motion.Engine, state transport.IntifaceVibratorStatus, offset int) {
-	r := motion.VibrationResolution{MaxPercent: state.CeilingPercent, OffsetMillis: offset}
+func setVibrationResolution(engine *motion.Engine, state transport.IntifaceVibratorStatus, settings config.Settings) {
+	r := motion.VibrationResolution{MaxPercent: state.CeilingPercent, OffsetMillis: settings.Vibration.TimingOffsetMillis,
+		Profile: vibratorConfig(settings).Profile}
 	for _, m := range state.Motors {
 		if m.StepCount*state.CeilingPercent >= 100 && (r.Steps == 0 || m.StepCount < r.Steps) {
 			r.Steps = m.StepCount

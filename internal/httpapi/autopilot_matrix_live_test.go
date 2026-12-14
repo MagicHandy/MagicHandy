@@ -38,6 +38,8 @@ type trialCall struct {
 	Dropped                                      int
 	Injected, Failed                             bool
 	Choice                                       map[string]any `json:",omitempty"`
+	// Whitespace shape of the streamed draft, kept for failed calls too.
+	WhitespaceBytes, LongestWhitespace int
 }
 type trialRec struct {
 	llm.Provider
@@ -61,6 +63,8 @@ func (x *trialCall) observe(event llm.ProviderProgress, elapsed time.Duration) {
 		}
 		x.TextEvents++
 		x.OutputBytes += event.OutputBytes
+		x.WhitespaceBytes += event.OutputWhitespaceBytes
+		x.LongestWhitespace = max(x.LongestWhitespace, event.LongestWhitespaceRun)
 		x.LastTextMS = now
 	}
 }
@@ -161,6 +165,9 @@ func matrixFailure(err error) string {
 	var cloud *llm.CloudError
 	if errors.As(err, &cloud) && cloud.Kind == "plan_too_large" {
 		return "structured output limit"
+	}
+	if errors.As(err, &cloud) && cloud.Kind == "plan_padding" {
+		return "structured output padding"
 	}
 	if hint := chat.AutopilotEditCorrection(err); hint != "" {
 		return hint
