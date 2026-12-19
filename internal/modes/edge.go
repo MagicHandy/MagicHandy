@@ -556,8 +556,8 @@ func (m *Manager) adoptEdgeReturnLocked(e *edgeState, state motion.ActiveMotionS
 	m.motion.pending, m.motion.swayPoints = nil, nil
 	m.motion.nextRetry = time.Time{}
 	m.history.previousSpeed, m.history.speedChangedAt = e.holding.SpeedPercent, now
-	m.rememberSpeedLocked(copied.SpeedPercent, now, false)
 	perceptual := clonePerceptualSummary(state.Perceptual)
+	m.rememberSpeedLocked(copied.SpeedPercent, now, false, perceptual)
 	m.observeAutopilotPhraseLocked(now, segmentChoice{segment: m.motion.segment, appliedPerceptual: perceptual, source: "edge_return"})
 	m.rememberPositionBandLocked(perceptual)
 	m.scheduleSpeechLocked(now, TimingNormal)

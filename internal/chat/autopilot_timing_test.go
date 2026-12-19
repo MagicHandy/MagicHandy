@@ -28,7 +28,7 @@ func TestNextCheckSchemaIsRequiredOnlyWhereAdded(t *testing.T) {
 	timed := withNextCheckSchema(base, 0)
 	properties, required := schemaFields(t, timed)
 	field, _ := properties[nextCheckField].(map[string]any)
-	if field["type"] != "integer" || field["minimum"] != float64(8) || field["maximum"] != float64(300) ||
+	if field["type"] != "integer" || field["minimum"] != float64(4) || field["maximum"] != float64(300) ||
 		!slices.Contains(required, nextCheckField) {
 		t.Fatalf("timed schema field = %v required = %v", field, required)
 	}
@@ -95,14 +95,15 @@ func TestAutoTimingReachesThePatternPrompt(t *testing.T) {
 	capabilities := FullCapabilities()
 	capabilities.AutoTiming = true
 	system := composeAutopilotSystem(PromptSet{}, nil, defaultPatternChoices(), capabilities, nil, nil, AutopilotKindMotion)
-	if !strings.Contains(system, `"next_check_seconds":<whole number 8-300>`) || strings.Contains(system, `"next":"soon"|"normal"|"later"`) ||
+	if !strings.Contains(system, `"next_check_seconds":<whole number 4-300>`) || strings.Contains(system, `"next":"soon"|"normal"|"later"`) ||
 		!strings.Contains(system, `"next_check_seconds":<seconds>`) {
 		t.Fatal("pattern contract did not swap the category for next_check_seconds")
 	}
 	message := AutopilotMotionMessage(AutopilotContext{AutoTiming: true, MotionChangeLevel: 6, RecentCheckSeconds: []int{45, 40, 45},
 		CurrentPatternID: "stroke", CurrentSpeed: 30, SpeedMinPercent: 10, SpeedMaxPercent: 80, MotionMinSeconds: 10, MotionMaxSeconds: 35})
 	if !strings.Contains(message, `Timing is yours: also return "next_check_seconds"`) ||
-		!strings.Contains(message, "an ordinary stretch lasts about 10-35 seconds. Treat that as the reference") ||
+		!strings.Contains(message, "10-35 seconds. Treat that as a reference only") ||
+		!strings.Contains(message, "4-7 seconds") ||
 		!strings.Contains(message, "oldest to newest: 45, 40, 45") || strings.Contains(message, "Set next to soon") ||
 		strings.Contains(message, "never leaves them unheard") {
 		t.Fatalf("pattern message = %s", message)
@@ -144,5 +145,50 @@ func TestContinuousAutoTimingCarriesTheHorizon(t *testing.T) {
 	response, err = service.Complete(t.Context(), AutopilotKindMotion, Request{Message: "Continue"})
 	if err != nil || response.NextCheckSeconds != 0 || strings.Contains(string(provider.request.JSONSchema), nextCheckField) {
 		t.Fatalf("plain continuous turn = %+v, %v", response, err)
+	}
+}
+
+func TestAdvancedTimingReferencesInsteadOfEnforcingTheScale(t *testing.T) {
+	for _, mode := range []MotionMode{MotionModeLayered, MotionModeCreativeV2, MotionModeDynamic, MotionModePattern} {
+		ctx := AutopilotContext{MotionMode: mode, Hosted: true, AutoTiming: true, MotionMinSeconds: 90, MotionMaxSeconds: 240, MotionChangeLevel: 1}
+		message := AutopilotMotionMessage(ctx)
+		for _, want := range []string{"4 to 300", "1/8", "90-240", "4-7 seconds", "hold"} {
+			if !strings.Contains(message, want) {
+				t.Errorf("mode %q missing %q", mode, want)
+			}
+		}
+		ctx.AutoTimingFloor = 45
+		message = AutopilotMotionMessage(ctx)
+		if strings.Contains(message, "4-7 seconds") || !strings.Contains(message, "45 to 300") {
+			t.Errorf("%q ignored a higher custom floor", mode)
+		}
+	}
+}
+
+func TestRecentFittedPaceStaysWithAdvancedLayeredStrokers(t *testing.T) {
+	ctx := AutopilotContext{MotionMode: MotionModeLayered, Hosted: true, RecentSpeeds: []SpeedStep{
+		{SpeedPercent: 40, EffectivePercent: 29.8}, {SpeedPercent: 45}, {SpeedPercent: 45},
+		{SpeedPercent: 48}, {SpeedPercent: 52}, {SpeedPercent: 60, EffectivePercent: 43.21}, {SpeedPercent: 62, EffectivePercent: 43.29, Interactive: true},
+	}}
+	const label = "setting/estimated mean pace"
+	message := AutopilotMotionMessage(ctx)
+	if !strings.Contains(message, "60/43.2, 62/43.3 (applied in chat)") ||
+		!strings.Contains(message, "one-time adjustment") ||
+		strings.Contains(message, "40/29.8") || strings.Contains(message, "45/0.0") {
+		t.Fatalf("history missing, stale or invented: %s", message)
+	}
+	for _, alter := range []func(*AutopilotContext){
+		func(c *AutopilotContext) { c.Hosted = false },
+		func(c *AutopilotContext) { c.Technical = true },
+		func(c *AutopilotContext) { c.MotionMode = MotionModeCreativeV2 },
+		func(c *AutopilotContext) { c.SoloVibrator = &VibrationContext{} },
+		func(c *AutopilotContext) { c.TempoOnly = true },
+		func(c *AutopilotContext) { c.RecentSpeeds = c.RecentSpeeds[1:6] },
+	} {
+		other := ctx
+		alter(&other)
+		if strings.Contains(AutopilotMotionMessage(other), label) {
+			t.Fatal("fitted travel leaked into another contract or lacked a comparison")
+		}
 	}
 }

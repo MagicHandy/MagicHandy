@@ -290,11 +290,10 @@ type Capabilities struct {
 	// ReplyLength steers the reply's length; the zero value composes nothing.
 	ReplyLength ReplyLength
 	// AutoTiming asks an Autopilot motion turn for next_check_seconds, its own
-	// reconsideration horizon. Only hosted planning routes set it: small local
-	// models settle on one value, so their cadence stays backend-sampled.
+	// reconsideration horizon. Simple and Intermediate keep sampled cadence.
 	AutoTiming bool
 	// AutoTimingFloor is the shortest stretch such a planner may ask for, in
-	// seconds, from the person's change rate; zero uses the scheduler minimum.
+	// seconds. Zero uses the Advanced motion minimum.
 	AutoTimingFloor int
 }
 

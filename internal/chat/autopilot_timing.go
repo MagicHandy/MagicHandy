@@ -10,7 +10,7 @@ import (
 	"github.com/mapledaemon/MagicHandy/internal/config"
 )
 
-// nextCheckField is a hosted planner's own reconsideration horizon in whole
+// nextCheckField is an Advanced planner's reconsideration horizon in whole
 // seconds. The backend still owns the deadline: it varies and bounds the value
 // before scheduling it, and chat, pause and Stop keep their usual authority.
 const nextCheckField = "next_check_seconds"
@@ -20,8 +20,7 @@ func nextCheckSchema(floor int) map[string]any {
 		"minimum": autoTimingFloor(floor), "maximum": config.AutopilotAutoTimingMaxSeconds}
 }
 
-// autoTimingFloor is the shortest stretch a planner may choose: the person's
-// change rate sets it; zero falls back to the scheduler minimum.
+// A legacy or custom window may specify a higher floor.
 func autoTimingFloor(floor int) int {
 	return max(floor, config.AutopilotAutoTimingMinSeconds)
 }
@@ -77,24 +76,21 @@ func takeNextCheck(raw string) (string, int) {
 	return string(encoded), int(math.Round(math.Min(seconds, 24*60*60)))
 }
 
-// writeAutoTiming tells a hosted planner that the horizon is its own choice,
-// and shows its recent choices as observations, the way recent speeds are
-// shown. The person's Motion change rate window is given as the reference for
-// an ordinary stretch, not a bound: in sessions without a request, GPT-6 Sol
-// chose 48-94 seconds at level 4 without it, a long time to feel one pattern.
-// Continuous chat moves the next decision forward when the person speaks, so
-// only those modes promise it.
+// The numbered window is a reference. A brief accent and a sustained hold
+// can both fit the same preference. Keep speech on its own clock.
 func writeAutoTiming(builder *strings.Builder, context AutopilotContext, continuous bool) {
 	level := normalizedMotionChangeLevel(context.MotionChangeLevel)
-	fmt.Fprintf(builder, `Timing is yours: also return "next_check_seconds", a whole number from %d to %d, for how long the motion you choose, or keep, plays before you decide again. Until then the person feels this one motion: its texture may breathe, but its character stays the same, so a long stretch is a long time with one pattern.`,
-		autoTimingFloor(context.AutoTimingFloor), config.AutopilotAutoTimingMaxSeconds)
+	floor := autoTimingFloor(context.AutoTimingFloor)
+	fmt.Fprintf(builder, `Timing is yours: also return "next_check_seconds", a whole number from %d to %d. Choose how long this motion plays before your next decision, including when you keep it.`,
+		floor, config.AutopilotAutoTimingMaxSeconds)
+	fmt.Fprintf(builder, " Their change preference is %d/8 (%s).", level, motionChangeBias(level))
 	if minimum, maximum := context.MotionMinSeconds, context.MotionMaxSeconds; minimum > 0 && maximum >= minimum {
-		fmt.Fprintf(builder, " At their change appetite of %d/8 (%s), an ordinary stretch lasts about %d-%d seconds. Treat that as the reference and leave it when the moment gives a reason:",
-			level, motionChangeBias(level), minimum, maximum)
-	} else {
-		fmt.Fprintf(builder, " Their change appetite is %d/8 (%s). Fit the length to the moment:", level, motionChangeBias(level))
+		fmt.Fprintf(builder, " An ordinary stretch lasts about %d-%d seconds. Treat that as a reference only.", minimum, maximum)
 	}
-	builder.WriteString(" a quick accent or contrast can be briefer, a build can take longer to climb, and a stretch the person says they enjoy, or asked to keep, can run for minutes.")
+	if floor < config.AutopilotMinimumIntervalSeconds {
+		fmt.Fprintf(builder, " You can go as short as %d-%d seconds for a quick accent, transition or brief contrast at any level.", floor, config.AutopilotMinimumIntervalSeconds-1)
+	}
+	builder.WriteString(" For frequent changes mix short accents with longer developments. For calm sessions favor longer stretches. Vary the duration enough to feel different, beyond nudging it a second either way. Give a motif time to land. A requested hold can last minutes and survives a check. Their latest direction takes priority over the scale. Check frequency alone never calls for higher speed.")
 	if continuous {
 		builder.WriteString(" When the person speaks, chat answers them and you decide again soon after, so a long stretch never leaves them unheard.")
 	}

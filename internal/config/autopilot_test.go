@@ -177,15 +177,22 @@ func TestRetiredTimingSwitchesAreIgnored(t *testing.T) {
 	}
 }
 
-// A planner that chooses its own timing may not ask again sooner than half the
-// shortest ordinary stretch at the person's change rate.
-func TestAutoTimingFloorFollowsTheChangeRate(t *testing.T) {
+func TestAutoTimingScaleIsAdvisoryOnlyForAdvancedMotion(t *testing.T) {
 	settings := DefaultAutopilotSettings()
-	for level, want := range map[int]int{1: 45, 4: 10, 8: AutopilotAutoTimingMinSeconds} {
+	for level := 1; level <= 8; level++ {
 		settings.MotionChangeLevel = level
 		minimum, _ := settings.MotionWindow()
-		if got := settings.AutoTimingFloorSeconds(); got != max(want, minimum/2, AutopilotAutoTimingMinSeconds) || got < AutopilotAutoTimingMinSeconds {
-			t.Fatalf("level %d floor = %d (window minimum %d)", level, got, minimum)
+		if got := settings.AutoTimingFloorSeconds(); got != 4 || minimum < 8 {
+			t.Fatalf("level %d floor = %d (sampled minimum %d)", level, got, minimum)
+		}
+	}
+	for cadence, want := range map[string]int{
+		AutopilotMotionSteady: 22, AutopilotMotionDynamic: 8,
+		AutopilotMotionNatural: 10, AutopilotMotionCustom: 35,
+	} {
+		settings.MotionCadence, settings.MotionMinSeconds, settings.MotionMaxSeconds = cadence, 70, 100
+		if got := settings.AutoTimingFloorSeconds(); got != want {
+			t.Fatalf("%s floor = %d, want %d", cadence, got, want)
 		}
 	}
 	if AutopilotAutoTimingMaxSeconds != AutopilotMaximumMotionSeconds {

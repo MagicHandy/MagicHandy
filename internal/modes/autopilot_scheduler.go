@@ -277,7 +277,7 @@ func (m *Manager) armAutopilotChoice(mode string, choice *segmentChoice, generat
 		m.history.previousSpeed = previousSpeed
 		m.history.speedChangedAt = now
 	}
-	m.rememberSpeedLocked(choice.segment.SpeedPercent, now, false)
+	m.rememberChoiceSpeedLocked(choice, now)
 	m.motion.swayPoints = m.planSwayLocked(now, duration, *choice, generation)
 	m.motion.nextRetry = time.Time{}
 	if m.speech.deadline.IsZero() && m.speech.waitingID == "" {
@@ -289,15 +289,17 @@ func (m *Manager) armAutopilotChoice(mode string, choice *segmentChoice, generat
 // SpeedStep is one recent stretch's speed and how long ago it began.
 // Interactive marks a speed the person set through chat; it carries no words.
 type SpeedStep struct {
-	SpeedPercent int
-	SecondsAgo   int
-	Interactive  bool
+	SpeedPercent     int
+	EffectivePercent float64 // Fitted estimate, zero when unavailable.
+	SecondsAgo       int
+	Interactive      bool
 }
 
 type speedMark struct {
-	speedPercent int
-	at           time.Time
-	interactive  bool
+	speedPercent     int
+	effectivePercent float64
+	at               time.Time
+	interactive      bool
 }
 
 // EarlierScore is a distinct continuous score that played earlier in the run.
@@ -388,18 +390,41 @@ func (m *Manager) EarlierScores() []EarlierScore {
 	return m.earlierScoresLocked(now)
 }
 
-// rememberSpeedLocked keeps the speeds of the stretches that began in the last
-// three minutes, so planning can tell how long a slow or fast stretch has
-// lasted. A count limit alone capped that at six stretches, which at a short
-// cadence never reached the minute or two a slow stretch is held before it
-// rebuilds. Callers hold m.mu.
-func (m *Manager) rememberSpeedLocked(speed int, at time.Time, interactive bool) {
-	if speed <= 0 {
+// Phrase identity ignores changes of speed and seed. A hold continues the
+// latest applied stretch, which may have a different fit from the first
+// stretch of that phrase. Never attribute an older chat edit to the hold.
+func (m *Manager) rememberChoiceSpeedLocked(choice *segmentChoice, at time.Time) {
+	speed := choice.segment.SpeedPercent
+	if choice.source != "hold" || choice.appliedPerceptual != nil {
+		m.rememberSpeedLocked(speed, at, false, choice.appliedPerceptual)
+		return
+	}
+	mark := speedMark{speedPercent: speed, at: at}
+	if recent := m.history.recentSpeeds; len(recent) > 0 {
+		if last := recent[len(recent)-1]; last.speedPercent == speed {
+			mark.effectivePercent = last.effectivePercent
+		}
+	}
+	m.appendSpeedLocked(mark)
+}
+
+func (m *Manager) rememberSpeedLocked(speed int, at time.Time, interactive bool, summary *motion.PerceptualSummary) {
+	mark := speedMark{speedPercent: speed, at: at, interactive: interactive}
+	if summary != nil && summary.Pace.RequestedPercent == speed {
+		mark.effectivePercent = summary.Pace.EffectivePercent
+	}
+	m.appendSpeedLocked(mark)
+}
+
+// Keep up to three minutes of stretch history so the planner can tell
+// how long a pace has lasted. Callers hold m.mu.
+func (m *Manager) appendSpeedLocked(mark speedMark) {
+	if mark.speedPercent <= 0 {
 		return
 	}
 	const window, limit = 3 * time.Minute, 16
-	marks := append(m.history.recentSpeeds, speedMark{speedPercent: speed, at: at, interactive: interactive})
-	for len(marks) > limit || (len(marks) > 1 && at.Sub(marks[0].at) > window) {
+	marks := append(m.history.recentSpeeds, mark)
+	for len(marks) > limit || (len(marks) > 1 && mark.at.Sub(marks[0].at) > window) {
 		marks = marks[1:]
 	}
 	m.history.recentSpeeds = marks
@@ -408,7 +433,7 @@ func (m *Manager) rememberSpeedLocked(speed int, at time.Time, interactive bool)
 func (m *Manager) recentSpeedStepsLocked(now time.Time) []SpeedStep {
 	steps := make([]SpeedStep, 0, len(m.history.recentSpeeds))
 	for _, mark := range m.history.recentSpeeds {
-		steps = append(steps, SpeedStep{SpeedPercent: mark.speedPercent, SecondsAgo: max(0, int(now.Sub(mark.at)/time.Second)), Interactive: mark.interactive})
+		steps = append(steps, SpeedStep{SpeedPercent: mark.speedPercent, EffectivePercent: mark.effectivePercent, SecondsAgo: max(0, int(now.Sub(mark.at)/time.Second)), Interactive: mark.interactive})
 	}
 	return steps
 }

@@ -170,9 +170,8 @@ repeated timing values, and allow speech generation latency to disturb motion.
   `ApplyTarget`, rebuilds a motion plan, or dispatches transport work.
 - The model selects only a timing category: `soon`, `normal`, or `later`.
   Deterministic code samples the actual delay inside the user's saved bounds.
-  The one exception is [Auto timing](#auto-timing-hosted-planners): a hosted
-  planner the user has switched on chooses whole seconds, which code still
-  varies and bounds.
+  With [Auto timing](#auto-timing-advanced-planners), an Advanced motion
+  planner chooses whole seconds. The scheduler varies and bounds that choice.
 - A model failure falls back to deterministic motion planning. A speech failure
   postpones speech; it cannot stall or stop motion.
 - User chat invalidates stale autonomous decisions, blocks new autonomous
@@ -208,7 +207,7 @@ Autopilot session without restarting motion.
 
 ### Motion evolution
 
-| Level | Delay range |
+| Level | Sampled window and Advanced reference |
 | --- | --- |
 | 1 | 90-240 seconds |
 | 2 | 60-150 seconds |
@@ -219,19 +218,18 @@ Autopilot session without restarting motion.
 | 7 | 8-24 seconds |
 | 8 | 8-16 seconds |
 
-Motion change rate defaults to level 4; Spoken check-ins defaults to `Natural`.
+Motion change rate defaults to level 4 and spoken check-ins default to `Natural`.
 Stored Steady/Natural/Dynamic values migrate to levels 3/4/6, and an old custom
 motion window migrates to the nearest level midpoint. Speech retains its custom
-minimum/maximum inputs. All non-off intervals have an eight-second floor.
+minimum/maximum inputs. Sampled intervals have an eight-second floor.
+Advanced motion decisions can be shorter.
 
-The numbered setting changes how often Autopilot **reconsiders** the semantic
-target; it is not an acceleration or transport multiplier and never forces the
-model to change motion. Creative also receives the effective level as a user
-preference: higher values mean more frequent meaningful differences are
-welcome, while lower values favor continuity. Its model-selected
-`segment_seconds` is clamped against the level's backend-authoritative window.
-The live decision horizon is returned to the model on the next turn so a local
-model can vary it instead of repeatedly selecting the midpoint.
+The numbered setting guides how often Autopilot **reconsiders** the semantic
+target. It leaves acceleration and transport unchanged. Higher values favor
+more frequent differences while lower values favor continuity. Without Auto
+timing the scheduler bounds Creative `segment_seconds` by the level's window.
+With Auto timing that field sets the duration of one pass through a sections
+phrase and `next_check_seconds` sets the decision interval.
 
 Autopilot itself is the user's continuing authorization for bounded autonomous
 choices; an empty or quiet chat is not implicitly a request to hold. The rate is
@@ -281,42 +279,42 @@ scheduler draws from a triangle inside the selected window:
 
 Apart from Auto timing below, the model never emits seconds or a deadline.
 
-Creative v2 and Layered planning returns no category: their turns always
-sample the `normal` portion of the window.
+Without Auto timing, Creative v2 and Layered return no category and sample
+the `normal` portion of the window.
 
-### Auto timing (hosted planners)
+### Auto timing (Advanced planners)
 
-[ADR 0050](decisions/0050-hosted-autopilot-auto-timing.md), amended by
-[ADR 0072](decisions/0072-autopilot-timing-without-switches.md).
+[ADR 0050](decisions/0050-hosted-autopilot-auto-timing.md) and
+[ADR 0072](decisions/0072-autopilot-timing-without-switches.md) describe
+the scheduler. The numbered scale guides the typical duration for Advanced
+and Advanced without reasoning. A planner can choose a brief accent even
+at level 1 or keep an exact hold at level 8. The setting carries no speed
+instruction. Simple and Intermediate continue sampling the windows above.
 
-A planner whose route supports it always chooses how long each stretch plays.
-Its shortest stretch is half the shortest ordinary stretch at the person's
-change rate, never below 8 s. Local planners settle on one value (Gemma 12B
-chose 120 seconds on all twelve turns of a build), so their cadence stays
-sampled.
+An Advanced motion decision supplies `next_check_seconds` from 4 to 300.
+The scheduler applies seeded variation of up to ±12%, rounds and clamps
+the result. A retained custom or legacy cadence keeps its previous minimum
+of half the lower bound with an eight-second floor. Missing choices still
+use the sampled window. Holds carry a check time and preserve the playing
+timeline. The last six bounded choices help the planner avoid monotonous
+timing. A chat-applied target still gets the sampled early interval. Speech,
+pause, Stop and invalidation on new input retain their own rules.
 
-With the switch on, motion turns require `next_check_seconds` (8–300) in place
-of the category. The scheduler varies it by up to ±12% from the seeded cadence
-stream, clamps it to 8–300 seconds and sets the deadline as before; a hold
-carries a horizon too, and a missing value falls back to the sampled window.
-Chat, pause, Stop and settings changes keep their authority, so a chat turn
-still brings the next decision forward. Speech keeps its own cadence.
-
-The prompt explains that until the next decision the person feels one
-unchanged motion, offers the Motion change rate window as the reference length
-of an ordinary stretch, and names reasons to leave it: a brief accent, a build
-that needs time, a stretch the person enjoys or asked to keep. The planner's
-last six horizons are listed as observations. None of this is a rule: the
-model may pick any value in the bounds. See the
-[review](autopilot-auto-timing-review-2026-10-16.md) for measured sessions.
+Advanced Layered position planning can also see the last six settings paired
+with available fitted mean pace estimates. The pairs mark edits applied in
+chat. This helps the model distinguish a delivered change from an ongoing
+build and notice when slow phases compound. A speed-setting edit keeps the
+existing pattern. For a request for faster travel near the setting ceiling,
+the model can instead ease an unconstrained slow phase while respecting
+explicit controls. The engine still fits every edit within the saved limits.
+See the [timing and pace evaluation](autopilot-timing-pace-2026-12-19.md).
 
 ### Prepared decisions (external planners)
 
-A second switch, on by default and honored for any external planner (a hosted
-route or Decisions), plans each motion decision as soon as its stretch is
-armed instead of one measured latency before the boundary. The result waits as
-the ordinary pending choice and applies at the deadline, so an external call's
-latency never delays the change unless it outlasts the whole stretch. The
+With preparation enabled by the planner's capabilities, the next decision
+starts when the stretch begins. A ready result waits for the deadline. If
+planning takes longer, the current motion continues. A late result starts
+a fresh stretch on application. There is no queue of missed changes. The
 decision's scheduler facts (session time, speed and phrase ages, recent
 speeds, buildup) and the chat ages it reads are projected to the deadline:
 without an interruption, they are what will be true when it applies.
@@ -325,8 +323,8 @@ Chat activity, settings changes and Stop discard a prepared decision. Once
 chat finishes, Autopilot prepares again with the person's words, and a chat
 turn that leaves the motion unchanged still brings the decision forward to now
 in the continuous modes. Pause shifts the deadline and keeps the prepared
-choice. Spoken check-ins are never prepared, and local planners keep the
-just-in-time lead because they hold a single model slot that chat needs.
+choice. Spoken check-ins are never prepared. Planners without preparation
+keep the just-in-time lead.
 While a prepared decision waits, the Chat sidebar keeps counting down to the
 deadline and marks the motion ready. Traces record `prepared=<seconds>` on
 each prepared decision.

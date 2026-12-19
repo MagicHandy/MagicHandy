@@ -144,22 +144,37 @@ func (s *Server) trackSessionActivity(next http.Handler) http.Handler {
 		}
 		// A canceled stream must also release a blocked socket write/body read.
 		// Deadline support is optional only for in-memory test response writers.
+		var retireHTTP1 bool
 		interrupted := make(chan struct{})
 		interrupt := context.AfterFunc(ctx, func() {
 			defer close(interrupted)
-			readDeadline, writeDeadline := s.interruptionDeadlines(context.Cause(ctx), time.Now())
-			_ = http.NewResponseController(w).SetReadDeadline(readDeadline)
-			_ = http.NewResponseController(w).SetWriteDeadline(writeDeadline)
+			cause := context.Cause(ctx)
+			now := time.Now()
+			readDeadline, writeDeadline := s.interruptionDeadlines(cause, now)
+			controller := http.NewResponseController(w)
+			readErr := controller.SetReadDeadline(readDeadline)
+			_ = controller.SetWriteDeadline(writeDeadline)
+			retireHTTP1 = r.ProtoMajor == 1 && readErr == nil && !writeDeadline.After(now) &&
+				(errors.Is(cause, errChatAccessEnded) || errors.Is(cause, errChatControlChanged))
 			if r.Body != nil {
 				_ = r.Body.Close()
 			}
 		})
+		returned := false
 		defer func() {
 			if !interrupt() {
 				<-interrupted
+				// The expired read can cancel the entire HTTP/1 connection.
+				// A bounded error reply can reset the write deadline and make
+				// that connection look reusable. Retire it after revocation.
+				// Preserve any panic already unwinding from the handler.
+				if returned && retireHTTP1 {
+					panic(http.ErrAbortHandler)
+				}
 			}
 		}()
 		next.ServeHTTP(w, r.WithContext(ctx))
+		returned = true
 	})
 }
 

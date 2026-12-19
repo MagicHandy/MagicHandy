@@ -163,6 +163,13 @@ Stop's fencing of motion, speech and admission is unchanged. Takeover,
 ownership loss and session revocation keep the immediate interruption. See the
 [review](../stop-network-error-review-2026-10-25.md).
 
+After session or controller revocation, a bounded error reply can restore
+the write deadline while the HTTP/1 connection still has a canceled context.
+As of v1.4.0 the server retires that connection after immediate interruption
+so the next request gets a fresh session check. A disabled account must
+still receive HTTP 401. HTTP/2 interrupts only the affected stream.
+Shutdown and Emergency Stop keep their existing grace periods.
+
 ### Browser device gateway
 
 Protected Bluetooth dispatch binds the authenticated session, declared tab,

@@ -401,7 +401,7 @@ func autopilotPromptContext(input modes.DecisionInput, capabilities chat.Capabil
 		modelContext.LocalStrokeRange = int(math.Round(input.CurrentPerceptual.MinimumLocalStrokeRange))
 	}
 	for _, step := range input.RecentSpeeds {
-		modelContext.RecentSpeeds = append(modelContext.RecentSpeeds, chat.SpeedStep{SpeedPercent: step.SpeedPercent, SecondsAgo: step.SecondsAgo, Interactive: step.Interactive})
+		modelContext.RecentSpeeds = append(modelContext.RecentSpeeds, chat.SpeedStep{SpeedPercent: step.SpeedPercent, EffectivePercent: step.EffectivePercent, SecondsAgo: step.SecondsAgo, Interactive: step.Interactive})
 	}
 	modelContext.RecentCheckSeconds = append([]int(nil), input.RecentCheckSeconds...)
 	if capabilities.AdvancedMotion && capabilities.MotionMode == chat.MotionModeLayered {

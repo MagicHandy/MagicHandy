@@ -169,7 +169,7 @@ func (m *Manager) notifyTarget(generation uint64, target motion.MotionTarget, re
 			m.history.previousSpeed = previousSpeed
 			m.history.speedChangedAt = now
 		}
-		m.rememberSpeedLocked(segment.SpeedPercent, now, !reviewed)
+		m.rememberSpeedLocked(segment.SpeedPercent, now, !reviewed, perceptual)
 		if reviewed {
 			m.observeAutopilotPhraseLocked(now, segmentChoice{segment: segment, appliedPerceptual: perceptual, source: "second_opinion"})
 		} else {

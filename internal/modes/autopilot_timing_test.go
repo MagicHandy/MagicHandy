@@ -98,15 +98,15 @@ func blockSecondHorizonDecision(manager *Manager, decider *fakeDecider) (<-chan 
 }
 
 // The model chooses the length, but the bounds always hold, the variation is
-// real, and the recent list stays short. The floor is half the shortest
-// ordinary stretch at the person's change rate: 10 s at the default level.
+// real, and the recent list stays short. A four-second accent is available
+// even at the default change preference.
 func TestModelHorizonIsBoundedVariedAndRemembered(t *testing.T) {
 	manager := newAutopilotManager(t, &fakeEngine{}, &fakeClock{now: time.Unix(0, 0)}, &fakeDecider{}, nil)
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	floor := time.Duration(manager.options.AutopilotSettings().AutoTimingFloorSeconds()) * time.Second
-	if floor != 10*time.Second {
-		t.Fatalf("default floor = %s, want 10s", floor)
+	if floor != 4*time.Second {
+		t.Fatalf("default floor = %s, want 4s", floor)
 	}
 	if got := manager.modelHorizonLocked(2 * time.Second); got != floor {
 		t.Fatalf("short horizon = %s, want the %s floor", got, floor)
@@ -162,5 +162,42 @@ func TestCadenceFollowsTheModelsTimingAnswer(t *testing.T) {
 	}
 	if got := manager.sampleCadenceLocked(8, 8, TimingLater, rng); got != 8*time.Second {
 		t.Fatalf("a fixed window drew %s", got)
+	}
+}
+
+func TestRecentSpeedMatchesTheAppliedSetting(t *testing.T) {
+	var m Manager
+	start := time.Unix(20, 0)
+	s := &motion.PerceptualSummary{Pace: motion.PaceSummary{RequestedPercent: 60, EffectivePercent: 43.2}}
+	m.rememberSpeedLocked(60, start, false, s)
+	m.rememberSpeedLocked(62, start.Add(time.Second), true, s)
+	s.Pace.RequestedPercent, s.Pace.EffectivePercent = 62, 44.3
+	m.rememberSpeedLocked(62, start.Add(2*time.Second), true, s)
+	m.rememberSpeedLocked(62, start.Add(3*time.Second), false, nil)
+	steps := m.recentSpeedStepsLocked(start.Add(4 * time.Second))
+	if len(steps) != 4 || steps[0].EffectivePercent != 43.2 || steps[1].EffectivePercent != 0 ||
+		steps[2].EffectivePercent != 44.3 || !steps[2].Interactive || steps[3].EffectivePercent != 0 {
+		t.Fatalf("applied pace history = %+v", steps)
+	}
+}
+
+func TestHeldPaceFollowsLatestAppliedStretch(t *testing.T) {
+	var m Manager
+	start := time.Unix(0, 0)
+	hold := &segmentChoice{source: "hold", segment: Segment{SpeedPercent: 50}}
+	m.rememberChoiceSpeedLocked(hold, start)
+	for i, fit := range []float64{35, 41} {
+		s := &motion.PerceptualSummary{Pace: motion.PaceSummary{RequestedPercent: 50, EffectivePercent: fit}}
+		m.rememberSpeedLocked(50, start.Add(time.Duration(i+1)*time.Second), true, s)
+	}
+	m.rememberChoiceSpeedLocked(hold, start.Add(3*time.Second))
+	m.rememberChoiceSpeedLocked(hold, start.Add(4*time.Second))
+	hold.segment.SpeedPercent = 51
+	m.rememberChoiceSpeedLocked(hold, start.Add(5*time.Second))
+	steps := m.recentSpeedStepsLocked(start.Add(6 * time.Second))
+	for i, want := range []float64{0, 35, 41, 41, 41, 0} {
+		if steps[i].EffectivePercent != want || steps[i].Interactive != (i == 1 || i == 2) {
+			t.Fatalf("step %d = %+v, want pace %.1f and only the original chat edits marked", i, steps[i], want)
+		}
 	}
 }
