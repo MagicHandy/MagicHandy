@@ -17,7 +17,8 @@ publication.
 ### 1.4.0 amendment
 
 The owner requested a Windows release for Advanced Autopilot timing and
-Layered pace changes. The [evaluation](../autopilot-timing-pace-2026-12-19.md)
+Layered pace changes. This release also labels broken worker input streams
+consistently when startup fails. The [evaluation](../autopilot-timing-pace-2026-12-19.md)
 covers simulated playback, model latency, speed limits and variation. The
 change preserves the shared motion engine, device limits, Stop path, package
 layout and optional downloads. Physical device behavior was not retested.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 )
@@ -91,8 +92,37 @@ func TestPartialFrameRetiresConnection(t *testing.T) {
 		if err := c.sendContext(context.Background(), Request{Type: RequestHealth}); err == nil || !c.isClosed() {
 			t.Fatalf("partial write left session usable: err=%v closed=%v", err, c.isClosed())
 		}
+		cause := writeErr
+		if cause == nil {
+			cause = io.ErrShortWrite
+		}
+		if !errors.Is(c.failure(), cause) || !strings.Contains(c.failure().Error(), "voice worker stream ended") {
+			t.Fatalf("partial write lost its cause: %v", c.failure())
+		}
 		if err := c.sendContext(context.Background(), Request{Type: RequestHealth}); !errors.Is(err, errConnClosed) {
 			t.Fatalf("next write did not reject a corrupted session: %v", err)
 		}
+	}
+}
+
+// A worker can close its stdin before the supervisor sees stdout EOF or
+// reaps the process. The first close wins, including the reason in Status.
+func TestHandshakeWriteFailureBeforeWorkerEOF(t *testing.T) {
+	input, writer := io.Pipe()
+	output, reader := io.Pipe()
+	defer func() { _ = reader.Close() }()
+	defer func() { _ = output.Close() }()
+	c := newConn(writer, output)
+	broken := errors.New("write |1: broken pipe")
+	if err := input.CloseWithError(broken); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.sendContext(t.Context(), Request{Type: RequestHello}); !errors.Is(err, broken) {
+		t.Fatalf("handshake error = %v, want the original write cause", err)
+	}
+	c.closeWithError(errors.New("voice worker process exited"))
+	failure := c.failure()
+	if !errors.Is(failure, broken) || !strings.Contains(failure.Error(), "voice worker stream ended") {
+		t.Fatalf("worker exit lost stream context or cause: %v", failure)
 	}
 }

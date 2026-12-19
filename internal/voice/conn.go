@@ -103,11 +103,13 @@ func (c *conn) sendContext(ctx context.Context, request Request) error {
 		return ctx.Err()
 	}
 	if err != nil {
-		c.closeWithError(err)
+		// A startup exit can break stdin before stdout reports EOF. The
+		// first close supplies the crash reason for the supervisor.
+		c.closeWithError(fmt.Errorf("voice worker stream ended during write: %w", err))
 		return fmt.Errorf("write voice request: %w", err)
 	}
 	if n != len(data) {
-		c.closeWithError(io.ErrShortWrite)
+		c.closeWithError(fmt.Errorf("voice worker stream ended during write: %w", io.ErrShortWrite))
 		return io.ErrShortWrite
 	}
 	return nil
