@@ -2,9 +2,9 @@
 
 ## 2026-12-19 — Advanced Autopilot timing and fitted pace
 
-Relative to v1.3.2 the stripped Windows amd64 binary grew by 9,216 B
-(27,378,176 to 27,387,392 B), or 7,815 B at gzip level 9. Before the final
-hold-history and worker diagnostics corrections (1,536 B combined), three
+Relative to v1.3.2 the stripped Windows amd64 binary grew by 9,728 B
+(27,378,176 to 27,387,904 B), or 8,712 B at gzip level 9. Before the final
+hold-history, diagnostics and HTTP corrections (2,048 B combined), three
 interleaved launches per build on isolated simulator data gave median readiness of
 519.4 and 523.3 ms, respectively, and median idle working sets of 28,651,520
 and 28,049,408 B. These are small samples on a host also running tests.

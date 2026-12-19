@@ -184,3 +184,70 @@ func administratorHTTPSRequest(ctx context.Context, t *testing.T, client *http.C
 	}
 	return response.StatusCode
 }
+
+// Finish reading the request before revocation, then let a bounded error
+// response race the expired socket deadlines. HTTP/1 must retire the
+// connection even if that response successfully reset the write deadline.
+func TestRevokedKeepAliveCannotPoisonNextSessionCheck(t *testing.T) {
+	s, store, admin, cookie := newControllerSessionFixtureWithRuntime(t, Runtime{})
+	if _, err := store.Create(t.Context(), "second-owner", "another long review passphrase", accounts.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	entered := make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/test-interrupt" {
+			s.Handler().ServeHTTP(w, r)
+			return
+		}
+		original := r.Context()
+		s.authenticateRequests(s.trackSessionActivity(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, err := io.Copy(io.Discard, r.Body); err != nil {
+				t.Errorf("read body: %v", err)
+				return
+			}
+			close(entered)
+			select {
+			case <-original.Done():
+				s.writeAuthenticationRequired(w)
+			case <-ctx.Done():
+				t.Error("revocation did not interrupt the HTTP/1 background read")
+			}
+		}))).ServeHTTP(w, r)
+	})
+	host := httptest.NewTLSServer(handler)
+	defer host.Close()
+	client := host.Client()
+	client.Transport.(*http.Transport).MaxConnsPerHost = 1
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, host.URL+"/api/test-interrupt", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(cookie)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		if res, err := client.Do(req); err == nil {
+			_, _ = io.Copy(io.Discard, res.Body)
+			_ = res.Body.Close()
+		}
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("request not admitted")
+	}
+	session, err := store.InspectSession(ctx, cookie.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetDisabled(ctx, admin.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	s.access.revoke(session.Key)
+	<-finished
+	if status := administratorHTTPSRequest(ctx, t, client, host.URL, cookie, http.MethodGet, "/api/accounts", ""); status != http.StatusUnauthorized {
+		t.Fatalf("request after revocation returned %d, want 401", status)
+	}
+}

@@ -18,7 +18,8 @@ publication.
 
 The owner requested a Windows release for Advanced Autopilot timing and
 Layered pace changes. This release also labels broken worker input streams
-consistently when startup fails. The [evaluation](../autopilot-timing-pace-2026-12-19.md)
+consistently when startup fails and retires interrupted HTTP/1 connections
+after revocation. The [evaluation](../autopilot-timing-pace-2026-12-19.md)
 covers simulated playback, model latency, speed limits and variation. The
 change preserves the shared motion engine, device limits, Stop path, package
 layout and optional downloads. Physical device behavior was not retested.
