@@ -10,7 +10,9 @@ seeded timing variation and invalidates a prepared change on chat or Stop.
 Shorter choices can increase provider usage.
 
 Advanced Layered planning sees up to six recent speed settings paired with
-available estimates of fitted mean pace. Chat-applied steps are marked. Unknown
+available estimates of fitted mean pace. Chat-applied steps are marked. A hold
+carries forward the latest fit, even when a speed or seed change left the
+phrase identity intact. Unknown
 or mismatched estimates are omitted. Technical planning, vibrator-only and
 native tempo turns do not get this travel-specific advice.
 

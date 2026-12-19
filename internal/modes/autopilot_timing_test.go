@@ -180,3 +180,24 @@ func TestRecentSpeedMatchesTheAppliedSetting(t *testing.T) {
 		t.Fatalf("applied pace history = %+v", steps)
 	}
 }
+
+func TestHeldPaceFollowsLatestAppliedStretch(t *testing.T) {
+	var m Manager
+	start := time.Unix(0, 0)
+	hold := &segmentChoice{source: "hold", segment: Segment{SpeedPercent: 50}}
+	m.rememberChoiceSpeedLocked(hold, start)
+	for i, fit := range []float64{35, 41} {
+		s := &motion.PerceptualSummary{Pace: motion.PaceSummary{RequestedPercent: 50, EffectivePercent: fit}}
+		m.rememberSpeedLocked(50, start.Add(time.Duration(i+1)*time.Second), true, s)
+	}
+	m.rememberChoiceSpeedLocked(hold, start.Add(3*time.Second))
+	m.rememberChoiceSpeedLocked(hold, start.Add(4*time.Second))
+	hold.segment.SpeedPercent = 51
+	m.rememberChoiceSpeedLocked(hold, start.Add(5*time.Second))
+	steps := m.recentSpeedStepsLocked(start.Add(6 * time.Second))
+	for i, want := range []float64{0, 35, 41, 41, 41, 0} {
+		if steps[i].EffectivePercent != want || steps[i].Interactive != (i == 1 || i == 2) {
+			t.Fatalf("step %d = %+v, want pace %.1f and only the original chat edits marked", i, steps[i], want)
+		}
+	}
+}

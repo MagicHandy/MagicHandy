@@ -277,11 +277,7 @@ func (m *Manager) armAutopilotChoice(mode string, choice *segmentChoice, generat
 		m.history.previousSpeed = previousSpeed
 		m.history.speedChangedAt = now
 	}
-	estimate := choice.appliedPerceptual
-	if choice.source == "hold" {
-		estimate = m.history.currentPerceptual
-	}
-	m.rememberSpeedLocked(choice.segment.SpeedPercent, now, false, estimate)
+	m.rememberChoiceSpeedLocked(choice, now)
 	m.motion.swayPoints = m.planSwayLocked(now, duration, *choice, generation)
 	m.motion.nextRetry = time.Time{}
 	if m.speech.deadline.IsZero() && m.speech.waitingID == "" {
@@ -394,22 +390,41 @@ func (m *Manager) EarlierScores() []EarlierScore {
 	return m.earlierScoresLocked(now)
 }
 
-// rememberSpeedLocked keeps the speeds of the stretches that began in the last
-// three minutes, so planning can tell how long a slow or fast stretch has
-// lasted. A count limit alone capped that at six stretches, which at a short
-// cadence never reached the minute or two a slow stretch is held before it
-// rebuilds. Callers hold m.mu.
-func (m *Manager) rememberSpeedLocked(speed int, at time.Time, interactive bool, summary *motion.PerceptualSummary) {
-	if speed <= 0 {
+// Phrase identity ignores changes of speed and seed. A hold continues the
+// latest applied stretch, which may have a different fit from the first
+// stretch of that phrase. Never attribute an older chat edit to the hold.
+func (m *Manager) rememberChoiceSpeedLocked(choice *segmentChoice, at time.Time) {
+	speed := choice.segment.SpeedPercent
+	if choice.source != "hold" || choice.appliedPerceptual != nil {
+		m.rememberSpeedLocked(speed, at, false, choice.appliedPerceptual)
 		return
 	}
-	const window, limit = 3 * time.Minute, 16
+	mark := speedMark{speedPercent: speed, at: at}
+	if recent := m.history.recentSpeeds; len(recent) > 0 {
+		if last := recent[len(recent)-1]; last.speedPercent == speed {
+			mark.effectivePercent = last.effectivePercent
+		}
+	}
+	m.appendSpeedLocked(mark)
+}
+
+func (m *Manager) rememberSpeedLocked(speed int, at time.Time, interactive bool, summary *motion.PerceptualSummary) {
 	mark := speedMark{speedPercent: speed, at: at, interactive: interactive}
 	if summary != nil && summary.Pace.RequestedPercent == speed {
 		mark.effectivePercent = summary.Pace.EffectivePercent
 	}
+	m.appendSpeedLocked(mark)
+}
+
+// Keep up to three minutes of stretch history so the planner can tell
+// how long a pace has lasted. Callers hold m.mu.
+func (m *Manager) appendSpeedLocked(mark speedMark) {
+	if mark.speedPercent <= 0 {
+		return
+	}
+	const window, limit = 3 * time.Minute, 16
 	marks := append(m.history.recentSpeeds, mark)
-	for len(marks) > limit || (len(marks) > 1 && at.Sub(marks[0].at) > window) {
+	for len(marks) > limit || (len(marks) > 1 && mark.at.Sub(marks[0].at) > window) {
 		marks = marks[1:]
 	}
 	m.history.recentSpeeds = marks
