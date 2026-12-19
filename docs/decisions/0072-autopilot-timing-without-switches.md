@@ -6,6 +6,18 @@ Accepted 2026-11-12 at the owner's direction. Amends
 [ADR 0050](0050-hosted-autopilot-auto-timing.md) and
 [autopilot-cadence.md](../autopilot-cadence.md).
 
+## Amendment for v1.4.0, 2026-12-19
+
+For Advanced motion decisions, replace the level-dependent minimum in
+decision 2 with a four-second floor across numbered levels. Preserve the
+level as the usual window and the fallback when the model supplies no
+horizon. Legacy and custom windows keep their former floors. Sampled motion
+and speech are unchanged. This permits brief accents during a calm session
+and increases potential model traffic. Four seconds allows at most 15
+uninterrupted scheduled decisions per minute before latency. Chat and
+other interruptions can add requests. An overdue choice starts its duration
+at application. See [simulation results](../autopilot-timing-pace-2026-12-19.md).
+
 ## Context
 
 The Autopilot card carried five timing switches:

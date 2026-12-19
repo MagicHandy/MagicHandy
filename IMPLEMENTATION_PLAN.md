@@ -1,5 +1,11 @@
 # MagicHandy Go Implementation Plan
 
+Advanced Autopilot uses the numbered change rate as a reference for a
+4–300 second decision. Advanced Layered planning receives recent fitted
+pace alongside the chosen settings. See the [December 19 timing and pace
+evaluation](docs/autopilot-timing-pace-2026-12-19.md) and [ADR 0072
+amendment](docs/decisions/0072-autopilot-timing-without-switches.md).
+
 Local speech recognition now supports curated `speech.cpp v0.18.0` models with
 bundled Silero VAD (`cohere_transcribe_2_q4` across all 5 app languages and
 `parakeet_v3_q8` for lightweight European setups) alongside the preserved legacy

@@ -42,7 +42,7 @@ const (
 	// AutopilotSpeechMotionFull lets autonomous speech select enabled patterns.
 	AutopilotSpeechMotionFull = "full_motion"
 
-	// AutopilotMinimumIntervalSeconds is the hard floor for either clock.
+	// AutopilotMinimumIntervalSeconds bounds sampled motion and speech intervals.
 	AutopilotMinimumIntervalSeconds = 8
 	// AutopilotMaximumSpeechSeconds caps custom spoken-check-in intervals.
 	AutopilotMaximumSpeechSeconds = 600
@@ -56,9 +56,9 @@ const (
 	AutopilotDefaultMotionMinSeconds = 20
 	// AutopilotDefaultMotionMaxSeconds is the upper natural motion bound.
 	AutopilotDefaultMotionMaxSeconds = 60
-	// AutopilotAutoTimingMinSeconds is the shortest horizon a hosted planner
-	// may choose under auto timing: the shared interval floor.
-	AutopilotAutoTimingMinSeconds = AutopilotMinimumIntervalSeconds
+	// AutopilotAutoTimingMinSeconds bounds Advanced motion decisions only.
+	// A late plan extends a stretch. It never queues missed decisions.
+	AutopilotAutoTimingMinSeconds = 4
 	// AutopilotAutoTimingMaxSeconds is the longest horizon a hosted planner may
 	// choose under auto timing: the longest custom motion window.
 	AutopilotAutoTimingMaxSeconds = AutopilotMaximumMotionSeconds
@@ -136,14 +136,14 @@ func (s AutopilotSettings) SpeechWindow() (minimum int, maximum int, enabled boo
 	}
 }
 
-// AutoTimingFloorSeconds is the shortest stretch a planner that chooses its
-// own timing may ask for: half the shortest ordinary stretch at the person's
-// change rate, never below the scheduler's minimum. The person's own setting
-// therefore bounds how often such a planner is asked again. Long stretches
-// stay possible up to AutopilotAutoTimingMaxSeconds.
+// AutoTimingFloorSeconds keeps the numbered scale advisory for Advanced
+// planners. Preserve the prior floor for saved custom and legacy windows.
 func (s AutopilotSettings) AutoTimingFloorSeconds() int {
+	if s.MotionCadence == AutopilotMotionScaled {
+		return AutopilotAutoTimingMinSeconds
+	}
 	minimum, _ := s.MotionWindow()
-	return max(AutopilotAutoTimingMinSeconds, minimum/2)
+	return max(AutopilotMinimumIntervalSeconds, minimum/2)
 }
 
 // MotionWindow returns the effective motion-evolution bounds.

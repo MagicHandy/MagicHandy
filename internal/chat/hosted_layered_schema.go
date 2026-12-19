@@ -70,7 +70,11 @@ func hostedLayeredEditSchema(fields map[string]any, compactPace bool) map[string
 		pace := object(map[string]any{
 			"composition": map[string]any{"const": "speed_only"}, "speed_percent": controls["speed_percent"],
 		}, "composition", "speed_percent")
-		branches = append([]any{pace}, branches...)
+		directional := object(map[string]any{
+			"composition":   map[string]any{"const": "directional_speed"},
+			"speed_percent": controls["speed_percent"], "directional_pace": hostedDirectionalPaceSchema(),
+		}, "composition", "speed_percent", "directional_pace")
+		branches = append([]any{pace, directional}, branches...)
 	}
 	return map[string]any{"oneOf": branches}
 }

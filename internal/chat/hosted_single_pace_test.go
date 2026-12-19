@@ -90,6 +90,7 @@ func TestHostedSinglePaceSchemaMatchesInteractivePrompt(t *testing.T) {
 			schema := InteractiveResponseSchema(nil, tc.caps, &tc.state, tc.id)
 			strict, err := llm.OpenAISchema(schema)
 			if err != nil || !json.Valid(strict) || strings.Contains(string(strict), `"speed_only"`) != tc.want ||
+				strings.Contains(string(strict), `"directional_speed"`) != tc.want ||
 				strings.Contains(prompt.Prompt, hostedSinglePaceGuide) != tc.want {
 				t.Fatalf("speed-only guidance/schema availability mismatch: %v", err)
 			}
@@ -156,6 +157,69 @@ func TestHostedPaceLimitUsesTheCurrentSavedCeiling(t *testing.T) {
 		state.StandingHold = hold
 		if !strings.Contains(hostedInteractivePaceGuide(state), `"stay_unchanged":`+strconv.FormatBool(hold)) {
 			t.Fatal("the ceiling example lost the existing Autopilot hold setting")
+		}
+	}
+}
+
+func TestHostedPaceSeparatesTravelFromTheSettingAtTheCap(t *testing.T) {
+	score := DefaultLayeredScore(62)
+	score.DirectionalPace = &motion.DirectionalPace{UpRatePercent: 66, DownRatePercent: 100}
+	state := MotionContext{Running: true, Layered: &score, SpeedMaxPercent: 62, Autopilot: true,
+		CommandedSummary: &motion.PerceptualSummary{Pace: motion.PaceSummary{RequestedPercent: 62, EffectivePercent: 43.2}}}
+	guide := hostedInteractivePaceGuide(state)
+	for _, want := range []string{hostedSinglePaceGuide, hostedMaximumPaceGuide, "Room on the setting: 0 points", "up 66, down 100", "slower directional rate", "exact setting changes", "no permitted timing edit", `"stay_unchanged":false`} {
+		if !strings.Contains(guide, want) {
+			t.Fatalf("missing %q in %s", want, guide)
+		}
+	}
+	state.CommandedSummary = nil
+	if strings.Contains(hostedInteractivePaceGuide(state), "compiled current pace") {
+		t.Fatal("guide assumed a fitted pace for missing playback evidence")
+	}
+}
+
+func TestDirectionalSpeedOnlyChangesRatesAndSetting(t *testing.T) {
+	limits := config.DefaultSettings().Motion
+	limits.SpeedMaxPercent = 62
+	before := DefaultLayeredScore(59)
+	before.Seed = 782
+	before.DirectionalPace = &motion.DirectionalPace{UpRatePercent: 66, DownRatePercent: 100}
+	caps := Capabilities{Motion: true, MotionMode: MotionModeLayered, AdvancedMotion: true, PreserveConversationText: true}
+	state := MotionContext{MotionMode: MotionModeLayered, Running: true, Layered: &before, SpeedMinPercent: limits.SpeedMinPercent, SpeedMaxPercent: limits.SpeedMaxPercent}
+	schema := InteractiveResponseSchema(nil, caps, &state)
+	wire := `{"proposal":{"action":"update","edits":{"composition":"directional_speed","speed_percent":{"op":"set","value":62},"directional_pace":{"up_rate_percent":81,"down_rate_percent":100}},"reply":"A faster return."}}`
+	raw, err := llm.DomainOutput(wire, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := normalizeLayeredOperations(raw, false); err == nil {
+		t.Fatal("accepted a live edit without an active score")
+	}
+	apply := func(raw string) (motion.FlowSpec, error) {
+		normalized, err := normalizeLayeredOperations(raw, true)
+		if err != nil {
+			return before, err
+		}
+		_, result, _, err := ParseLayeredReply(normalized, before, limits)
+		return result, err
+	}
+	after, err := apply(raw)
+	want := *motion.CloneFlowSpec(&before)
+	want.SpeedPercent, want.DirectionalPace.UpRatePercent = 62, 81
+	if err != nil || !reflect.DeepEqual(after, want) {
+		t.Fatalf("directional edit changed other controls: %+v, %v", after, err)
+	}
+	for _, bad := range []string{
+		strings.Replace(raw, `"value":62`, `"value":63`, 1),
+		strings.Replace(raw, `"up_rate_percent":81`, `"up_rate_percent":0`, 1),
+		strings.Replace(raw, `"down_rate_percent":100`, `"down_rate_percent":101`, 1),
+		strings.Replace(raw, `"directional_pace":`, `"recall":`, 1),
+		strings.Replace(raw, `"speed_percent":`, `"layers":`, 1),
+		strings.Replace(raw, `"speed_percent":`, `"evolve":true,"speed_percent":`, 1),
+		strings.Replace(raw, `"speed_percent":`, `"recall":1,"speed_percent":`, 1),
+	} {
+		if _, err := apply(bad); err == nil {
+			t.Errorf("accepted an invalid active pace edit: %s", bad)
 		}
 	}
 }

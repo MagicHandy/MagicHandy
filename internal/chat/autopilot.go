@@ -11,9 +11,10 @@ import (
 // SpeedStep is one recent stretch's speed and how long ago it began.
 // Interactive marks a speed the person set through chat.
 type SpeedStep struct {
-	SpeedPercent int
-	SecondsAgo   int
-	Interactive  bool
+	SpeedPercent     int
+	EffectivePercent float64 // Fitted estimate, zero when unavailable.
+	SecondsAgo       int
+	Interactive      bool
 }
 
 // AutopilotContext is bounded semantic context for an autonomous model turn.
@@ -76,12 +77,11 @@ type AutopilotContext struct {
 	MotionMinSeconds  int
 	MotionMaxSeconds  int
 	MotionChangeLevel int
-	// AutoTiming asks a hosted planner for next_check_seconds in place of the
+	// AutoTiming asks an Advanced planner for next_check_seconds in place of the
 	// soon/normal/later category. RecentCheckSeconds lists its recent choices,
 	// oldest first, as observations.
 	AutoTiming bool
-	// AutoTimingFloor is the shortest stretch the planner may choose, from
-	// the person's change rate.
+	// AutoTimingFloor includes any higher legacy or custom minimum.
 	AutoTimingFloor    int
 	RecentCheckSeconds []int
 	// SessionTracking gates the session facts below. When false they are

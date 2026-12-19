@@ -236,6 +236,10 @@ func writeContinuousAutopilotContext(builder *strings.Builder, context Autopilot
 		// Measured for Layered only; its counted phrases do not exist in
 		// Creative v2, whose planning keeps its validated prompt.
 		if context.Hosted && context.MotionMode == MotionModeLayered {
+			if context.SoloVibrator == nil {
+				writeFittedPaces(builder, context.RecentSpeeds)
+				builder.WriteString(hostedTravelDirection)
+			}
 			builder.WriteString(hostedAutopilotDirectionGuide)
 		}
 	} else {
@@ -276,6 +280,34 @@ func writeRecentScores(builder *strings.Builder, context AutopilotContext) {
 	encoded, _ := json.Marshal(scores)
 	fmt.Fprintf(builder, "Scores played just before the current one, newest first: %s. They are what the person has just felt, not targets or requests. Going back to one of them is a repeat, not a new contrast: when you vary, choose an idea that neither they nor the current score already cover.\n", encoded)
 }
+
+// Keep each estimate next to its live setting. A numeric increase may have
+// slowed travel after several layers of rate modulation compounded.
+func writeFittedPaces(builder *strings.Builder, steps []SpeedStep) {
+	var pairs []string
+	hasChat := false
+	for _, step := range steps[max(0, len(steps)-6):] {
+		if step.EffectivePercent <= 0 {
+			continue
+		}
+		pair := fmt.Sprintf("%d/%.1f", step.SpeedPercent, step.EffectivePercent)
+		if step.Interactive {
+			hasChat = true
+			pair += " (applied in chat)"
+		}
+		pairs = append(pairs, pair)
+	}
+	if len(pairs) < 2 {
+		return
+	}
+	fmt.Fprintf(builder, "Recent setting/estimated mean pace pairs, oldest to newest where known: %s.\n", strings.Join(pairs, ", "))
+	if hasChat {
+		builder.WriteString("Check whether chat already delivered a one-time adjustment. Let the new pace land without repeating the increment every turn. Continue an explicit build.\n")
+	}
+}
+
+const hostedTravelDirection = `Judge changes by mean travel. Keep a just-requested increase through your next variation. Slower legs, groups and waves multiply: ease one as another deepens to avoid accidental slowdowns. When pace is open, vary the average over several stretches with clear rises and easing, leaving room for a sustained rhythm between contrasts. Keep explicit limits, reach and holds.
+`
 
 // hostedAutopilotDirectionGuide is hosted-only planning policy from a live
 // session: asked to build toward the edge, GPT held 20% for several stretches,

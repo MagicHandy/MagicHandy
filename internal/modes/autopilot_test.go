@@ -1089,7 +1089,7 @@ func TestRecentStretchSpeedsCoverThreeMinutes(t *testing.T) {
 	var m Manager
 	start := time.Unix(0, 0)
 	for i := range 20 {
-		m.rememberSpeedLocked(15, start.Add(time.Duration(i)*14*time.Second), i == 19)
+		m.rememberSpeedLocked(15, start.Add(time.Duration(i)*14*time.Second), i == 19, nil)
 	}
 	steps := m.recentSpeedStepsLocked(start.Add(19 * 14 * time.Second))
 	if len(steps) != 13 || steps[0].SecondsAgo != 168 || steps[len(steps)-1].SecondsAgo != 0 {

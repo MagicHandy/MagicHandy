@@ -166,3 +166,28 @@ func TestChatDiscardsAPreparedDecision(t *testing.T) {
 		t.Fatal("no trace records a prepared decision")
 	}
 }
+
+// When the selected accent is shorter than a provider call, a late result
+// starts a fresh stretch. Never replay missed deadlines or queue catch-up work.
+func TestShortPreparedStretchSurvivesLatePlan(t *testing.T) {
+	manager, engine, clock, decider := newPreparingManager(t, true, time.Second, 9*time.Second, time.Second)
+	manager.options.Decide = func(ctx context.Context, input DecisionInput) (Decision, error) {
+		decision, err := decider.decide(ctx, input)
+		decision.NextCheck = 4 * time.Second
+		return decision, err
+	}
+	if _, err := manager.Start(context.Background(), ModeAutopilot); err != nil {
+		t.Fatal(err)
+	}
+	waitForAutonomousStart(t, manager, engine)
+	waitFor(t, time.Second, func() bool { return manager.Status().SegmentIndex >= 2 && manager.Status().MotionPlanned })
+	starts := stretchStarts(manager)
+	inputs, _ := decider.snapshot()
+	if len(starts) != 2 || len(inputs) != 3 || starts[1].Sub(starts[0]) != 9*time.Second {
+		t.Fatalf("starts=%v calls=%d", starts, len(inputs))
+	}
+	if inputs[1].Lookahead != 4*time.Second || inputs[2].Lookahead != 4*time.Second ||
+		!motionDeadline(manager).Equal(starts[1].Add(4*time.Second)) {
+		t.Fatalf("plan did not rearm from actual application time at %s", clock.Now())
+	}
+}

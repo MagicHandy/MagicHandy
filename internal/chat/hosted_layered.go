@@ -36,14 +36,8 @@ func normalizeLayeredOperations(raw string, compactPace bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if string(edits["composition"]) == `"speed_only"` {
-		speed, ok := edits["speed_percent"]
-		if !compactPace || !ok || len(edits) != 2 {
-			return "", errors.New("speed_only requires an active speed-only contract and one overall speed operation")
-		}
-		edits["controls"], _ = json.Marshal(map[string]json.RawMessage{"speed_percent": speed})
-		delete(edits, "speed_percent")
-		delete(edits, "composition")
+	if err := normalizeActivePace(edits, compactPace); err != nil {
+		return "", err
 	}
 	if _, legacy := edits["change_by"]; legacy {
 		return "", errors.New("hosted Layered edits require one set or adjust operation per control; change_by is not allowed")
@@ -92,6 +86,31 @@ func normalizeLayeredOperations(raw string, compactPace bool) (string, error) {
 	root["edits"], _ = json.Marshal(edits)
 	encoded, err := json.Marshal(root)
 	return string(encoded), err
+}
+
+// Both short forms edit the active score in place. Validate the exact keys
+// before lowering to ordinary controls, including for non-strict providers.
+func normalizeActivePace(edits map[string]json.RawMessage, enabled bool) error {
+	speed, ok := edits["speed_percent"]
+	switch string(edits["composition"]) {
+	case `"speed_only"`:
+		if !enabled || !ok || len(edits) != 2 {
+			return errors.New("speed_only requires an active speed-only contract and one overall speed operation")
+		}
+	case `"directional_speed"`:
+		if !enabled || !ok || len(edits) != 3 {
+			return errors.New("directional_speed requires only the current speed operation and directional rates")
+		}
+		if err := validateDirectionalPaceObject(edits["directional_pace"]); err != nil {
+			return err
+		}
+	default:
+		return nil
+	}
+	edits["controls"], _ = json.Marshal(map[string]json.RawMessage{"speed_percent": speed})
+	delete(edits, "speed_percent")
+	delete(edits, "composition")
+	return nil
 }
 
 func normalizeLayeredPeriods(raw json.RawMessage) (json.RawMessage, error) {

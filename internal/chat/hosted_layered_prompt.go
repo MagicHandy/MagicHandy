@@ -2,24 +2,46 @@ package chat
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 )
 
-const hostedSinglePaceGuide = "Only overall speed changes: choose composition speed_only with speed_percent {op:set or adjust,value:number}. The rest of the current pattern keeps playing. Use the full compositions for any other edit. An earlier speed alone can be set on the current pattern. A speed-only request preserves the seed, travel, layers and variation, including at maximum speed. If the requested direction is already at its saved limit, use action none with empty edits. Change another feature only when the latest request asks for it."
+const hostedSinglePaceGuide = `For a change to the speed setting alone choose composition speed_only with speed_percent {op:set or adjust,value:number}. Preserve seed, travel, layers and variation. Apply numeric changes to the live setting within saved limits. Use action none with empty edits for an impossible setting-only increase or decrease. To change directional rates without redesigning the pattern, use composition directional_speed with speed_percent {op:set,value:overall setting} and directional_pace {up_rate_percent,down_rate_percent}, both absolute rates. For other edits use the full compositions.`
+
+const hostedTravelGuide = `"Faster" asks for a noticeable increase in average travel from the compiled current pace. Keep the same reach, counts and character. When there is little or no room on the setting, prefer directional_speed to raise a slower directional rate if free. Keep the faster leg and raise or retain the setting. Leave shape and layers alone. If the slowdown is in group rates or a pace wave instead, ease it where permitted. Keep some contrast. Respect explicit timing, exact setting changes and holds. If nothing permitted can help, explain the limit without claiming a change.`
 
 const hostedMaximumPaceGuide = "The current overall speed is already at its saved maximum."
 
 func hostedInteractivePaceGuide(state MotionContext) string {
+	guide := hostedSinglePaceGuide
+	if state.CommandedSummary != nil && state.CommandedSummary.Pace.EffectivePercent > 0 {
+		guide += " " + hostedTravelGuide
+		guide += activeDirectionalRates(state)
+	}
 	if state.Layered == nil || state.SpeedMaxPercent <= 0 || state.Layered.SpeedPercent < state.SpeedMaxPercent {
-		return hostedSinglePaceGuide
+		return guide
 	}
 	example := `{"action":"none","edits":{},"reply":"Already at the maximum speed."`
 	if state.Autopilot {
 		example += `,"stay_unchanged":` + strconv.FormatBool(state.StandingHold)
 	}
-	return hostedSinglePaceGuide + " " + hostedMaximumPaceGuide + " For another request for more overall speed alone, return " + example +
-		"}. Preserve any slower phases and counted groups. A new request for specific changes to the pattern, or a lower speed, still applies."
+	return guide + " " + hostedMaximumPaceGuide + " For a further increase of the setting alone, or if no permitted timing edit can make it faster, return " + example + "}."
+}
+
+// Give the model the two independent units on a live directional score.
+// A few points of room on the setting can hide substantial rate headroom.
+func activeDirectionalRates(state MotionContext) string {
+	score := state.Layered
+	if score == nil || state.SpeedMaxPercent < score.SpeedPercent || score.DirectionalPace == nil {
+		return ""
+	}
+	rates := score.DirectionalPace
+	if min(rates.UpRatePercent, rates.DownRatePercent) >= 100 {
+		return ""
+	}
+	return fmt.Sprintf(" Room on the setting: %d points. Current absolute rates: up %d, down %d. When a repeated request for faster travel would barely move the setting, raise a free slower leg toward 100 in the same directional_speed edit.",
+		state.SpeedMaxPercent-score.SpeedPercent, rates.UpRatePercent, rates.DownRatePercent)
 }
 
 // Translate only code-owned examples added by the live lifecycle contract.
