@@ -9,6 +9,7 @@ import { autoblowDevice, vacuglideDevice } from "./autoblow";
 import { coyoteDevice } from "./coyote";
 import { handyDevice } from "./handy";
 import { useDeviceContext } from "./runtime";
+import { withRunNote } from "./status";
 import type { DeviceContext, DeviceDescriptor, DeviceModel } from "./types";
 import { vibratorDevice } from "./vibrator";
 
@@ -46,7 +47,7 @@ export function useDevices(): { ctx: DeviceContext; devices: DeviceEntry[]; adda
   const configured = initializing ? [] : ctx.configured;
   const devices = configured.flatMap((id) => {
     const descriptor = savedDescriptor(id, ctx);
-    return descriptor ? [{ descriptor, model: descriptor.model(ctx) }] : [];
+    return descriptor ? [{ descriptor, model: withRunNote(descriptor.model(ctx), ctx) }] : [];
   });
   const handys = configured.filter(isHandy).length;
   const addable = initializing ? [] : DEVICE_DESCRIPTORS.filter((descriptor) => (descriptor.id === "handy" ? handys < MAX_HANDYS : !configured.includes(descriptor.id)));

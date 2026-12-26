@@ -49,6 +49,7 @@ func (m *Manager) ApplyMotionReview(ctx context.Context, ticket ReviewTicket, ta
 	m.cancelOperationLocked()
 	m.motion.pending = nil
 	m.motion.swayPoints = nil
+	m.motion.comeback = nil
 	operation, cancel := context.WithCancel(ctx)
 	m.loop.operationID++
 	id := m.loop.operationID

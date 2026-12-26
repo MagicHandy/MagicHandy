@@ -40,8 +40,8 @@ func (s *Server) tempoReadiness() error {
 	if status := s.autoblow.vacuglide.Status(); !status.Connected || status.PlaybackState == "stale" {
 		return fmt.Errorf("%w: connect the VacuGlide first", errTempoUnavailable)
 	}
-	if s.playbackDeviceRetired(config.DeviceVacuGlide) {
-		return fmt.Errorf("%w: the VacuGlide left this playback session; start a new session to include it", errTempoUnavailable)
+	if s.outsideLiveRun(config.DeviceVacuGlide) {
+		return fmt.Errorf("%w: the VacuGlide is not part of this run; it joins when motion starts again", errTempoUnavailable)
 	}
 	return nil
 }

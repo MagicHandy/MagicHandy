@@ -64,7 +64,7 @@ func flowLegs(spec FlowSpec, handyModel string) ([]gestureLeg, []int64) {
 			break
 		}
 	}
-	softness := float64(spec.TurnSoftnessPercent) / 100
+	softness, contrast := float64(spec.TurnSoftnessPercent)/100, spec.directionContrast()
 	legs := make([]gestureLeg, 0, halves)
 	durations := make([]int64, 0, halves)
 	for offset := 0; offset < halves; {
@@ -75,7 +75,7 @@ func flowLegs(spec FlowSpec, handyModel string) ([]gestureLeg, []int64) {
 			millis += times[(start+run)%halves]
 			run++
 		}
-		legs = append(legs, gestureLeg{from: positions[start], to: positions[(start+run)%halves], weight: 1, softness: softness, sourceCycle: cycles[start]})
+		legs = append(legs, gestureLeg{from: positions[start], to: positions[(start+run)%halves], weight: 1, softness: softness, contrast: contrast, sourceCycle: cycles[start]})
 		durations = append(durations, layeredDurationMillis(millis))
 		offset += run
 	}

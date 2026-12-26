@@ -67,6 +67,8 @@ type AutopilotResponse struct {
 	// NextCheckSeconds is an auto-timing planner's own horizon; zero means the
 	// scheduler samples its window. The scheduler varies and bounds it.
 	NextCheckSeconds int
+	// ReturnAfterSeconds ends a brief change by itself; zero keeps it.
+	ReturnAfterSeconds int
 }
 
 // AutopilotService runs the dedicated autonomous contracts through the same

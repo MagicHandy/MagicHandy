@@ -55,7 +55,9 @@ func (l *Lifecycle) Retire(ctx context.Context, reason string) error {
 }
 
 // Admit selects or builds one engine and captures its Stop generation before releasing admission.
-func (l *Lifecycle) Admit(selectOwner func() (string, bool, error), build func() (*motion.Engine, error)) (*motion.Engine, uint64, error) {
+// build also names the engine it made. Stopping the previous one takes time, so
+// the devices that are ready then can differ from those selectOwner saw.
+func (l *Lifecycle) Admit(selectOwner func() (string, bool, error), build func() (*motion.Engine, string, error)) (*motion.Engine, uint64, error) {
 	release := l.Hold()
 	defer release()
 	owner, refreshIdle, err := selectOwner()
@@ -65,7 +67,7 @@ func (l *Lifecycle) Admit(selectOwner func() (string, bool, error), build func()
 	engine, oldOwner := l.Current()
 	if engine != nil {
 		state := engine.Observation()
-		retired := state.LinkedSession != nil && (state.LinkedSession.Status == "degraded" || state.LinkedSession.Status == "failed")
+		retired := state.LinkedSession != nil && (state.LinkedSession.Status == "degraded" || state.LinkedSession.Status == "failed" || len(state.LinkedSession.LeftDevices) > 0)
 		refresh := !state.Running && !state.Starting && !state.Paused && (state.LastError != "" || retired || refreshIdle)
 		if oldOwner == owner && !refresh {
 			return engine, engine.AdmissionGeneration(), nil
@@ -78,7 +80,7 @@ func (l *Lifecycle) Admit(selectOwner func() (string, bool, error), build func()
 			return nil, 0, fmt.Errorf("previous motion owner could not be stopped: %w", err)
 		}
 	}
-	engine, err = build()
+	engine, owner, err = build()
 	if err != nil {
 		return nil, 0, err
 	}

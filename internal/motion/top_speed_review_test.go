@@ -141,7 +141,12 @@ func measureMotionPath(entry Review, target MotionTarget, settings config.Motion
 	plan := NewMotionPlan("path-review", target, settings, 0, 0, time.Unix(0, 0))
 	e := &Engine{plan: plan, settings: settings, preservePlanKnots: true, positionResolutionPercent: 1}
 	configurePathReview(e, policy)
-	metric := motionPathMetrics{ID: entry.ID, PositionTolerance: e.generatedPositionTolerance(false)}
+	metric := motionPathMetrics{ID: entry.ID}
+	// Each stroke has its own allowance. Bound the whole path by the largest.
+	turns := append(plan.knotTimesBetween(0, plan.PeriodMillis), plan.PeriodMillis)
+	for i := 1; i < len(turns); i++ {
+		metric.PositionTolerance = math.Max(metric.PositionTolerance, e.generatedPositionToleranceBetween(turns[i-1], turns[i]))
+	}
 	if len(entry.Wire) < 2 {
 		return metric
 	}

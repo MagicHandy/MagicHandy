@@ -45,7 +45,7 @@ interface Props {
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChanged, motionOwner, disabled = false }: Props) {
-  const { backendOnline, readOnly, remoteHeld, state, refresh } = useAppState();
+  const { backendOnline, readOnly, staysAwake, state, refresh } = useAppState();
   const { show } = useToast();
   const { queueSpeech } = useVoicePlayback();
   const [draft, setDraft] = useState("");
@@ -77,7 +77,7 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
     messages, setMessages, historyLoading, historyError, tailError, historyNotice,
     loadHistory, reconcileHistory, cancelReads, queueSpeechOnce,
   } = useChatHistory({
-    sessionId, epoch: state?.observation?.epoch, backendOnline, readOnly, remoteHeld, busy, busyRef,
+    sessionId, epoch: state?.observation?.epoch, backendOnline, readOnly, staysAwake, busy, busyRef,
     latestSeq: activeChat?.latest_seq ?? 0, revision: activeChat?.revision,
     pollEpoch: state?.uptime_seconds ?? 0, queueSpeech,
   });
@@ -174,10 +174,10 @@ export function ChatPanel({ sessionId, personaName, onBusyChange, onSessionChang
     observedMotionOwner.current = motionOwner;
   }, [motionOwner]);
 
-  // A tab its phone remote holds stays awake while hidden, so its reply keeps
-  // streaming (ADR 0056).
-  const held = useRef(remoteHeld);
-  useLayoutEffect(() => { held.current = remoteHeld; });
+  // A tab that keeps its session stays awake while hidden, so its reply keeps
+  // streaming (ADR 0056, ADR 0080).
+  const held = useRef(staysAwake);
+  useLayoutEffect(() => { held.current = staysAwake; });
   useEffect(() => {
     const hidden = () => {
       if (document.visibilityState === "hidden" && !held.current) {

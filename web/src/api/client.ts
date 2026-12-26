@@ -574,7 +574,8 @@ export const api = {
   controllerState: (signal?: AbortSignal, background = false) =>
     request<ControllerSnapshot>("GET", "/api/controller", undefined, signal, background ? BACKGROUND_HEADERS : undefined),
   takeControl: () => request<ControllerTakeoverResponse>("POST", "/api/controller/takeover", {}),
-  controllerHeartbeat: (signal?: AbortSignal) => request<ControllerSnapshot>("POST", "/api/controller/heartbeat", {}, signal),
+  controllerHeartbeat: (signal?: AbortSignal, background = false) =>
+    request<ControllerSnapshot>("POST", "/api/controller/heartbeat", {}, signal, background ? BACKGROUND_HEADERS : undefined),
   commandReceipt: (id: string, signal?: AbortSignal) => request<CommandReceipt>("GET", `/api/controller/commands/${encodeURIComponent(id)}`, undefined, signal),
 
   // Motion — semantic commands only.

@@ -50,8 +50,9 @@ func (s *Server) vibratorMotionTransport() (transport.Transport, error) {
 	return vibrator.MotionTransport()
 }
 
-// handleVibratorSelect chooses the vibrator device. A run that includes the
-// vibrator stops first, and the device is stopped before it is ready.
+// handleVibratorSelect chooses the vibrator device. The vibrator's part in a
+// run ends first, and the device is stopped before it is ready; it joins the
+// next start. A run that only the vibrator plays stops.
 func (s *Server) handleVibratorSelect(w http.ResponseWriter, r *http.Request) {
 	if !s.requireController(w, r) {
 		return
@@ -73,10 +74,7 @@ func (s *Server) handleVibratorSelect(w http.ResponseWriter, r *http.Request) {
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 	defer cancel()
 	if settings, _ := s.store.Snapshot(); settings.Device.Plays(config.DeviceVibrator) {
-		if s.modes != nil {
-			s.modes.Stop("vibrator_selection_changed")
-		}
-		if err := s.stopAndClearMotionEngine(stopCtx, "vibrator_selection_changed"); err != nil {
+		if _, err := s.endDeviceInRun(stopCtx, settings.Device.PlaybackSet(), config.DeviceVibrator, "vibrator_selection_changed"); err != nil {
 			s.writeIntifaceResult(w, err)
 			return
 		}
@@ -166,17 +164,15 @@ func (s *Server) handleVibratorTest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.clientIntifaceSnapshot(r))
 }
 
-// stopForVibratorDisconnect ends a run that includes the vibrator, so an
-// explicit disconnect never leaves the others running against a lost device.
+// stopForVibratorDisconnect ends the vibrator's part in the run before it
+// disconnects. The others play on when it is a companion.
 func (s *Server) stopForVibratorDisconnect(ctx context.Context) error {
 	settings, _ := s.store.Snapshot()
 	if !settings.Device.Plays(config.DeviceVibrator) {
 		return nil
 	}
-	if s.modes != nil {
-		s.modes.Stop("vibrator_disconnected")
-	}
-	return s.stopAndClearMotionEngine(ctx, "vibrator_disconnected")
+	_, err := s.endDeviceInRun(ctx, settings.Device.PlaybackSet(), config.DeviceVibrator, "vibrator_disconnected")
+	return err
 }
 
 // vibratorConfig converts saved settings to the owner's fractions. Following

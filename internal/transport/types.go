@@ -18,6 +18,13 @@ type TempoOutput interface {
 	TakesTempo() bool
 }
 
+// VibrationOutput is implemented by owners that play vibration. A run that
+// plays vibration alone needs one: any other device would read the positions
+// it carries as strokes and start to move.
+type VibrationOutput interface {
+	TakesVibration() bool
+}
+
 // ErrVibratorDisconnected means the selected vibrator was removed while
 // bound to this run. A deliberate reselection is a different condition.
 var ErrVibratorDisconnected = errors.New("the vibrator disconnected during playback")
@@ -333,4 +340,23 @@ func SafeCommandResult(result CommandResult) CommandResult {
 		result.Error = "redacted"
 	}
 	return result
+}
+
+// PlaybackStateAway is a companion whose device dropped its link during a run
+// and may return to it. Its owner keeps the run's clock and frames, sends
+// nothing, and gives up after a bounded wait (ADR 0081).
+const PlaybackStateAway = "away"
+
+// LinkedRunControl changes a live linked run at a person's request while the
+// devices they did not touch keep playing.
+type LinkedRunControl interface {
+	// LeaveRun takes one companion out of the run at once and returns the
+	// function that stops it. Marking never waits for a device, so a caller
+	// holding the engine's admission can release it before stopping, and an
+	// Emergency Stop is never queued behind one slow companion. It reports
+	// false, having changed nothing, when the run cannot go on without that
+	// device: it is the run clock, the last one playing, or still starting.
+	LeaveRun(id string) (stop func(context.Context) error, kept bool)
+	// SetContinueHealthy applies a changed failure policy to the run.
+	SetContinueHealthy(continueHealthy bool)
 }

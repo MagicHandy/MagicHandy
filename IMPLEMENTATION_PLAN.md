@@ -1,7 +1,13 @@
 # MagicHandy Go Implementation Plan
 
+The [December 26 natural motion review](docs/natural-motion-review-2026-12-26.md)
+covers pace that reaches mixed strokes, centered breathing, Autopilot changes
+that return by themselves, pages that keep their session while hidden, and live
+runs that keep their devices (ADRs 0080 to 0083). Physical assessment of the
+motion changes and a real vibrator drop remain open.
+
 Advanced Autopilot uses the numbered change rate as a reference for a
-4–300 second decision. Advanced Layered planning receives recent fitted
+2–300 second decision. Advanced Layered planning receives recent fitted
 pace alongside the chosen settings. See the [December 19 timing and pace
 evaluation](docs/autopilot-timing-pace-2026-12-19.md) and [ADR 0072
 amendment](docs/decisions/0072-autopilot-timing-without-switches.md).

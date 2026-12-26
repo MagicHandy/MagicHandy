@@ -64,7 +64,7 @@ func TestDeviceOptionsPatchForgetsTheConnectionKeyOnlyWhenAsked(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Device.HandyConnectionKey = "private-key"
-	kept, err := s.ApplyDeviceOptionsPatch(patchFromJSON(t, `{"linked_failure_policy":"continue_healthy"}`))
+	kept, err := s.ApplyDeviceOptionsPatch(patchFromJSON(t, `{"linked_failure_policy":"stop_all"}`))
 	if err != nil || kept.Device.HandyConnectionKey != "private-key" {
 		t.Fatalf("an unrelated change dropped the key: %v", err)
 	}
@@ -103,11 +103,11 @@ func TestDeviceOptionsPatchTrimsTheIntifaceAddressAndPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := s.ApplyDeviceOptionsPatch(patchFromJSON(t, `{"intiface_server_address":"  ws://192.168.1.20:12345  ","linked_failure_policy":" continue_healthy "}`))
+	next, err := s.ApplyDeviceOptionsPatch(patchFromJSON(t, `{"intiface_server_address":"  ws://192.168.1.20:12345  ","linked_failure_policy":" stop_all "}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.Device.IntifaceServerAddress != "ws://192.168.1.20:12345" || next.Device.LinkedFailurePolicy != LinkedFailureContinueHealthy {
+	if next.Device.IntifaceServerAddress != "ws://192.168.1.20:12345" || next.Device.LinkedFailurePolicy != LinkedFailureStopAll {
 		t.Fatalf("not trimmed: %+v", next.Device)
 	}
 }

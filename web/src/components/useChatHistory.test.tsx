@@ -191,7 +191,7 @@ describe("committed conversation recovery", () => {
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     getMessages.mockResolvedValueOnce(page([row(1, 1, "opened from the phone")], 1, { reset: true }))
       .mockResolvedValueOnce(page([row(2, 2, "the reply", "tts-reply")], 2, { first_seq: 1 }));
-    const props = { ...options(), remoteHeld: true, revision: 1, latestSeq: 1 };
+    const props = { ...options(), staysAwake: true, revision: 1, latestSeq: 1 };
     const view = renderHook(useChatHistory, { initialProps: props });
     await waitFor(() => expect(view.result.current.historyLoading).toBe(false));
     expect(view.result.current.messages).toHaveLength(1);

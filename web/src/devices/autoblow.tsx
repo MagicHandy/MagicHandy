@@ -92,7 +92,7 @@ export const autoblowDevice: DeviceDescriptor = {
     { id: "connection", title: () => t("Connection"), Body: AutoblowConnectionSection },
     { id: "test", title: () => t("Test"), Body: AutoblowTestSection },
   ],
-  removeNote: () => t("Removing a device stops motion and disconnects it."),
+  removeNote: () => t("Removing a device stops it and disconnects it. Removing the main device also stops motion."),
   timing: {
     value: (settings) => settings.autoblow?.timing_offset_ms ?? 0,
     patch: (ms) => ({ autoblow: { timing_offset_ms: ms } }),
@@ -113,7 +113,7 @@ export const vacuglideDevice: DeviceDescriptor = {
     { id: "stroke", title: () => t("Stroke"), Body: VacuGlideStrokeSection },
     { id: "test", title: () => t("Test"), Body: VacuGlideTestSection },
   ],
-  removeNote: () => t("Removing a device stops motion and disconnects it."),
+  removeNote: () => t("Removing a device stops it and disconnects it. Removing the main device also stops motion."),
   timing: {
     value: (settings) => settings.vacuglide?.timing_offset_ms ?? 0,
     patch: (ms) => ({ vacuglide: { timing_offset_ms: ms } }),

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mapledaemon/MagicHandy/internal/config"
+	"github.com/mapledaemon/MagicHandy/internal/transport"
 )
 
 // Review is an inert rendering input, generated from the shared plan and
@@ -37,6 +38,15 @@ type Review struct {
 // It exercises the same buffered frame fitter used by a real engine.
 func ReviewMotionOutput(target MotionTarget, settings config.MotionSettings) Review {
 	return reviewMotionOutput(target, settings, nil)
+}
+
+// ReviewMotionWithSampling renders the generated stream with the selected
+// owner's sampling policy. This never starts a transport or changes a plan.
+func ReviewMotionWithSampling(target MotionTarget, settings config.MotionSettings, caps transport.MotionSamplingCapabilities) Review {
+	return reviewMotionOutput(target, settings, func(e *Engine) {
+		e.positionResolutionPercent = 0
+		e.applySamplingCapabilities(caps)
+	})
 }
 
 // A review must sample the selected transport policy directly. Sampling a

@@ -62,7 +62,7 @@ func TestConnectionInventoryRequiresControl(t *testing.T) {
 	}
 }
 
-func TestChangingLinkedFailurePolicyStopsTheCurrentRun(t *testing.T) {
+func TestChangingLinkedFailurePolicyKeepsTheCurrentRun(t *testing.T) {
 	s, _ := newCoyoteTestServer(t, config.DeviceOutputHandyCoyote, true)
 	connectCoyote(t, s)
 	engine, _, err := s.motionEngineForStart()
@@ -74,12 +74,13 @@ func TestChangingLinkedFailurePolicyStopsTheCurrentRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := previous
-	next.Device.LinkedFailurePolicy = config.LinkedFailureContinueHealthy
+	next.Device.LinkedFailurePolicy = config.LinkedFailureStopAll
 	if err := s.applySettingsRuntimeTransition(context.Background(), previous, next); err != nil {
 		t.Fatal(err)
 	}
-	if engine.Snapshot().Running || s.currentMotionEngine() != nil {
-		t.Fatal("policy hot-swapped into a live run")
+	state := engine.Snapshot()
+	if !state.Running || s.currentMotionEngine() != engine || state.LinkedSession.ContinueHealthy {
+		t.Fatalf("the policy did not simply apply to the live run: %+v", state.LinkedSession)
 	}
 }
 

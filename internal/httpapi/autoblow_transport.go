@@ -190,18 +190,15 @@ func (s *Server) handleAutoblowDisconnect(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, s.clientAutoblowSnapshot(r))
 }
 
-// stopForAutoblowDisconnect ends a run that includes the device, so a
-// disconnect never leaves the others running against a lost device.
+// stopForAutoblowDisconnect ends the device's part in the run before it
+// disconnects. The others play on when it is a companion.
 func (s *Server) stopForAutoblowDisconnect(ctx context.Context, device string) error {
 	settings, _ := s.store.Snapshot()
 	if !settings.Device.Plays(device) {
 		return nil
 	}
-	reason := device + "_disconnected"
-	if s.modes != nil {
-		s.modes.Stop(reason)
-	}
-	return s.stopAndClearMotionEngine(ctx, reason)
+	_, err := s.endDeviceInRun(ctx, settings.Device.PlaybackSet(), device, device+"_disconnected")
+	return err
 }
 
 // handleAutoblowTest runs a short, gentle test while motion is idle. It is an
@@ -362,16 +359,12 @@ func (s *Server) autoblowMotionTransport(device string) (transport.Transport, er
 	return s.autoblow.ultra.MotionTransport()
 }
 
-// autoblowEngineSuffix names the connections an engine was built for.
-func (s *Server) autoblowEngineSuffix(device config.DeviceSettings) string {
-	suffix := ""
-	if device.Plays(config.DeviceAutoblow) {
-		suffix += fmt.Sprintf("/autoblow-%d", s.autoblow.ultra.SessionID())
+// autoblowBinding names the connection an engine was built on for a device.
+func (s *Server) autoblowBinding(device string) string {
+	if device == config.DeviceVacuGlide {
+		return fmt.Sprintf("/vacuglide-%d", s.autoblow.vacuglide.SessionID())
 	}
-	if device.Plays(config.DeviceVacuGlide) {
-		suffix += fmt.Sprintf("/vacuglide-%d", s.autoblow.vacuglide.SessionID())
-	}
-	return suffix
+	return fmt.Sprintf("/autoblow-%d", s.autoblow.ultra.SessionID())
 }
 
 // startAutoblowEmergencyStop stops both devices beside the engine's Stop,

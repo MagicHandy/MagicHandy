@@ -7,7 +7,7 @@ import type { ControllerSnapshot, BackendObservation, MotionInfo } from "../api/
 const app = vi.hoisted(() => ({
   sessionId: "chat-test",
   readOnly: false,
-  remoteHeld: false,
+  staysAwake: false,
   backendOnline: true,
   state: {
     controller: undefined as ControllerSnapshot | undefined,
@@ -37,7 +37,7 @@ vi.mock("../state/app-state", () => ({
   useAppState: () => ({
     backendOnline: app.backendOnline,
     readOnly: app.readOnly,
-    remoteHeld: app.remoteHeld,
+    staysAwake: app.staysAwake,
     state: app.state,
     refresh: app.refresh,
   }),
@@ -64,7 +64,7 @@ describe("ChatPanel history", () => {
       settings: { voice: { enabled: false, asr_provider: "none" } },
     };
     app.readOnly = false;
-    app.remoteHeld = false;
+    app.staysAwake = false;
     app.backendOnline = true;
     app.motion = null;
     app.show.mockReset();
@@ -613,7 +613,7 @@ describe("ChatPanel history", () => {
   });
 
   it("keeps a reply streaming while hidden when its phone remote holds the session", async () => {
-    app.remoteHeld = true;
+    app.staysAwake = true;
     app.state.controller = { active: true, read_only: false, heartbeat_required: true, generation: 4, epoch: "test-process", revision: 1, remote_held: true };
     app.state.observation = { epoch: "test-process", revision: 1, observed_at: "2026-10-22T12:00:00Z" };
     getChatMessages.mockResolvedValue({ messages: [], latest_seq: 0, cursor: 0, session_id: SESSION_ID,

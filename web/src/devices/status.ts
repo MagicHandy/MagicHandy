@@ -27,7 +27,13 @@ export function statusLine(model: Pick<DeviceModel, "status" | "details">): stri
 export function liveStatus(ctx: DeviceContext, device: DeviceId, connected: boolean): DeviceStatusWord {
   if (ctx.retired.includes(device) && ctx.engineActive) return "lost";
   if (!connected) return "not_connected";
-  return ctx.engineActive && ctx.playing.includes(device) && !(ctx.state?.motion?.engine?.target?.vibration_only && device !== "vibrator") ? "playing" : "connected";
+  return ctx.engineActive && ctx.playing.includes(device) && !ctx.waiting.includes(device) && !(ctx.state?.motion?.engine?.target?.vibration_only && device !== "vibrator") ? "playing" : "connected";
+}
+
+/** A live run keeps the devices it started with, so a device added to playback
+ * meanwhile says when it takes part. */
+export function withRunNote(model: DeviceModel, ctx: Pick<DeviceContext, "waiting">): DeviceModel {
+  return ctx.waiting.includes(model.id) ? { ...model, details: [...model.details, t("joins at the next start")] } : model;
 }
 
 /** Why device commands are unavailable here, if they are. */

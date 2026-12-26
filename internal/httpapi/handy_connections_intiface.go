@@ -81,7 +81,15 @@ func (s *Server) handleSelectHandy(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 	defer cancel()
-	if settings.Device.Plays(id) {
+	done := !settings.Device.Plays(id)
+	if !done {
+		var leaveErr error
+		if done, leaveErr = s.leaveLiveRun(ctx, id); leaveErr != nil {
+			writeError(w, http.StatusBadGateway, leaveErr)
+			return
+		}
+	}
+	if !done {
 		finish, _ := s.beginGlobalStop("handy_selection_changed", r.Context())
 		defer finish()
 		if err := s.stopAndClearMotionEngine(ctx, "handy_selection_changed"); err != nil {

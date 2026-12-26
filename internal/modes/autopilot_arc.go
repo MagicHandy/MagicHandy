@@ -146,4 +146,5 @@ func (m *Manager) buildupChangedLocked(now time.Time) {
 	m.motion.swayPoints = nil
 	m.motion.nextRetry = time.Time{}
 	m.motion.deadline, m.motion.planAt = now, now
+	m.bringComebackForwardLocked(now)
 }

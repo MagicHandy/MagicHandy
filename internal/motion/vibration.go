@@ -88,6 +88,24 @@ func (p vibrationPlan) LevelAt(at int64) float64 {
 func clampVibration(x float64) float64  { return math.Max(0, math.Min(1, x)) }
 func smoothVibration(x float64) float64 { return x * x * (3 - 2*x) }
 
+// validateTargetOutput checks a start or resume against the devices it would
+// reach, before the engine changes any state. A run that plays vibration alone
+// needs a vibrator: a linked run idles its other devices then, but a lone
+// stroker would play the positions the run carries, without even its usual
+// careful start.
+func validateTargetOutput(target MotionTarget, owner transport.Transport) error {
+	if err := validateTargetTempo(target, takesTempo(owner)); err != nil {
+		return err
+	}
+	if !target.VibrationOnly {
+		return nil
+	}
+	if output, ok := owner.(transport.VibrationOutput); ok && output.TakesVibration() {
+		return nil
+	}
+	return transport.ErrVibrationUnavailable
+}
+
 func (e *Engine) setVibrationLocked(spec VibrationSpec, at int64) {
 	previous := e.vibration
 	restart := spec.Restart

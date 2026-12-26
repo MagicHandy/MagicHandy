@@ -3,7 +3,7 @@ import { motionPhase } from "../state/motion-phase";
 // mix. It says what plays, who chose it, one pace or tempo bar, and which
 // devices take part, from the backend snapshot only. Controls live elsewhere;
 // every value is a commanded estimate, never a measurement.
-import { isHandy, playbackDevices, playsPositions } from "../api/devices";
+import { drivenByRun, isHandy, playbackDevices, playsPositions } from "../api/devices";
 import type { EngineSnapshot, MotionFault, PublicSettings } from "../api/types";
 import { useDeviceContext, useDeviceWatch } from "../devices/runtime";
 import type { DeviceContext } from "../devices/types";
@@ -101,6 +101,8 @@ function deviceLines(engine: EngineSnapshot | undefined, settings: PublicSetting
     const name = deviceName(id, settings);
     if (engine?.linked_session?.retired_devices.includes(id)) return { id, name, value: t("Unavailable") };
     if (engine?.linked_session?.idle_devices?.includes(id)) return { id, name, value: t("Idle") };
+    if (engine?.linked_session?.away_devices?.includes(id)) return { id, name, value: "–", note: t("waiting for it to return") };
+    if (ctx.waiting.includes(id)) return { id, name, value: "–", note: t("joins at the next start") };
     if (id === "vacuglide") {
       const motor = ctx.autoblow?.vacuglide?.commanded_percent;
       return { id, name, value: running && motor !== undefined ? t("motor at {percent}%", { percent: Math.round(motor) }) : "–",
@@ -200,8 +202,7 @@ export function useNowPlaying(): NowPlayingView {
   const pace = engine?.pace;
   view.level = running ? Math.round(pace?.effective_percent ?? target?.speed_percent ?? 0) : 0;
   view.meterLabel = t("Pace: {percent}%", { percent: view.level });
-  view.stroke = playbackDevices(settings?.device).some(id => playsPositions(id) &&
-    !engine?.linked_session?.retired_devices.includes(id) && !engine?.linked_session?.idle_devices?.includes(id));
+  view.stroke = playbackDevices(settings?.device).some(id => playsPositions(id) && drivenByRun(id, engine?.linked_session, ctx.waiting));
   if (pace) {
     view.details = pace.limited && pace.limiters?.length
       ? t("Effective pace {effective}% of {requested}% asked; limited by {limiters}.", { effective: Math.round(pace.effective_percent), requested: Math.round(pace.requested_percent), limiters: pace.limiters.join(", ").replaceAll("_", " ") })

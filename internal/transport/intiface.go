@@ -242,6 +242,9 @@ func (i *Intiface) sessionFailedLocked(err error) func() {
 	return func() { i.cancelPlayback("stale") }
 }
 
+// A stroker is chosen again by a person: it may rest anywhere on its rail.
+func (i *Intiface) deviceAddedLocked(IntifaceDevice) func() { return nil }
+
 func (i *Intiface) deviceRemovedLocked(deviceIndex uint32) func() {
 	if !i.selected || i.selection.deviceIndex != deviceIndex {
 		return nil

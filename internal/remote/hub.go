@@ -158,16 +158,19 @@ type State struct {
 // desktop of the phone's account still holds control, and the live motion and
 // Edge state the phone's Edge button needs. It names no account or tab.
 type Session struct {
-	Alive        bool      `json:"alive"`
-	StopOnExpiry bool      `json:"stop_on_expiry,omitempty"`
-	Running      bool      `json:"running,omitempty"`
-	Paused       bool      `json:"paused,omitempty"`
-	EdgeAllowed  bool      `json:"edge_allowed,omitempty"`
-	EdgePhase    string    `json:"edge_phase,omitempty"`
-	StillHold    bool      `json:"still_hold,omitempty"`
-	TargetPace   int       `json:"target_pace,omitempty"`
-	EdgeNoteSeq  int64     `json:"next_edge_note_seq,omitempty"`
-	Edge         *EdgeHold `json:"edge,omitempty"`
+	Alive        bool `json:"alive"`
+	StopOnExpiry bool `json:"stop_on_expiry,omitempty"`
+	// DesktopHeld reports that the hidden desktop tab keeps the session going
+	// itself, so locking the phone does not end it (ADR 0080).
+	DesktopHeld bool      `json:"desktop_held,omitempty"`
+	Running     bool      `json:"running,omitempty"`
+	Paused      bool      `json:"paused,omitempty"`
+	EdgeAllowed bool      `json:"edge_allowed,omitempty"`
+	EdgePhase   string    `json:"edge_phase,omitempty"`
+	StillHold   bool      `json:"still_hold,omitempty"`
+	TargetPace  int       `json:"target_pace,omitempty"`
+	EdgeNoteSeq int64     `json:"next_edge_note_seq,omitempty"`
+	Edge        *EdgeHold `json:"edge,omitempty"`
 }
 
 // EdgeHold mirrors the backend-owned Edge holding status.
@@ -190,7 +193,7 @@ func (s *Session) Equal(other *Session) bool {
 	if s == nil || other == nil {
 		return s == other
 	}
-	if s.Alive != other.Alive || s.Running != other.Running || s.Paused != other.Paused || s.EdgeAllowed != other.EdgeAllowed || s.EdgePhase != other.EdgePhase || s.StillHold != other.StillHold || s.TargetPace != other.TargetPace || s.EdgeNoteSeq != other.EdgeNoteSeq {
+	if s.Alive != other.Alive || s.StopOnExpiry != other.StopOnExpiry || s.DesktopHeld != other.DesktopHeld || s.Running != other.Running || s.Paused != other.Paused || s.EdgeAllowed != other.EdgeAllowed || s.EdgePhase != other.EdgePhase || s.StillHold != other.StillHold || s.TargetPace != other.TargetPace || s.EdgeNoteSeq != other.EdgeNoteSeq {
 		return false
 	}
 	if s.Edge == nil || other.Edge == nil {

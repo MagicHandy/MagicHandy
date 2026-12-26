@@ -184,6 +184,44 @@ func TestVibrationOnlyStartDoesNotDispatchToIdleHandy(t *testing.T) {
 	}
 }
 
+// A linked run idles its stroker while only vibration plays. A stroker alone
+// has nothing to idle it: it would play the positions the run carries, without
+// being positioned first.
+func TestVibrationOnlyRunNeedsAVibrator(t *testing.T) {
+	stroker := transport.NewFake()
+	engine := newTestEngine(t, stroker, diagnostics.NewTraceRing(64), time.Hour)
+	target := testTarget()
+	target.VibrationOnly, target.Vibration = true, &VibrationSpec{Mode: "steady", MinPercent: 40, MaxPercent: 40}
+	state, err := engine.Start(t.Context(), target, config.DefaultSettings().Motion)
+	if !errors.Is(err, transport.ErrVibrationUnavailable) || state.Running || len(stroker.Commands()) != 0 {
+		t.Fatalf("a stroker took a vibration-only run: %v, %d commands", err, len(stroker.Commands()))
+	}
+	if _, err := engine.Start(t.Context(), testTarget(), config.DefaultSettings().Motion); err != nil {
+		t.Fatalf("the refused run kept an ordinary one from starting: %v", err)
+	}
+	_, _ = engine.Stop(context.Background(), "cleanup")
+}
+
+// Only a linked run waits for a vibrator that may return, because its other
+// devices play on. When the absent vibrator is all there is, the run is over.
+func TestRunEndsWhenItsOnlyVibratorIsAway(t *testing.T) {
+	device := newPlaybackStateTransport("playing")
+	engine := newTestEngine(t, device, diagnostics.NewTraceRing(64), 5*time.Millisecond)
+	if _, err := engine.Start(t.Context(), testTarget(), config.DefaultSettings().Motion); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = engine.Stop(context.Background(), "cleanup") })
+	device.SetPlaybackState(transport.PlaybackStateAway)
+	for deadline := time.Now().Add(2 * time.Second); engine.Snapshot().Running; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the run went on without its only device")
+		}
+	}
+	if fault := engine.Snapshot().Fault; fault == nil {
+		t.Fatal("the stop was not explained")
+	}
+}
+
 func TestVibrationOnlyPauseResumeAndNewStart(t *testing.T) {
 	linear, scalar := transport.NewFake(), transport.NewFake()
 	owner := transport.NewLinkedSession([]transport.LinkedParticipant{{ID: "handy", Label: "Handy", Transport: linear}, {ID: "vibrator", Label: "Vibrator", Transport: scalar}}, false)

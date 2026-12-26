@@ -291,7 +291,9 @@ func (s *Server) stopLostController(reason string) {
 	s.recordAccessEvent(context.Background(), audit.Event{Kind: audit.ControlLost, Outcome: "success", Operation: auditStopOperation(reason), Generation: generation, GrantID: grantID})
 	ctx, cancel := context.WithTimeout(s.lifecycleCtx, 5*time.Second)
 	defer cancel()
+	explain := s.controlLossExplanation(reason)
 	_, err := s.emergencyStop(ctx, reason)
+	explain()
 	if err != nil && s.lifecycleCtx.Err() == nil {
 		s.logger.Warn("controller access ended; physical Stop could not be confirmed", "reason", reason)
 	}

@@ -62,6 +62,9 @@ func TestHostedLayeredCompositionDiscriminatorsAndFirstPassExamples(t *testing.T
 		}
 	}
 	contract := hostedLayeredContract(layeredContract)
+	if !strings.Contains(contract, `"range":{"op":"edit","value":{"shape":"wave"`) {
+		t.Fatal("missing the distinction between width bounds and periodic changes")
+	}
 	if strings.Contains(contract, `"layers":[`) || strings.Contains(contract, `"remove_layers":`) || strings.Contains(contract, "Emit controls before geometry") || hostedLayeredContract(contract) != contract {
 		t.Fatal("first contract pass contains conflicting legacy examples or ordering")
 	}

@@ -24,10 +24,11 @@ interface AppStateValue {
   stale: boolean;
   readOnly: boolean;
   /**
-   * This tab holds control and its phone remote keeps the session alive.
-   * Hidden, the tab then stays awake to carry out the phone's commands.
+   * This tab holds control and keeps its session while hidden, either itself
+   * (ADR 0080) or through its phone remote (ADR 0056). Hidden, it then stays
+   * awake: replies keep arriving and speaking, and phone commands are carried out.
    */
-  remoteHeld: boolean;
+  staysAwake: boolean;
   startupError: string;
   refresh: () => Promise<void>;
 }
@@ -53,24 +54,27 @@ export function AppStateProvider({ children, enabled = true }: { children: React
   const stateObservation = useRef<AppState | null>(null);
   const liveObservation = useRef<MotionInfo | null>(null);
   const freshnessBarrier = useRef(0);
+  const polledAt = useRef(Number.NEGATIVE_INFINITY);
   const connection = useControllerConnection(enabled);
+  const { pulse } = connection;
   const controller = connection.snapshot && controllerIsNewer(connection.snapshot, state?.controller)
     ? connection.snapshot : state?.controller;
   // A hidden tab sleeps: no state poll or motion stream, and it rediscovers
-  // before acting again. One that holds control while its phone remote keeps
-  // the session alive stays awake to carry out the phone's commands, without
-  // renewing anything itself (ADR 0056).
-  const remoteHeld = Boolean(controller?.active && !controller.read_only && controller.remote_held);
+  // before acting again. One that keeps its session stays awake: on the user's
+  // own network it renews control itself (ADR 0080); elsewhere its phone remote
+  // must hold the session, and the tab renews nothing (ADR 0056).
+  const staysAwake = Boolean(controller?.active && !controller.read_only && (controller.remote_held || controller.background_hold));
   const [awake, setAwake] = useState(() => document.visibilityState !== "hidden");
   const awakeRef = useRef(awake);
-  const remoteHeldRef = useRef(remoteHeld);
-  useLayoutEffect(() => { remoteHeldRef.current = remoteHeld; });
+  const staysAwakeRef = useRef(staysAwake);
+  useLayoutEffect(() => { staysAwakeRef.current = staysAwake; });
 
   const performRefresh = useCallback((): Promise<void> => {
     if (!enabled || !pollingEnabled.current || !awakeRef.current) return Promise.resolve();
     if (inFlight.current) return inFlight.current;
     const controller = new AbortController();
     activeRequest.current = controller;
+    polledAt.current = performance.now();
     const revisionAtStart = motionRevision.current;
     const admittedFreshness = freshnessBarrier.current;
     const timeout = window.setTimeout(() => controller.abort(), STATE_TIMEOUT_MS);
@@ -220,26 +224,29 @@ export function AppStateProvider({ children, enabled = true }: { children: React
     if (!enabled) return;
     const changed = (event: Event) => {
       if (document.visibilityState === "hidden") {
-        if (!remoteHeldRef.current) sleep();
+        if (!staysAwakeRef.current) sleep();
       } else if (event.type === "pageshow" || !awakeRef.current) {
         wake();
       }
     };
     document.addEventListener("visibilitychange", changed);
     window.addEventListener("pageshow", changed);
+    // The page may have come to the front before this listener existed, for
+    // example while signing in, and that event will not repeat.
+    if (document.visibilityState !== "hidden" && !awakeRef.current) wake();
     return () => {
       document.removeEventListener("visibilitychange", changed);
       window.removeEventListener("pageshow", changed);
     };
   }, [enabled, sleep, wake]);
 
-  // While hidden, the phone's hold decides: it can end (the phone went quiet)
-  // or begin again before this tab's lease lapses.
+  // While hidden, the hold decides: a phone's can end (it went quiet) or begin
+  // again before this tab's lease lapses.
   useEffect(() => {
     if (!enabled || document.visibilityState !== "hidden") return;
-    if (remoteHeld && !awakeRef.current) wake();
-    else if (!remoteHeld && awakeRef.current) sleep();
-  }, [enabled, remoteHeld, sleep, wake]);
+    if (staysAwake && !awakeRef.current) wake();
+    else if (!staysAwake && awakeRef.current) sleep();
+  }, [enabled, staysAwake, sleep, wake]);
 
   // Live motion over SSE for a responsive visualizer; the poll snapshot remains
   // the source of truth and reconciles this between events.
@@ -265,6 +272,10 @@ export function AppStateProvider({ children, enabled = true }: { children: React
       const active = () => !closed && source === currentSource;
       currentSource.addEventListener("motion", (ev) => {
         if (!active()) return;
+        // A hidden page's timers are slowed, but this stream is not: let it
+        // drive the renewal and the state poll that brings new replies.
+        pulse();
+        if (document.visibilityState === "hidden" && performance.now() - polledAt.current >= 2 * POLL_MS) void performRefresh();
         try {
           const next = JSON.parse((ev as MessageEvent).data) as MotionInfo;
           if (typeof next?.available !== "boolean") return;
@@ -317,15 +328,15 @@ export function AppStateProvider({ children, enabled = true }: { children: React
       window.clearTimeout(retryTimer);
       source?.close();
     };
-  }, [enabled, awake, state?.observation?.epoch, streamGeneration, refresh, resync]);
+  }, [enabled, awake, state?.observation?.epoch, streamGeneration, refresh, resync, performRefresh, pulse]);
 
   const epochMismatch = !!(connection.snapshot?.epoch && state?.observation?.epoch && connection.snapshot.epoch !== state.observation.epoch);
   const readOnly = !state || stale || !backendOnline || epochMismatch || controller?.read_only === true ||
     (controller?.heartbeat_required === true && (!connection.fresh || !validObservation(state.observation)));
   const motion = liveMotion ?? state?.motion ?? null;
   const observedState = useMemo(() => state && controller ? { ...state, controller } : state, [state, controller]);
-  const appValue = useMemo(() => ({ state: observedState, backendOnline, stale, readOnly, remoteHeld, startupError, refresh }),
-    [observedState, backendOnline, stale, readOnly, remoteHeld, startupError, refresh]);
+  const appValue = useMemo(() => ({ state: observedState, backendOnline, stale, readOnly, staysAwake, startupError, refresh }),
+    [observedState, backendOnline, stale, readOnly, staysAwake, startupError, refresh]);
 
   return (
     <AppStateContext.Provider value={appValue}>

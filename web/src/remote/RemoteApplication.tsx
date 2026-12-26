@@ -30,7 +30,7 @@ export function RemoteApplication() {
   useRemoteKeepalive(canControl);
   const connected = Boolean(remote.state?.connected && !remote.stale);
   // A hidden desktop keeps taking commands, but this phone holds its session.
-  const keptAlive = Boolean(!remote.stale && (connected ? remote.state?.background : remote.state?.session?.alive));
+  const keptAlive = Boolean(!remote.stale && (connected ? remote.state?.background && !remote.state.session?.desktop_held : remote.state?.session?.alive));
   useEffect(() => { document.title = "MagicHandy Remote"; }, []);
 
   async function logout() {

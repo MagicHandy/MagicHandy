@@ -15,7 +15,7 @@ vi.mock("../state/app-state", () => ({
   useAppState: () => ({ state: app.state, backendOnline: true, readOnly: false, refresh: vi.fn() }),
   useMotionState: () => app.motion,
 }));
-vi.mock("../devices/runtime", () => ({ useDeviceWatch: () => undefined, useDeviceContext: () => app.ctx }));
+vi.mock("../devices/runtime", () => ({ useDeviceWatch: () => undefined, useDeviceContext: () => ({ waiting: (app.state as { motion?: { waiting_devices?: string[] } } | null)?.motion?.waiting_devices ?? [], ...app.ctx }) }));
 vi.mock("./StartupRecoveryNotice", () => ({ StartupRecoveryNotice: () => null }));
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -195,6 +195,16 @@ describe("Now playing", () => {
     const list = screen.getByRole("list", { name: "In this run" });
     expect(within(list).getByText("Idle")).toBeInTheDocument();
     expect(within(list).getByText("Unavailable")).toBeInTheDocument();
+    expect(within(list).queryByText("follows")).not.toBeInTheDocument();
+  });
+
+  it("says which devices are coming back and which join later", () => {
+    app.state = { settings: { device: { playback_devices: ["handy", "coyote", "vibrator"] } }, motion: { waiting_devices: ["coyote"] } };
+    app.motion = { available: true, engine: { running: true, linked_session: { status: "degraded", retired_devices: [], away_devices: ["vibrator"] } } };
+    render(<NowPlayingCard />);
+    const list = screen.getByRole("list", { name: "In this run" });
+    expect(within(list).getByText(/waiting for it to return/)).toBeInTheDocument();
+    expect(within(list).getByText(/joins at the next start/)).toBeInTheDocument();
     expect(within(list).queryByText("follows")).not.toBeInTheDocument();
   });
 

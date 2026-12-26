@@ -3,6 +3,8 @@ package chat
 import (
 	"strings"
 	"testing"
+
+	"github.com/mapledaemon/MagicHandy/internal/motion"
 )
 
 func TestSessionFactsAndArcAppearOnlyWhenEnabled(t *testing.T) {
@@ -268,5 +270,125 @@ func TestTechnicalPlanningMarksChatSetPaceWithoutWords(t *testing.T) {
 	context.Technical, context.RecentSpeeds[1].Interactive = false, true
 	if message := AutopilotMotionMessage(context); strings.Contains(message, "(set in chat)") || strings.Contains(message, "motion state only") {
 		t.Fatalf("conversation planning changed:\n%s", message)
+	}
+}
+
+func TestFullBuildupTravelIsConditional(t *testing.T) {
+	c := AutopilotContext{Hosted: true, MotionMode: MotionModeLayered, SessionTracking: true, ArcEnabled: true, ArcPercent: 100, ArcMinutes: 16}
+	const cue = "bring mean travel up strongly now"
+	// A finish that asked only for travel made two models return one identical
+	// uniform score in every trial. Ask for a light accent and development too.
+	for _, want := range []string{cue, "honor any active hold", "preserve the requested stroke shape", "strong does not mean uniform", "keep or introduce one", "instead of settling on one pattern"} {
+		if !strings.Contains(strings.ToLower(AutopilotMotionMessage(c)), want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	for _, change := range []func(*AutopilotContext){
+		func(c *AutopilotContext) { c.ArcEnabled = false },
+		func(c *AutopilotContext) { c.SessionTracking = false },
+		func(c *AutopilotContext) { c.ArcPercent = 99 },
+		func(c *AutopilotContext) { c.Technical = true },
+		func(c *AutopilotContext) { c.Hosted = false },
+		func(c *AutopilotContext) { c.TempoOnly = true },
+		func(c *AutopilotContext) { c.SoloVibrator = &VibrationContext{} },
+		func(c *AutopilotContext) { c.MotionMode = MotionModeCreativeV2 },
+	} {
+		other := c
+		change(&other)
+		if strings.Contains(AutopilotMotionMessage(other), cue) {
+			t.Fatal("finish guidance leaked outside its scope")
+		}
+	}
+}
+
+func TestFittedPaceTrendDisagreesWithSpeedSetting(t *testing.T) {
+	c := AutopilotContext{Hosted: true, MotionMode: MotionModeLayered, SessionTracking: true, SessionSeconds: 150, CurrentSpeed: 56, SpeedTrend: "rising", SpeedMinPercent: 1, SpeedMaxPercent: 61,
+		RecentSpeeds: []SpeedStep{{SpeedPercent: 50, SecondsAgo: 42, EffectivePercent: 30.2}, {SpeedPercent: 56, SecondsAgo: 16, EffectivePercent: 19.4}}}
+	message := AutopilotMotionMessage(c)
+	if strings.Contains(message, "Speed has been rising") || !strings.Contains(message, "mean travel eased") || !strings.Contains(message, "at or below 21% for 16 seconds") {
+		t.Fatal("contradictory travel observation")
+	}
+	c.RecentSpeeds[1].EffectivePercent = 0
+	if !strings.Contains(AutopilotMotionMessage(c), "Speed has been rising") {
+		t.Fatal("missing estimate should fall back to settings")
+	}
+	c.SecondsAtCurrentSpeed = 75
+	if strings.Contains(AutopilotMotionMessage(c), "Speed has been rising") {
+		t.Fatal("stale reported trend")
+	}
+}
+
+func TestTravelIncreaseCueIsForRecentAppliedChatOnly(t *testing.T) {
+	for _, tc := range []struct {
+		chat bool
+		age  int
+		fit  float64
+		want bool
+	}{
+		{true, 9, 38.5, true},
+		{false, 9, 38.5, false},
+		{true, 21, 38.5, false},
+		{true, 9, 31.5, false},
+		{true, 9, 25, false},
+	} {
+		c := AutopilotContext{Hosted: true, MotionMode: MotionModeLayered, SessionTracking: true, CurrentSpeed: 55,
+			RecentSpeeds: []SpeedStep{{SpeedPercent: 45, SecondsAgo: 32, EffectivePercent: 31.2}, {SpeedPercent: 55, SecondsAgo: tc.age, EffectivePercent: tc.fit, Interactive: tc.chat}}}
+		message := AutopilotMotionMessage(c)
+		if strings.Contains(message, "A dip is welcome when it climbs back there or past it") != tc.want {
+			t.Errorf("unexpected advice for %+v", tc)
+		}
+		// Asked to hold, both evaluated models froze the pattern after every
+		// request for more speed. The pace is a place to return to, and the
+		// pattern stays free.
+		if strings.Contains(message, "holding this score") || (tc.want && !strings.Contains(message, "Length, region and sequence stay yours to develop")) {
+			t.Errorf("speed request froze the pattern for %+v", tc)
+		}
+	}
+}
+
+func TestStrokeLengthFactsNameWhereTravelIsLost(t *testing.T) {
+	pace := func(values ...float64) []motion.StrokePace {
+		lengths := []int{15, 25, 40, 60, 100}
+		out := make([]motion.StrokePace, len(values))
+		for i, v := range values {
+			out[i] = motion.StrokePace{LengthPercent: lengths[i], EffectivePercent: v}
+		}
+		return out
+	}
+	accented := motion.DefaultFlowSpec()
+	accented.DirectionalPace = &motion.DirectionalPace{UpRatePercent: 66, DownRatePercent: 100}
+	for name, tc := range map[string]struct {
+		paces []motion.StrokePace
+		flow  *motion.FlowSpec
+		want  string
+	}{
+		"free":     {pace(24.9, 24.9, 25, 25, 25), nil, "At this setting, strokes of any length from 15 points up hold the same mean pace"},
+		"partial":  {pace(16.2, 26, 38.9, 42.1, 42.1), &accented, "At this setting and these direction rates, strokes of 60 points or longer all hold a mean pace of about 42, so vary length freely there. Turns limit shorter ones to about 39 at 40 points, 26 at 25 and 16 at 15."},
+		"longest":  {pace(13, 21, 31, 45, 52.8), &accented, "only the longest strokes reach a mean pace of about 53. Turns limit shorter ones to about 45 at 60 points, 31 at 40, 21 at 25 and 13 at 15."},
+		"no facts": {nil, nil, ""},
+	} {
+		c := AutopilotContext{Hosted: true, MotionMode: MotionModeLayered, CurrentSpeed: 55, CurrentFlow: tc.flow, StrokePaces: tc.paces,
+			RecentSpeeds: []SpeedStep{{SpeedPercent: 45, SecondsAgo: 40}, {SpeedPercent: 55, SecondsAgo: 12, Interactive: true}}}
+		message := AutopilotMotionMessage(c)
+		if tc.want != "" && !strings.Contains(message, tc.want) {
+			t.Errorf("%s: missing %q in\n%s", name, tc.want, message)
+		}
+		if tc.want == "" && strings.Contains(message, "mean pace of") {
+			t.Errorf("%s: invented an estimate", name)
+		}
+		if strings.Contains(message, "Many shorter strokes reduce mean travel") {
+			t.Errorf("%s: repeated the inaccurate general warning", name)
+		}
+		other := c
+		other.Hosted = false
+		if tc.want != "" && strings.Contains(AutopilotMotionMessage(other), tc.want) {
+			t.Errorf("%s: hosted facts reached another planner", name)
+		}
+		// Without a pace from chat to protect, the figures read as a reason to
+		// strip every accent.
+		c.RecentSpeeds[1].Interactive = false
+		if tc.want != "" && strings.Contains(AutopilotMotionMessage(c), tc.want) {
+			t.Errorf("%s: pace facts reached a session with no pace request", name)
+		}
 	}
 }

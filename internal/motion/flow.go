@@ -30,13 +30,21 @@ type FlowSpec struct {
 	AnchorPercent        int            `json:"anchor_percent"`
 	MemoryCycles         int            `json:"memory_cycles"`
 	PaceVariationPercent int            `json:"pace_variation_percent"`
-	VariationMode        string         `json:"variation_mode,omitempty"`
-	TurnSoftnessPercent  int            `json:"turn_softness_percent,omitempty"`
-	CadenceHoldPercent   int            `json:"cadence_hold_percent,omitempty"`
-	Seed                 uint32         `json:"seed"`
-	LoopCycles           int            `json:"loop_cycles,omitempty"`
-	Steps                []FlowStep     `json:"steps,omitempty"`
-	Layers               []FlowLayer    `json:"layers,omitempty"`
+	// PaceCentered lets base pace variation breathe around the selected speed,
+	// inside the saved maximum. Scores without it keep easing only below that
+	// speed, so a saved score replays exactly.
+	PaceCentered bool `json:"pace_centered,omitempty"`
+	// paceRoom is how far centered variation may rise while a score compiles,
+	// as a ratio of travel rates; zero leaves no room. It is never part of a
+	// score, so it cannot make two equal scores differ.
+	paceRoom            float64
+	VariationMode       string      `json:"variation_mode,omitempty"`
+	TurnSoftnessPercent int         `json:"turn_softness_percent,omitempty"`
+	CadenceHoldPercent  int         `json:"cadence_hold_percent,omitempty"`
+	Seed                uint32      `json:"seed"`
+	LoopCycles          int         `json:"loop_cycles,omitempty"`
+	Steps               []FlowStep  `json:"steps,omitempty"`
+	Layers              []FlowLayer `json:"layers,omitempty"`
 }
 
 // IsLayered reports whether the active score uses a layered field or counted phrase.
@@ -206,9 +214,14 @@ func flowTarget(spec FlowSpec, settings config.MotionSettings, source string) (M
 	var window *streamWindow
 	var err error
 	name := "Continuous flow"
+	recipe, paceLimit := spec, 0
+	if spec.PaceCentered && spec.PaceVariationPercent > 0 && spec.IsLayered() {
+		paceLimit = normalizeMotionSettings(settings).SpeedMaxPercent
+		recipe.paceRoom = referenceTravelRateForSpeed(paceLimit, settings.HandyModel) / referenceTravelRateForSpeed(spec.SpeedPercent, settings.HandyModel)
+	}
 	switch {
 	case spec.Phrase != nil:
-		curve, err = compilePhraseCurve(spec, settings.HandyModel)
+		curve, err = compilePhraseCurve(recipe, settings.HandyModel)
 		name = "Layered phrase"
 	case spec.Freestyle != nil:
 		curve, window, err = compileFreestyleCurve(spec, settings.HandyModel)
@@ -220,7 +233,6 @@ func flowTarget(spec FlowSpec, settings config.MotionSettings, source string) (M
 		curve, err = compileStrokeCurve(spec, settings.HandyModel)
 		name = "Stroke score"
 	default:
-		recipe := spec
 		if source == "edge" {
 			// The button supplies identical steady cycles. Fitting four into
 			// the repeating curve saves work at press time. The semantic score
@@ -235,12 +247,16 @@ func flowTarget(spec FlowSpec, settings config.MotionSettings, source string) (M
 	encoded, _ := json.Marshal(spec)
 	hash := fnv.New64a()
 	_, _ = hash.Write(encoded)
+	if paceLimit > 0 && recipe.paceRoom < 1+float64(spec.PaceVariationPercent)/200 {
+		// The saved maximum shaped this curve, so it is part of its identity.
+		_, _ = fmt.Fprintf(hash, "|%d", paceLimit)
+	}
 	id := fmt.Sprintf("flow-%x", hash.Sum64())
 	peakSpeed := spec.peakSpeedPercent()
 	acceleration, jerk := topSpeedEnvelope(peakSpeed)
 	content := &preparedMotion{id: id, name: name, curve: curve, stream: window,
 		referenceRate: referenceTravelRateForSpeed(peakSpeed, settings.HandyModel),
-		acceleration:  acceleration, jerk: jerk}
+		acceleration:  acceleration, jerk: jerk, paceLimit: paceLimit}
 	return MotionTarget{Label: name, Source: source,
 		SpeedPercent: peakSpeed, Flow: CloneFlowSpec(&spec), prepared: content}, nil
 }
@@ -332,8 +348,7 @@ func (s FlowSpec) flowGeometry(u float64) (position, span, speed, pace, ceiling 
 	}
 	span = floor + (ceiling-floor)*s.field(u, 0x9e3779b9)
 	anchor := float64(s.AnchorPercent) / 100
-	paceVariation := float64(s.PaceVariationPercent) / 100
-	pace = 1 - paceVariation + paceVariation*s.field(u, 0x85ebca6b)
+	pace = s.basePace(u)
 	for _, layer := range s.Layers {
 		amount := float64(layer.AmountPercent) / 100
 		wave := s.layerEnvelope(u, layer)
@@ -352,6 +367,20 @@ func (s FlowSpec) flowGeometry(u float64) (position, span, speed, pace, ceiling 
 	}
 	position = lo + anchor*(width-span) + span*s.carrier(u)
 	return position, span, speed, pace, ceiling
+}
+
+// basePace is the automatic drift of the travel rate. Easing only below the
+// selected speed made every bit of texture cost average travel, so the default
+// had been cut until long stretches ran like a metronome. A centered score
+// swings by the same amount and keeps its average. No stroke asks for more
+// than the saved maximum; at that maximum the drift can only ease.
+func (s FlowSpec) basePace(u float64) float64 {
+	variation := float64(s.PaceVariationPercent) / 100
+	drift := s.field(u, 0x85ebca6b)
+	if !s.PaceCentered {
+		return 1 - variation + variation*drift
+	}
+	return math.Min(math.Max(1, s.paceRoom), 1+variation*(drift-.5))
 }
 
 func flowPaceFactor(layer FlowLayer, wave float64) float64 {

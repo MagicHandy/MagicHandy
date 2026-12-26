@@ -77,7 +77,8 @@ func (s *Server) remoteSession(ctx context.Context, viewer remote.Identity) *rem
 	if !ok || !s.controller.OwnerLive(owner) {
 		return &remote.Session{}
 	}
-	session := &remote.Session{Alive: true, StopOnExpiry: owner.sessionKey != ""}
+	held := s.controller.OwnerKeepsHidden(owner)
+	session := &remote.Session{Alive: true, StopOnExpiry: owner.sessionKey != "" && !held, DesktopHeld: held}
 	if engine := s.currentMotionEngine(); engine != nil {
 		snapshot := engine.Snapshot()
 		session.Running, session.Paused = snapshot.Running, snapshot.Paused

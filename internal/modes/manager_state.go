@@ -19,6 +19,9 @@ type modeLoopState struct {
 	operationID     uint64
 	operationMode   string
 	operationCancel context.CancelFunc
+	// answeredFault is the engine fault that was already there when the mode
+	// started. A later one belongs to a run this mode was driving.
+	answeredFault motion.Fault
 }
 
 type userControlState struct {
@@ -66,6 +69,7 @@ type motionScheduleState struct {
 	segmentIdx       int
 	planAt           time.Time
 	pending          *segmentChoice
+	comeback         *comeback // the motion a brief change returns to
 	lastDecisionTime time.Duration
 	preparing        bool // the next decision is planned at once, for this stretch's deadline
 	cadenceRNG       *rand.Rand
@@ -95,6 +99,7 @@ type motionHistoryState struct {
 	recentPositionBands []PositionBand
 	recentSpeeds        []speedMark
 	recentChecks        []int // the planner's latest auto-timing horizons, seconds
+	recentReturns       []int // beside each, its brief change in seconds; zero stayed
 	earlierPhrases      []phraseMark
 	// currentPhraseHeard is set when the person speaks while the current
 	// phrase plays; such phrases stay recallable longer.
@@ -104,10 +109,13 @@ type motionHistoryState struct {
 	speedChangedAt time.Time
 	previousSpeed  int
 	// Phrase history excludes speed and decision horizon so small pace nudges
-	// cannot make a long-repeated shape look new to the model.
+	// cannot make a long-repeated shape look new to the model. Easing a
+	// directional accent for more travel is such a nudge: the phrase keeps its
+	// age, while scoreChangedAt dates the exact score for recall.
 	currentPhrase            Segment
 	currentPerceptual        *motion.PerceptualSummary
 	phraseChangedAt          time.Time
+	scoreChangedAt           time.Time
 	decisionsAtCurrentPhrase int
 	consecutiveHolds         int
 	arc                      arcState

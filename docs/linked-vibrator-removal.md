@@ -1,5 +1,10 @@
 # Linked vibrator disconnection
 
+> Amended 2026-12-26 by [ADR 0081](decisions/0081-live-runs-keep-their-devices.md):
+> **Keep going on healthy devices** is now the default; under it a vibrator
+> that returns within a minute resumes its run, and a new run can start without
+> it. The evidence below is unchanged.
+
 ## Evidence
 
 A v1.3.1 Windows Autopilot session linked a Cloud REST Handy to an

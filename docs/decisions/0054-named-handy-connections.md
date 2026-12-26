@@ -59,6 +59,9 @@ an estimate subject to transport, radio and network delays.
 
 ## Stop, lifecycle and permissions
 
+[ADR 0081](0081-live-runs-keep-their-devices.md) amends this section: changing
+or disconnecting a companion Handy ends only its own part in a live run.
+
 The existing linked failure policy applies per instance. A failed participant
 cannot hot-join a run after reconnection. Changing participation, model, method,
 credentials or the shared Intiface address stops the affected session; renaming

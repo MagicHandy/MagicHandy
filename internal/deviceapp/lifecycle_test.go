@@ -29,10 +29,16 @@ func (t *resumeWindowGate) SetStrokeWindow(ctx context.Context, window transport
 func TestStopCanInterruptResumeAndRetireOwner(t *testing.T) {
 	var life Lifecycle
 	owner := &resumeWindowGate{Fake: transport.NewFake(), entered: make(chan struct{})}
-	build := func() (*motion.Engine, error) { return motion.NewEngine(motion.EngineOptions{Transport: owner}) }
+	build := func() (*motion.Engine, string, error) {
+		engine, err := motion.NewEngine(motion.EngineOptions{Transport: owner})
+		return engine, "built", err
+	}
 	engine, admission, err := life.Admit(func() (string, bool, error) { return "first", false, nil }, build)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, named := life.Current(); named != "built" {
+		t.Fatalf("the engine is called %q, not what was built", named)
 	}
 	settings := config.DefaultSettings().Motion
 	if _, err = engine.StartAtGeneration(t.Context(), motion.MotionTarget{PatternID: motion.PatternFullSweeps, SpeedPercent: 35}, settings, admission); err != nil {

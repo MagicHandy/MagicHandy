@@ -18,14 +18,16 @@ type controllerIdentity struct {
 }
 
 type controllerRuntime struct {
-	mu             sync.Mutex
-	clock          func() time.Time
-	leaseTTL       time.Duration
-	active         controllerIdentity
-	pending        controllerIdentity
-	activeSince    time.Time
-	lastSeenAt     time.Time
-	remoteSeenAt   time.Time
+	mu           sync.Mutex
+	clock        func() time.Time
+	leaseTTL     time.Duration
+	active       controllerIdentity
+	pending      controllerIdentity
+	activeSince  time.Time
+	lastSeenAt   time.Time
+	remoteSeenAt time.Time
+	// hiddenSeenAt is the owner tab's last renewal sent while it was hidden.
+	hiddenSeenAt   time.Time
 	generation     uint64
 	revision       uint64
 	epoch          string
@@ -63,11 +65,14 @@ func (c *controllerRuntime) Peek(actor controllerIdentity) controllerSnapshot {
 }
 
 func (c *controllerRuntime) Heartbeat(actor controllerIdentity, generation uint64) controllerSnapshot {
-	snapshot, _ := c.heartbeatTransition(actor, generation)
+	snapshot, _ := c.heartbeatTransition(actor, generation, false)
 	return snapshot
 }
 
-func (c *controllerRuntime) heartbeatTransition(actor controllerIdentity, generation uint64) (controllerSnapshot, bool) {
+// heartbeatTransition renews the owner's live lease. hidden marks a renewal
+// the caller has already allowed for a tab in the background; such a tab can
+// keep a session but never claim one.
+func (c *controllerRuntime) heartbeatTransition(actor controllerIdentity, generation uint64, hidden bool) (controllerSnapshot, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if actor.clientID == "" || c.stopping || c.pending.clientID != "" || (actor.sessionKey != "" && generation != c.generation) {
@@ -75,14 +80,45 @@ func (c *controllerRuntime) heartbeatTransition(actor controllerIdentity, genera
 	}
 	// An initial heartbeat may claim a stopped fresh server. After any loss or
 	// takeover, claiming again requires the explicit stop-first takeover route.
-	if c.active.clientID == "" && c.generation == 0 {
+	if c.active.clientID == "" && c.generation == 0 && !hidden {
 		c.activateLocked(actor)
 		return c.snapshotLocked(actor), true
 	} else if c.active == actor && !c.expiredLocked() {
 		c.lastSeenAt = c.clock()
+		c.hiddenSeenAt = time.Time{}
+		if hidden {
+			c.hiddenSeenAt = c.lastSeenAt
+		}
 		c.issueCommandTicketLocked()
 	}
 	return c.snapshotLocked(actor), false
+}
+
+// OwnerKeepsHidden reports that owner's own tab renews its lease from the
+// background, so the session does not depend on a phone (ADR 0080).
+func (c *controllerRuntime) OwnerKeepsHidden(owner controllerIdentity) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ownerLiveLocked(owner) && !c.hiddenSeenAt.IsZero() && c.clock().Sub(c.hiddenSeenAt) <= c.leaseTTL
+}
+
+// MoveSession carries a live lease to the login that replaced its browser's
+// session cookie. Signing in again in one browser otherwise orphans the tab
+// already in control: its next heartbeat carries the new login, nobody renews
+// the old one, and the lost-controller Stop ends the session 15 seconds later.
+// The caller has verified both logins and that they are the same account. Only
+// the tab that already held control keeps it; its generation is unchanged.
+func (c *controllerRuntime) MoveSession(previous, next controllerIdentity) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if previous.sessionKey == "" || next.sessionKey == "" || c.active.sessionKey != previous.sessionKey ||
+		c.stopping || c.pending.clientID != "" || c.expiredLocked() {
+		return false
+	}
+	next.clientID = c.active.clientID
+	c.active = next
+	c.lastSeenAt = c.clock()
+	return true
 }
 
 func (c *controllerRuntime) touchLocalLocked(actor controllerIdentity) {
@@ -236,7 +272,7 @@ func (c *controllerRuntime) activateLocked(actor controllerIdentity) {
 	c.generation++
 	c.activeSince = c.clock()
 	c.lastSeenAt = c.activeSince
-	c.remoteSeenAt = time.Time{}
+	c.remoteSeenAt, c.hiddenSeenAt = time.Time{}, time.Time{}
 	c.ownerCtx, c.ownerCancel = context.WithCancel(context.Background())
 	c.tickets = nil
 	c.issueCommandTicketLocked()
@@ -264,7 +300,7 @@ func (c *controllerRuntime) clearOwnerLocked() {
 	c.active = controllerIdentity{}
 	c.activeSince = time.Time{}
 	c.lastSeenAt = time.Time{}
-	c.remoteSeenAt = time.Time{}
+	c.remoteSeenAt, c.hiddenSeenAt = time.Time{}, time.Time{}
 	c.generation++
 }
 

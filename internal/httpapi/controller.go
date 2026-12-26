@@ -7,15 +7,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mapledaemon/MagicHandy/internal/accounts"
 	"github.com/mapledaemon/MagicHandy/internal/audit"
+	"github.com/mapledaemon/MagicHandy/internal/netaccess"
 )
 
 const (
 	controllerHeaderName       = "X-MagicHandy-Client-ID"
 	controllerGenerationHeader = "X-MagicHandy-Control-Generation"
 	controllerEpochHeader      = "X-MagicHandy-Control-Epoch"
-	// A hidden tab marks its observations: they never renew its lease, not even
-	// an unprotected local one (ADR 0056).
+	// A hidden tab marks its requests. Its observations never renew its lease,
+	// not even an unprotected local one (ADR 0056); its heartbeats do only for
+	// a tab that may keep its session while hidden (ADR 0080).
 	controllerBackgroundHeader = "X-MagicHandy-Background"
 	controllerLeaseTTL         = 15 * time.Second
 )
@@ -45,6 +48,9 @@ type controllerSnapshot struct {
 	// lease alive, so a hidden owner stays awake to carry out the phone's
 	// commands (ADR 0056).
 	RemoteHeld bool `json:"remote_held,omitempty"`
+	// BackgroundHold tells the owner tab that it may keep its own session
+	// while it is hidden, by sending heartbeats marked as background (ADR 0080).
+	BackgroundHold bool `json:"background_hold,omitempty"`
 }
 
 type controllerTakeoverResponse struct {
@@ -152,8 +158,18 @@ func (s *Server) controllerState(r *http.Request) controllerSnapshot {
 	return s.commandSnapshot(r, snapshot)
 }
 
+// keepsSessionWhileHidden reports whether a hidden tab may keep its own
+// protected session: an administrator's full interface on this computer or its
+// private network (ADR 0080). A page elsewhere, an operator and the phone
+// remote stay under the foreground-only rule, because hiding such a page may
+// mean that nobody is attending the device.
+func (s *Server) keepsSessionWhileHidden(r *http.Request) bool {
+	return s.capabilities(r).ConfigureHost && netaccess.SameNetwork(r)
+}
+
 func (s *Server) commandSnapshot(r *http.Request, snapshot controllerSnapshot) controllerSnapshot {
 	if snapshot.Active && snapshot.HeartbeatRequired {
+		snapshot.BackgroundHold = s.keepsSessionWhileHidden(r)
 		snapshot.CommandSequence = s.commands.lastSequence(commandScope{actor: controllerActor(r, clientIDFromRequest(r)), generation: snapshot.Generation})
 	}
 	return snapshot
@@ -194,17 +210,37 @@ func (s *Server) requireController(w http.ResponseWriter, r *http.Request) bool 
 }
 
 func controllerActor(r *http.Request, clientID string) controllerIdentity {
-	actor := controllerIdentity{clientID: clientID}
 	if session, ok := authenticatedSession(r); ok {
-		actor.sessionKey = session.session.Key
-		if grant := session.session.ControlGrant; grant != nil {
-			actor.grantID = grant.ID
-			if grant.ExpiresAt != nil {
-				actor.grantExpires = *grant.ExpiresAt
-			}
+		return sessionControllerIdentity(session.session, clientID)
+	}
+	return controllerIdentity{clientID: clientID}
+}
+
+func sessionControllerIdentity(session accounts.Session, clientID string) controllerIdentity {
+	actor := controllerIdentity{clientID: clientID, sessionKey: session.Key}
+	if grant := session.ControlGrant; grant != nil {
+		actor.grantID = grant.ID
+		if grant.ExpiresAt != nil {
+			actor.grantExpires = *grant.ExpiresAt
 		}
 	}
 	return actor
+}
+
+// keepControlAcrossLogin carries a live session to a repeated sign-in in the
+// same browser. The new cookie replaces the one the controlling tab was using,
+// so without this that tab loses its session within 15 seconds. Both logins
+// must be valid and name the same account and control profile; the tab that
+// signed in gains nothing by it.
+func (s *Server) keepControlAcrossLogin(r *http.Request, next accounts.Session) {
+	previous, ok := authenticatedSession(r)
+	if !ok || previous.session.Account.ID != next.Account.ID || previous.session.Interface != next.Interface ||
+		previous.session.ControlAccountID != next.ControlAccountID || !next.CanControl(time.Now()) {
+		return
+	}
+	if s.controller.MoveSession(sessionControllerIdentity(previous.session, ""), sessionControllerIdentity(next, "")) {
+		s.logger.Info("controller session kept across a new sign-in in the same browser")
+	}
 }
 
 func (s *Server) currentControllerEpoch(r *http.Request) bool {
@@ -227,11 +263,12 @@ func (s *Server) handleControllerHeartbeat(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	generation, err := strconv.ParseUint(r.Header.Get(controllerGenerationHeader), 10, 64)
-	if actor.sessionKey != "" && (err != nil || !s.currentControllerEpoch(r)) {
+	background := r.Header.Get(controllerBackgroundHeader) == "1"
+	if actor.sessionKey != "" && (err != nil || !s.currentControllerEpoch(r) || background && !s.keepsSessionWhileHidden(r)) {
 		writeJSON(w, http.StatusOK, s.controllerState(r))
 		return
 	}
-	snapshot, claimed := s.controller.heartbeatTransition(actor, generation)
+	snapshot, claimed := s.controller.heartbeatTransition(actor, generation, background)
 	if claimed {
 		s.recordAccessEvent(r.Context(), audit.Event{Kind: audit.ControlClaimed, Outcome: "success", Generation: snapshot.Generation, GrantID: actor.grantID})
 	}

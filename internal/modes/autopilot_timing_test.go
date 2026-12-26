@@ -98,17 +98,17 @@ func blockSecondHorizonDecision(manager *Manager, decider *fakeDecider) (<-chan 
 }
 
 // The model chooses the length, but the bounds always hold, the variation is
-// real, and the recent list stays short. A four-second accent is available
+// real, and the recent list stays short. A two-second stretch can be asked for
 // even at the default change preference.
 func TestModelHorizonIsBoundedVariedAndRemembered(t *testing.T) {
 	manager := newAutopilotManager(t, &fakeEngine{}, &fakeClock{now: time.Unix(0, 0)}, &fakeDecider{}, nil)
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	floor := time.Duration(manager.options.AutopilotSettings().AutoTimingFloorSeconds()) * time.Second
-	if floor != 4*time.Second {
-		t.Fatalf("default floor = %s, want 4s", floor)
+	if floor != 2*time.Second {
+		t.Fatalf("default floor = %s, want 2s", floor)
 	}
-	if got := manager.modelHorizonLocked(2 * time.Second); got != floor {
+	if got := manager.modelHorizonLocked(time.Second); got != floor {
 		t.Fatalf("short horizon = %s, want the %s floor", got, floor)
 	}
 	if got := manager.modelHorizonLocked(20 * time.Minute); got != 300*time.Second {
@@ -126,7 +126,7 @@ func TestModelHorizonIsBoundedVariedAndRemembered(t *testing.T) {
 		t.Fatalf("60s horizon took only %d values", len(seen))
 	}
 	for _, requested := range []time.Duration{2 * time.Second, 30 * time.Second, 45 * time.Second, 60 * time.Second, 90 * time.Second, 120 * time.Second, 20 * time.Minute} {
-		manager.rememberCheckLocked(requested)
+		manager.rememberCheckLocked(segmentChoice{nextCheck: requested})
 	}
 	if !slices.Equal(manager.history.recentChecks, []int{30, 45, 60, 90, 120, 300}) {
 		t.Fatalf("recent checks = %v", manager.history.recentChecks)

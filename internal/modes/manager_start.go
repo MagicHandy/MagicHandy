@@ -17,15 +17,17 @@ func (m *Manager) resetForModeStartLocked(mode string) {
 	m.chat.keepalive = false
 	m.chat.pending = false
 	m.motion.swayPoints = nil
+	m.motion.comeback = nil
 	m.history.previousSpeed = 0
 	m.history.speedChangedAt = time.Time{}
 	m.history.recentSpeeds = nil
-	m.history.recentChecks = nil
+	m.history.recentChecks, m.history.recentReturns = nil, nil
 	m.history.earlierPhrases = nil
 	m.history.currentPhraseHeard = false
 	m.history.currentPhrase = Segment{}
 	m.history.currentPerceptual = nil
 	m.history.phraseChangedAt = time.Time{}
+	m.history.scoreChangedAt = time.Time{}
 	m.history.decisionsAtCurrentPhrase = 0
 	m.history.consecutiveHolds = 0
 	// A new run is a new arc: the bar measures this session, not the last one.

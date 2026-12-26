@@ -57,8 +57,14 @@ const (
 	// AutopilotDefaultMotionMaxSeconds is the upper natural motion bound.
 	AutopilotDefaultMotionMaxSeconds = 60
 	// AutopilotAutoTimingMinSeconds bounds Advanced motion decisions only.
-	// A late plan extends a stretch. It never queues missed decisions.
-	AutopilotAutoTimingMinSeconds = 4
+	// A late plan extends a stretch. It never queues missed decisions, so the
+	// model's own answer time is the real floor below a few seconds.
+	AutopilotAutoTimingMinSeconds = 2
+	// AutopilotReturnMinSeconds and AutopilotReturnMaxSeconds bound a brief
+	// change that returns by itself, without a second decision.
+	AutopilotReturnMinSeconds = 2
+	// AutopilotReturnMaxSeconds is the longest such change.
+	AutopilotReturnMaxSeconds = 15
 	// AutopilotAutoTimingMaxSeconds is the longest horizon a hosted planner may
 	// choose under auto timing: the longest custom motion window.
 	AutopilotAutoTimingMaxSeconds = AutopilotMaximumMotionSeconds

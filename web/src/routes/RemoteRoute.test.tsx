@@ -145,6 +145,13 @@ describe("phone remote", () => {
     expect(screen.queryByText(/Video and chat return when the desktop tab is in front/)).not.toBeInTheDocument();
   });
 
+  it("says when a hidden desktop keeps the session itself", () => {
+    render(<RemoteRoute />);
+    publish(desktop({ background: true, session: { alive: true, desktop_held: true, running: true } }));
+    expect(screen.getByText("The desktop keeps the session going in the background. You can lock this phone.")).toBeInTheDocument();
+    expect(screen.queryByText(/This phone keeps the session going/)).not.toBeInTheDocument();
+  });
+
   it.each([false, true])("does not promise Stop on expiry for an unprotected local session (connected: %s)", (connected) => {
     render(<RemoteRoute />);
     publish(desktop({ connected, background: connected, session: { alive: true, stop_on_expiry: false } }));

@@ -45,6 +45,9 @@ func (m *Manager) tickAutopilot(ctx context.Context) {
 	m.thawDeadline()
 
 	if !snapshot.Running {
+		if m.endsWithLostVibrator(ModeAutopilot, snapshot.Fault) {
+			return
+		}
 		m.mu.Lock()
 		stopped := m.user.stopped
 		retryAt := m.motion.nextRetry
@@ -67,10 +70,14 @@ func (m *Manager) tickAutopilot(ctx context.Context) {
 	generation := m.loop.generation
 	waitingID := m.speech.waitingID
 	fallbackAt := m.speech.fallbackAt
+	brief := m.motion.comeback != nil
 	m.mu.Unlock()
 
 	switch work {
 	case waitForRetry:
+		return
+	case returnFromBriefChange:
+		m.applyComeback(ctx, engine, generation)
 		return
 	case applyPlannedMotion:
 		m.applyPendingAutopilotChoice(ctx, engine, generation)
@@ -84,6 +91,10 @@ func (m *Manager) tickAutopilot(ctx context.Context) {
 	// work but before speech, and it never moves the segment deadline.
 	if point, ok := m.dueSway(now, generation); ok {
 		m.applyDueSway(ctx, engine, generation, point)
+		return
+	}
+	if brief {
+		// Composing a check-in takes seconds and would hold up the return.
 		return
 	}
 
@@ -175,6 +186,7 @@ func (m *Manager) applyAutopilotChoice(
 		m.observeChoice(ModeAutopilot, choice)
 		return
 	}
+	choice.comeback = m.comebackFor(engine, choice)
 	state, err := engine.ApplyTarget(ctx, m.choiceTarget(ModeAutopilot, choice), reason)
 	if err != nil {
 		m.backoffAutopilotChoice(ctx, generation, "segment_failed", err)
@@ -245,7 +257,7 @@ func (m *Manager) armAutopilotChoice(mode string, choice *segmentChoice, generat
 	var duration time.Duration
 	if choice.nextCheck > 0 {
 		duration = m.modelHorizonLocked(choice.nextCheck)
-		m.rememberCheckLocked(choice.nextCheck)
+		m.rememberCheckLocked(*choice)
 	} else {
 		duration = m.sampleMotionDelayLocked(choice.timing)
 		if choice.segment.Dynamic != nil && choice.segment.Dynamic.SegmentSeconds > 0 {
@@ -266,6 +278,7 @@ func (m *Manager) armAutopilotChoice(mode string, choice *segmentChoice, generat
 	if m.options.MaxSegmentDuration > 0 && duration > m.options.MaxSegmentDuration {
 		duration = m.options.MaxSegmentDuration
 	}
+	duration = m.armComebackLocked(now, choice, duration)
 	choice.segment.DurationMillis = duration.Milliseconds()
 	m.motion.segment = choice.segment
 	m.motion.pattern = choice.pattern
@@ -316,14 +329,14 @@ type phraseMark struct {
 	heard bool
 }
 
-// rememberEarlierPhraseLocked keeps the continuous score that is being
-// replaced, so a person can ask for it again. A score that returns replaces
+// rememberEarlierPhraseLocked keeps the continuous score that next is
+// replacing, so a person can ask for it again. A score that returns replaces
 // its older entry. Callers hold m.mu.
-func (m *Manager) rememberEarlierPhraseLocked(now time.Time) {
+func (m *Manager) rememberEarlierPhraseLocked(now time.Time, next *motion.FlowSpec) {
 	flow, heard := m.history.currentPhrase.Flow, m.history.currentPhraseHeard
 	m.history.currentPhraseHeard = false
 	// A score replaced at the moment it began never played.
-	if flow == nil || m.history.phraseChangedAt.IsZero() || !now.After(m.history.phraseChangedAt) {
+	if flow == nil || m.history.scoreChangedAt.IsZero() || !now.After(m.history.scoreChangedAt) {
 		return
 	}
 	marks := m.history.earlierPhrases[:0:0]
@@ -334,24 +347,31 @@ func (m *Manager) rememberEarlierPhraseLocked(now time.Time) {
 		}
 		marks = append(marks, mark)
 	}
-	marks = append(marks, phraseMark{flow: motion.CloneFlowSpec(flow), since: m.history.phraseChangedAt, until: now, heard: heard})
-	m.history.earlierPhrases = keepEarlierPhrases(marks)
+	marks = append(marks, phraseMark{flow: motion.CloneFlowSpec(flow), since: m.history.scoreChangedAt, until: now, heard: heard})
+	m.history.earlierPhrases = keepEarlierPhrases(marks, next)
 }
 
 // keepEarlierPhrases keeps the three latest scores and up to three older ones
 // that played while the person spoke, oldest first. Planning can change the
 // character every stretch, and a person refers back to what they were feeling
-// when they spoke.
-func keepEarlierPhrases(marks []phraseMark) []phraseMark {
+// when they spoke. Versions of one phrase eased for pace share a single place
+// among the latest, so asking for more speed cannot push out other ideas. The
+// eased versions stay recallable beside the older ones.
+func keepEarlierPhrases(marks []phraseMark, playing *motion.FlowSpec) []phraseMark {
 	const latest, heard = 3, 3
 	keep := make([]bool, len(marks))
-	kept := 0
+	phrases, kept := 0, 0
+	newer := playing
 	for i := len(marks) - 1; i >= 0; i-- {
-		if len(marks)-i <= latest || (marks[i].heard && kept < heard) {
+		eased := easedFlowPhrase(marks[i].flow, newer)
+		newer = marks[i].flow
+		switch {
+		case !eased && phrases < latest:
 			keep[i] = true
-			if len(marks)-i > latest {
-				kept++
-			}
+			phrases++
+		case (marks[i].heard || eased) && kept < heard:
+			keep[i] = true
+			kept++
 		}
 	}
 	out := make([]phraseMark, 0, latest+heard)
@@ -477,14 +497,26 @@ func (m *Manager) observeAutopilotPhraseLocked(now time.Time, choice segmentChoi
 	if !m.history.currentPhrase.hasContent() || !sameFeltMotionPhrase(
 		m.history.currentPhrase, choice.segment, m.history.currentPerceptual, choice.appliedPerceptual,
 	) {
-		m.rememberEarlierPhraseLocked(now)
-		m.history.currentPhrase = clonePhraseSegment(choice.segment)
-		m.history.currentPerceptual = clonePerceptualSummaryPointer(choice.appliedPerceptual)
-		m.history.phraseChangedAt = now
-		m.history.decisionsAtCurrentPhrase = 0
-		return
+		if !m.replacePhraseLocked(now, choice.segment, choice.appliedPerceptual) {
+			return
+		}
 	}
 	m.history.decisionsAtCurrentPhrase++
+}
+
+// replacePhraseLocked installs a different score and reports whether it
+// continues the same phrase at another pace. Callers hold m.mu.
+func (m *Manager) replacePhraseLocked(now time.Time, segment Segment, perceptual *motion.PerceptualSummary) bool {
+	continued := easedFlowPhrase(m.history.currentPhrase.Flow, segment.Flow)
+	m.rememberEarlierPhraseLocked(now, segment.Flow)
+	m.history.currentPhrase = clonePhraseSegment(segment)
+	m.history.currentPerceptual = clonePerceptualSummaryPointer(perceptual)
+	m.history.scoreChangedAt = now
+	if !continued {
+		m.history.phraseChangedAt = now
+		m.history.decisionsAtCurrentPhrase = 0
+	}
+	return continued
 }
 
 // observeInteractivePhraseLocked adopts user-authored shape without counting
@@ -501,11 +533,7 @@ func (m *Manager) observeInteractivePhraseLocked(
 	if !m.history.currentPhrase.hasContent() || !sameFeltMotionPhrase(
 		m.history.currentPhrase, segment, m.history.currentPerceptual, perceptual,
 	) {
-		m.rememberEarlierPhraseLocked(now)
-		m.history.currentPhrase = clonePhraseSegment(segment)
-		m.history.currentPerceptual = clonePerceptualSummaryPointer(perceptual)
-		m.history.phraseChangedAt = now
-		m.history.decisionsAtCurrentPhrase = 0
+		m.replacePhraseLocked(now, segment, perceptual)
 	}
 }
 
@@ -765,11 +793,17 @@ func (m *Manager) modelHorizonLocked(requested time.Duration) time.Duration {
 // rememberCheckLocked keeps the planner's latest horizons, as it asked for
 // them within the bounds, so the next turn can see whether it has settled on
 // one length. Callers hold m.mu.
-func (m *Manager) rememberCheckLocked(requested time.Duration) {
-	seconds := min(max(int(requested/time.Second), m.options.AutopilotSettings().AutoTimingFloorSeconds()), config.AutopilotAutoTimingMaxSeconds)
+func (m *Manager) rememberCheckLocked(choice segmentChoice) {
+	seconds := min(max(int(choice.nextCheck/time.Second), m.options.AutopilotSettings().AutoTimingFloorSeconds()), config.AutopilotAutoTimingMaxSeconds)
+	brief := 0
+	if choice.comeback != nil {
+		brief = int(choice.returnAfter / time.Second)
+	}
 	m.history.recentChecks = append(m.history.recentChecks, seconds)
+	m.history.recentReturns = append(m.history.recentReturns, brief)
 	if len(m.history.recentChecks) > recentCheckLimit {
 		m.history.recentChecks = m.history.recentChecks[len(m.history.recentChecks)-recentCheckLimit:]
+		m.history.recentReturns = m.history.recentReturns[len(m.history.recentReturns)-recentCheckLimit:]
 	}
 }
 

@@ -1181,13 +1181,13 @@ func TestRecentPlanningScoresKeepsTheNewestThreeWithinThreeMinutes(t *testing.T)
 		{Flow: &spec, StartedSecondsAgo: 12}, {Flow: &spec, StartedSecondsAgo: 30}, {Flow: &spec, StartedSecondsAgo: 70},
 		{Flow: &spec, StartedSecondsAgo: 90},
 	}
-	if got := recentPlanningScores(scores); len(got) != 3 || got[2].StartedSecondsAgo != 70 {
+	if got := recentPlanningScores(scores, nil); len(got) != 3 || got[2].StartedSecondsAgo != 70 {
 		t.Fatalf("recent planning scores = %+v", got)
 	}
 	// A score kept for chat recall because the person spoke during it long ago
 	// is not a recent stretch.
 	old := []EarlierScore{{Flow: &spec, StartedSecondsAgo: 20}, {Flow: &spec, StartedSecondsAgo: 400}}
-	if got := recentPlanningScores(old); len(got) != 1 {
+	if got := recentPlanningScores(old, nil); len(got) != 1 {
 		t.Fatalf("recent planning scores = %+v", got)
 	}
 	// Auto timing can hold a score for five minutes. It is still something
@@ -1197,8 +1197,64 @@ func TestRecentPlanningScoresKeepsTheNewestThreeWithinThreeMinutes(t *testing.T)
 		{Flow: &spec, StartedSecondsAgo: 480, PlayedSeconds: 300},
 		{Flow: &spec, StartedSecondsAgo: 481, PlayedSeconds: 300},
 	}
-	if got := recentPlanningScores(long); len(got) != 2 || got[0].PlayedSeconds != 300 {
+	if got := recentPlanningScores(long, nil); len(got) != 2 || got[0].PlayedSeconds != 300 {
 		t.Fatalf("long recently finished scores = %+v", got)
+	}
+}
+
+// v1.4.0 answers "faster" near the speed limit by easing a slower direction.
+// The person still feels the same strokes, so that pace edit must not make a
+// long-running pattern look new or push other patterns out of the planner's
+// memory. The exact earlier version stays available to "go back".
+func TestEasingADirectionForPaceKeepsThePhraseAge(t *testing.T) {
+	flow := func(anchor, up, down int) *motion.FlowSpec {
+		spec := motion.DefaultFlowSpec()
+		spec.AnchorPercent = anchor
+		if up != 0 {
+			spec.DirectionalPace = &motion.DirectionalPace{UpRatePercent: up, DownRatePercent: down}
+		}
+		return &spec
+	}
+	manager := &Manager{}
+	start := time.Unix(1000, 0)
+	at := func(seconds int) time.Time { return start.Add(time.Duration(seconds) * time.Second) }
+	autonomous := func(seconds int, spec *motion.FlowSpec) {
+		manager.observeAutopilotPhraseLocked(at(seconds), segmentChoice{segment: Segment{Flow: spec, SpeedPercent: 40}})
+	}
+	chat := func(seconds int, spec *motion.FlowSpec) {
+		manager.history.currentPhraseHeard = true
+		manager.observeInteractivePhraseLocked(at(seconds), Segment{Flow: spec, SpeedPercent: 60}, nil)
+	}
+	autonomous(0, flow(0, 0, 0))
+	autonomous(20, flow(50, 0, 0))
+	autonomous(40, flow(100, 66, 100))
+	chat(60, flow(100, 82, 100))
+	chat(80, flow(100, 95, 100))
+	chat(100, flow(100, 0, 0))
+	if !manager.history.phraseChangedAt.Equal(at(40)) {
+		t.Fatalf("three requests for more speed reset the phrase age to %v", manager.history.phraseChangedAt.Sub(start))
+	}
+	recall := manager.earlierScoresLocked(at(110))
+	if len(recall) == 0 || recall[0].Flow.DirectionalPace == nil || recall[0].Flow.DirectionalPace.UpRatePercent != 95 || recall[0].PlayedSeconds != 20 {
+		t.Fatalf("the exact earlier version is not recallable: %+v", recall)
+	}
+	var anchors []int
+	for _, score := range recentPlanningScores(recall, manager.history.currentPhrase.Flow) {
+		anchors = append(anchors, score.Flow.AnchorPercent)
+	}
+	if !slices.Equal(anchors, []int{50, 0}) {
+		t.Fatalf("planner's recent ideas %v, want the two other patterns", anchors)
+	}
+	// A new, reversed or stronger accent changes how the strokes feel.
+	for i, spec := range []*motion.FlowSpec{flow(100, 80, 100), flow(100, 100, 80), flow(100, 100, 60), flow(0, 100, 80)} {
+		seconds := 120 + 20*i
+		autonomous(seconds, spec)
+		if !manager.history.phraseChangedAt.Equal(at(seconds)) || manager.history.decisionsAtCurrentPhrase != 0 {
+			t.Fatalf("texture change %d kept the previous phrase age", i)
+		}
+	}
+	if got := len(manager.earlierScoresLocked(at(300))); got > 6 {
+		t.Fatalf("recall memory grew to %d scores", got)
 	}
 }
 

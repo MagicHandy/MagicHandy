@@ -3,7 +3,7 @@
 // snapshot, migrating the legacy output an older backend reports. Additional
 // Handys keep their instance IDs: nothing here drops one the backend reports.
 import type { DeviceId, DeviceKind, DeviceOutput, HandyInstanceId } from "./coyote-types";
-import type { PublicSettings } from "./types";
+import type { EngineSnapshot, PublicSettings } from "./types";
 
 /** A native tempo session has a VacuGlide and no position-capable stroker. */
 export function tempoLeads(settings: PublicSettings | undefined): boolean {
@@ -82,4 +82,10 @@ export function playbackDevices(device: DeviceSnapshot | undefined): DeviceId[] 
 /** The saved devices, whether or not they play. */
 export function configuredDevices(device: DeviceSnapshot | undefined): DeviceId[] {
   return runClockOrder(device?.configured_devices ?? fromLegacyOutput(device?.output));
+}
+
+/** Whether the live run drives a playback device now. A device it lost, lets
+ * rest, waits for or was told to leave is not moving with the others. */
+export function drivenByRun(id: string, run: EngineSnapshot["linked_session"], waiting?: readonly string[]): boolean {
+  return ![run?.retired_devices, run?.idle_devices, run?.away_devices, run?.left_devices, waiting].some((devices) => devices?.includes(id));
 }

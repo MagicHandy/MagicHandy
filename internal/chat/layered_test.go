@@ -254,3 +254,31 @@ func TestLayeredContractExamplesParse(t *testing.T) {
 		t.Fatalf("found only %d contract examples", examples)
 	}
 }
+
+// The contract promises variation around the speed. Honor that for a value the
+// model chooses now, and leave an older score's own variation alone.
+func TestChosenPaceVariationBreathesAroundTheSpeed(t *testing.T) {
+	limits := config.DefaultSettings().Motion
+	older := DefaultLayeredScore(30)
+	older.PaceVariationPercent, older.PaceCentered = 12, false
+	parse := func(raw string) motion.FlowSpec {
+		t.Helper()
+		_, next, _, err := ParseLayeredReply(raw, older, limits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
+	if next := parse(`{"edits":{"controls":{"anchor_percent":100}},"reply":"Tip."}`); next.PaceCentered || next.PaceVariationPercent != 12 {
+		t.Fatal("an unrelated edit changed an older score's rhythm")
+	}
+	if next := parse(`{"edits":{"controls":{"pace_variation_percent":12}},"reply":"Same."}`); next.PaceCentered {
+		t.Fatal("restating the value changed an older score's rhythm")
+	}
+	if next := parse(`{"edits":{"controls":{"pace_variation_percent":18}},"reply":"Looser."}`); !next.PaceCentered || next.PaceVariationPercent != 18 {
+		t.Fatalf("a chosen variation still only slows: %+v", next)
+	}
+	if fresh := DefaultLayeredScore(30); !fresh.PaceCentered || fresh.PaceVariationPercent < 10 {
+		t.Fatalf("a new score starts like a metronome: %+v", fresh)
+	}
+}

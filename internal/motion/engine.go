@@ -232,20 +232,23 @@ func NewEngine(options EngineOptions) (*Engine, error) {
 		}
 	}
 	if provider, ok := options.Transport.(transport.MotionSamplingCapabilitiesProvider); ok {
-		capabilities := provider.MotionSamplingCapabilities()
-		engine.preferSparseGeneratedMotion = capabilities.PreferSparseGeneratedMotion
-		if capabilities.PreferredPointInterval > 0 {
-			engine.preferredPointIntervalMillis = int64((capabilities.PreferredPointInterval + time.Millisecond - 1) / time.Millisecond)
-		}
-		if capabilities.PositionResolutionPercent > 0 && capabilities.PositionResolutionPercent <= 100 {
-			engine.positionResolutionPercent = capabilities.PositionResolutionPercent
-			engine.resolutionAfterStrokeWindow = capabilities.ResolutionAfterStrokeWindow
-		}
-		if capabilities.MaximumPointsPerAppend >= 2 && capabilities.MaximumPointsPerAppend < engine.maximumChunkPoints {
-			engine.maximumChunkPoints = capabilities.MaximumPointsPerAppend
-		}
+		engine.applySamplingCapabilities(provider.MotionSamplingCapabilities())
 	}
 	return engine, nil
+}
+
+func (e *Engine) applySamplingCapabilities(capabilities transport.MotionSamplingCapabilities) {
+	e.preferSparseGeneratedMotion = capabilities.PreferSparseGeneratedMotion
+	if capabilities.PreferredPointInterval > 0 {
+		e.preferredPointIntervalMillis = int64((capabilities.PreferredPointInterval + time.Millisecond - 1) / time.Millisecond)
+	}
+	if capabilities.PositionResolutionPercent > 0 && capabilities.PositionResolutionPercent <= 100 {
+		e.positionResolutionPercent = capabilities.PositionResolutionPercent
+		e.resolutionAfterStrokeWindow = capabilities.ResolutionAfterStrokeWindow
+	}
+	if capabilities.MaximumPointsPerAppend >= 2 && capabilities.MaximumPointsPerAppend < e.maximumChunkPoints {
+		e.maximumChunkPoints = capabilities.MaximumPointsPerAppend
+	}
 }
 
 // Start begins continuous motion against the configured transport.
@@ -607,6 +610,9 @@ func (e *Engine) beginResume(loopCtx context.Context, reason string, cancel cont
 	if !e.paused {
 		return 0, 0, errors.New("motion is not paused")
 	}
+	if err := validateTargetOutput(e.pausedTarget, e.transport); err != nil {
+		return 0, 0, err
+	}
 
 	e.runEpoch++
 	e.runCtx = loopCtx
@@ -764,7 +770,7 @@ func (e *Engine) begin(ctx context.Context, loopCtx context.Context, target Moti
 			return 0, err
 		}
 	}
-	if err := validateTargetTempo(target, takesTempo(e.transport)); err != nil {
+	if err := validateTargetOutput(target, e.transport); err != nil {
 		return 0, err
 	}
 	e.runEpoch++
@@ -1310,10 +1316,13 @@ func waitForLoop(done <-chan struct{}) {
 	}
 }
 
+// A linked run reports the devices that still play, so "away" reaches the
+// engine only when the absent vibrator is all it has. Nothing goes on without
+// it, and waiting would let it start again by itself (ADR 0081).
 func playbackStateNeedsRecovery(state string) bool {
 	state = strings.ToLower(strings.TrimSpace(state))
 	switch state {
-	case "not_initialized", "stopped", "paused", "starved", "starving", "rejected", "stale", "hsp_paused_on_starving", "hsp_starving", "hsp_state_paused", "hsp_state_starving":
+	case transport.PlaybackStateAway, "not_initialized", "stopped", "paused", "starved", "starving", "rejected", "stale", "hsp_paused_on_starving", "hsp_starving", "hsp_state_paused", "hsp_state_starving":
 		return true
 	default:
 		return false

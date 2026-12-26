@@ -51,6 +51,9 @@ heartbeat while hidden; local unprotected unattended use remains distinct.
 phone remote, while its page is in front, renew that hidden tab's lease, and
 [ADR 0056](0056-hidden-desktop-acts-for-its-phone.md) lets the hidden tab act
 for that phone with the tickets the phone's renewals issue.
+[ADR 0080](0080-own-network-pages-keep-their-session.md) lets an
+administrator's page on this computer or its private network renew its own
+lease while hidden.
 
 ### Command ordering and reconciliation
 

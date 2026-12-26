@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,17 +40,24 @@ type LinkedParticipant struct {
 // FanOut is one linked playback session. The first participant is the run
 // clock: companions start on its playback origin. Sampling honors all owners
 // and each telemetry-capable slider prepares independently. A fault latches, so
-// reconnecting cannot silently rejoin an existing run.
+// reconnecting cannot silently rejoin an existing run. One exception is bounded:
+// under continueHealthy a companion that reports PlaybackStateAway keeps
+// receiving the run's frames and may resume by itself (ADR 0081).
 type FanOut struct {
-	vibrationOnly      bool
-	tempoOnly          bool
-	participants       []LinkedParticipant
-	mu                 sync.Mutex
-	playing            bool
-	playbackStartedAt  time.Time
-	fault              error
-	continueHealthy    bool
-	retired            []bool
+	vibrationOnly     bool
+	tempoOnly         bool
+	participants      []LinkedParticipant
+	mu                sync.Mutex
+	playing           bool
+	starting          bool
+	playbackStartedAt time.Time
+	fault             error
+	continueHealthy   bool
+	retired           []bool
+	// left marks participants a person took out of the run; they are also
+	// retired. away marks companions that may still return to it.
+	left               []bool
+	away               []bool
 	warnings           string
 	faultStopped       bool
 	faultParticipant   string
@@ -78,13 +86,15 @@ func NewFanOutWithPolicy(primary, companion Transport, continueHealthy bool) Tra
 
 // NewLinkedSession links participants in run-clock order. With
 // continueHealthy, an established run retires a failed participant while any
-// other stays healthy; startup still requires every participant, and a
-// retired participant cannot hot-join.
+// other stays healthy, and a companion that cannot start is left out. The run
+// clock must always start, and a retired participant cannot hot-join.
 func NewLinkedSession(participants []LinkedParticipant, continueHealthy bool) Transport {
 	fanOut := &FanOut{
 		participants:    append([]LinkedParticipant(nil), participants...),
 		continueHealthy: continueHealthy,
 		retired:         make([]bool, len(participants)),
+		left:            make([]bool, len(participants)),
+		away:            make([]bool, len(participants)),
 	}
 	if len(participants) > 0 {
 		if startup, ok := participants[0].Transport.(MotionStartupStateProvider); ok {
@@ -126,6 +136,12 @@ func (f *FanOut) Stop(ctx context.Context, command StopCommand) (CommandResult, 
 	f.vibrationOnly = false
 	f.tempoOnly = false
 	f.playbackStartedAt = time.Time{}
+	for index, away := range f.away {
+		if away {
+			// Stop and Pause end the wait: the companion joins the next run.
+			f.away[index], f.retired[index] = false, true
+		}
+	}
 	f.mu.Unlock()
 	results := make([]CommandResult, len(f.participants))
 	errs := make([]error, len(f.participants))
@@ -221,15 +237,27 @@ func (f *FanOut) idleInRunLocked(index int) bool {
 }
 
 // TakesTempo reports whether any active participant plays tempo.
-func (f *FanOut) TakesTempo() bool {
+func (f *FanOut) TakesTempo() bool { return f.takesScalar(scalarTempo) }
+
+// TakesVibration reports whether any active participant plays vibration.
+func (f *FanOut) TakesVibration() bool { return f.takesScalar(scalarVibration) }
+
+func (f *FanOut) takesScalar(only scalarSelection) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for index := range f.participants {
-		if !f.retired[index] && f.playsScalar(index, scalarTempo) {
+		if !f.retired[index] && f.playsScalar(index, only) {
 			return true
 		}
 	}
 	return false
+}
+
+// departed reports a participant that no longer takes part in the run.
+func (f *FanOut) departed(index int) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.retired[index]
 }
 
 // Independent device I/O shares the same frame and runs concurrently, so each
@@ -238,7 +266,7 @@ func (f *FanOut) TakesTempo() bool {
 func (f *FanOut) dispatchSelected(ctx context.Context, only scalarSelection, kind CommandKind, send func(Transport) (CommandResult, error)) (CommandResult, error) {
 	started := time.Now()
 	f.mu.Lock()
-	fault, retired := f.fault, f.inactiveSnapshotLocked()
+	fault, retired := f.fault, f.recipientsLocked(only)
 	f.mu.Unlock()
 	if fault != nil {
 		return CommandResult{}, fault
@@ -262,7 +290,9 @@ func (f *FanOut) dispatchSelected(ctx context.Context, only scalarSelection, kin
 	allConfirmed := true
 	delivered := 0
 	for index, p := range f.participants {
-		if retired[index] {
+		if retired[index] || f.departed(index) {
+			// Taken out while this command was on its way, its own Stop may have
+			// interrupted it. The run no longer depends on that answer.
 			continue
 		}
 		if err := errs[index]; err != nil {
@@ -274,7 +304,7 @@ func (f *FanOut) dispatchSelected(ctx context.Context, only scalarSelection, kin
 			if only != scalarAll && ctx.Err() != nil {
 				return results[index], ctx.Err()
 			}
-			if f.retire(ctx, index, err) {
+			if f.goesOnWithout(ctx, index, err) {
 				continue
 			}
 			return results[index], f.failedCommand(ctx, p.Label, err)
@@ -326,8 +356,14 @@ func (f *FanOut) Play(ctx context.Context, command PlayCommand) (CommandResult, 
 	f.mu.Lock()
 	f.vibrationOnly = command.VibrationOnly
 	f.tempoOnly = command.TempoOnly
+	f.starting = true
 	fault, retired := f.fault, f.inactiveSnapshotLocked()
 	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.starting = false
+		f.mu.Unlock()
+	}()
 	if fault != nil {
 		return CommandResult{}, fault
 	}
@@ -369,7 +405,7 @@ func (f *FanOut) Play(ctx context.Context, command PlayCommand) (CommandResult, 
 	}
 	wait.Wait()
 	for index, err := range errs {
-		if err != nil && !f.retire(ctx, index, err) {
+		if err != nil && !f.leaveOut(ctx, index, err) {
 			return result, f.failedCommand(ctx, f.participants[index].Label, err)
 		}
 	}
@@ -394,16 +430,35 @@ func playCompanion(ctx context.Context, companion Transport, command PlayCommand
 	return result, err
 }
 
+// goesOnWithout decides whether the session continues after one participant's
+// command failed: it may still return, or it is retired or left out.
+func (f *FanOut) goesOnWithout(ctx context.Context, index int, cause error) bool {
+	return f.waitsFor(index, f.participants[index].Transport.Diagnostics().PlaybackState) ||
+		f.retire(ctx, index, cause) || f.leaveOut(ctx, index, cause)
+}
+
 // retire only applies to an established run with the explicit continue
 // policy, and only while another participant stays healthy.
 func (f *FanOut) retire(ctx context.Context, index int, cause error) bool {
+	return f.retireWhen(ctx, index, cause, false)
+}
+
+// leaveOut retires a companion that fails while the run starts or resumes,
+// under the same policy: a companion lost while paused must not keep the rest
+// from resuming. The run clock has to start.
+func (f *FanOut) leaveOut(ctx context.Context, index int, cause error) bool {
+	return f.retireWhen(ctx, index, cause, true)
+}
+
+func (f *FanOut) retireWhen(ctx context.Context, index int, cause error, starting bool) bool {
 	f.mu.Lock()
-	if !f.playing || !f.continueHealthy || f.healthyOthersLocked(index) == 0 {
+	allowed := f.playing || starting && index != f.clockLocked()
+	if !allowed || !f.continueHealthy || f.healthyOthersLocked(index) == 0 {
 		f.mu.Unlock()
 		return false
 	}
 	already := f.retired[index]
-	f.retired[index] = true
+	f.retired[index], f.away[index] = true, false
 	label := f.participants[index].Label
 	f.warnings = label + " failed; continuing on the other devices. Reconnect and start again to rejoin."
 	f.mu.Unlock()
@@ -425,7 +480,7 @@ func (f *FanOut) retire(ctx context.Context, index int, cause error) bool {
 func (f *FanOut) healthyOthersLocked(index int) int {
 	count := 0
 	for other, retired := range f.retired {
-		if other != index && !retired && !f.idleInRunLocked(other) {
+		if other != index && !retired && !f.away[other] && !f.idleInRunLocked(other) {
 			count++
 		}
 	}
@@ -481,7 +536,7 @@ func (f *FanOut) Diagnostics() TransportDiagnostics {
 	}
 	if fault == nil && playing && !stopping {
 		for index, state := range states {
-			if retired[index] {
+			if retired[index] || f.waitsFor(index, state.PlaybackState) {
 				continue
 			}
 			if !state.Connected || linkedParticipantPlaybackUnhealthy(f.participants[index].Transport, state.PlaybackState) {
@@ -512,7 +567,7 @@ func (f *FanOut) diagnosticSummaryLocked(states []TransportDiagnostics, latency 
 	reported := -1
 	connected := true
 	for index, state := range states {
-		if f.retired[index] || f.idleInRunLocked(index) {
+		if f.retired[index] || f.away[index] || f.idleInRunLocked(index) {
 			continue
 		}
 		if reported < 0 {
@@ -548,6 +603,8 @@ func (f *FanOut) diagnosticSummaryLocked(states []TransportDiagnostics, latency 
 			result.PlaybackState = "stale"
 			result.LastError = f.faultParticipant + " failed; linked session stopped. Start a new session."
 		}
+	} else if index := slices.Index(f.away, true); index >= 0 {
+		result.LastError = f.participants[index].Label + " disconnected; continuing on the other devices. It resumes by itself if it returns within a minute."
 	} else if f.warnings != "" {
 		result.LastError = f.warnings
 	}
@@ -632,6 +689,17 @@ func timingOf(owner Transport) MotionTimingCapabilities {
 		return provider.MotionTimingCapabilities()
 	}
 	return MotionTimingCapabilities{}
+}
+
+// recipientsLocked marks who does not take a frame. An absent companion takes
+// the run's frames, so it can resume in step, but nobody would feel an edit
+// meant for one scalar channel alone.
+func (f *FanOut) recipientsLocked(only scalarSelection) []bool {
+	skip := f.inactiveSnapshotLocked()
+	for index, away := range f.away {
+		skip[index] = skip[index] || away && only != scalarAll
+	}
+	return skip
 }
 
 // Only dispatch/health snapshots exclude idle outputs; retired remains a fault

@@ -15,6 +15,12 @@ model-timing rule and the planning lead in
 [autopilot-cadence.md](../autopilot-cadence.md) for external planning routes
 only. Local planning is unchanged.
 
+## Amendment, 2026-12-26
+
+A planner may ask for stretches from two seconds, and a change can return by
+itself after 2 to 15 seconds without a second decision. See
+[ADR 0082](0082-brief-changes-that-return.md).
+
 ## Context
 
 Autopilot decides when to reconsider motion with a backend clock. Motion change

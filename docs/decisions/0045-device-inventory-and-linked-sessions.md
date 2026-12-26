@@ -18,6 +18,12 @@ survivors.
 manager with the device panel and Settings > Devices. The decisions below are
 unchanged; the UI paragraph describes the earlier manager.
 
+[ADR 0081](0081-live-runs-keep-their-devices.md) amends what a change does to a
+live run and makes `continue_healthy` (**Keep going on healthy devices**) the
+default failure policy: companions leave without stopping a run, additions wait
+for the next start, the failure policy applies at once, and a dropped vibrator
+may return within a minute under Keep going on healthy devices.
+
 ## Decision
 
 The saved inventory, live transport connections and playback participation are

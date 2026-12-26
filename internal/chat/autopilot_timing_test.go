@@ -28,7 +28,7 @@ func TestNextCheckSchemaIsRequiredOnlyWhereAdded(t *testing.T) {
 	timed := withNextCheckSchema(base, 0)
 	properties, required := schemaFields(t, timed)
 	field, _ := properties[nextCheckField].(map[string]any)
-	if field["type"] != "integer" || field["minimum"] != float64(4) || field["maximum"] != float64(300) ||
+	if field["type"] != "integer" || field["minimum"] != float64(2) || field["maximum"] != float64(300) ||
 		!slices.Contains(required, nextCheckField) {
 		t.Fatalf("timed schema field = %v required = %v", field, required)
 	}
@@ -95,7 +95,7 @@ func TestAutoTimingReachesThePatternPrompt(t *testing.T) {
 	capabilities := FullCapabilities()
 	capabilities.AutoTiming = true
 	system := composeAutopilotSystem(PromptSet{}, nil, defaultPatternChoices(), capabilities, nil, nil, AutopilotKindMotion)
-	if !strings.Contains(system, `"next_check_seconds":<whole number 4-300>`) || strings.Contains(system, `"next":"soon"|"normal"|"later"`) ||
+	if !strings.Contains(system, `"next_check_seconds":<whole number 2-300>`) || strings.Contains(system, `"next":"soon"|"normal"|"later"`) ||
 		!strings.Contains(system, `"next_check_seconds":<seconds>`) {
 		t.Fatal("pattern contract did not swap the category for next_check_seconds")
 	}
@@ -103,7 +103,7 @@ func TestAutoTimingReachesThePatternPrompt(t *testing.T) {
 		CurrentPatternID: "stroke", CurrentSpeed: 30, SpeedMinPercent: 10, SpeedMaxPercent: 80, MotionMinSeconds: 10, MotionMaxSeconds: 35})
 	if !strings.Contains(message, `Timing is yours: also return "next_check_seconds"`) ||
 		!strings.Contains(message, "10-35 seconds. Treat that as a reference only") ||
-		!strings.Contains(message, "4-7 seconds") ||
+		!strings.Contains(message, "2-7 seconds") ||
 		!strings.Contains(message, "oldest to newest: 45, 40, 45") || strings.Contains(message, "Set next to soon") ||
 		strings.Contains(message, "never leaves them unheard") {
 		t.Fatalf("pattern message = %s", message)
@@ -152,14 +152,14 @@ func TestAdvancedTimingReferencesInsteadOfEnforcingTheScale(t *testing.T) {
 	for _, mode := range []MotionMode{MotionModeLayered, MotionModeCreativeV2, MotionModeDynamic, MotionModePattern} {
 		ctx := AutopilotContext{MotionMode: mode, Hosted: true, AutoTiming: true, MotionMinSeconds: 90, MotionMaxSeconds: 240, MotionChangeLevel: 1}
 		message := AutopilotMotionMessage(ctx)
-		for _, want := range []string{"4 to 300", "1/8", "90-240", "4-7 seconds", "hold"} {
+		for _, want := range []string{"2 to 300", "1/8", "90-240", "2-7 seconds", "hold"} {
 			if !strings.Contains(message, want) {
 				t.Errorf("mode %q missing %q", mode, want)
 			}
 		}
 		ctx.AutoTimingFloor = 45
 		message = AutopilotMotionMessage(ctx)
-		if strings.Contains(message, "4-7 seconds") || !strings.Contains(message, "45 to 300") {
+		if strings.Contains(message, "2-7 seconds") || !strings.Contains(message, "45 to 300") {
 			t.Errorf("%q ignored a higher custom floor", mode)
 		}
 	}
@@ -189,6 +189,52 @@ func TestRecentFittedPaceStaysWithAdvancedLayeredStrokers(t *testing.T) {
 		alter(&other)
 		if strings.Contains(AutopilotMotionMessage(other), label) {
 			t.Fatal("fitted travel leaked into another contract or lacked a comparison")
+		}
+	}
+}
+
+// A brief change ends by itself, so a two-second dip does not wait for a
+// second answer from a model that needs several seconds.
+func TestBriefChangeIsOfferedOnlyWhereAScoreCanComeBack(t *testing.T) {
+	score := FreshCreativeV2Score(30)
+	flow := DefaultLayeredScore(40)
+	for _, mode := range []MotionMode{MotionModeCreativeV2, MotionModeLayered} {
+		current, raw := &score, `{"edits":[{"evolve":true}],"next_check_seconds":14,"return_after_seconds":3,"reply":"A quick dip."}`
+		if mode == MotionModeLayered {
+			current, raw = &flow, `{"edits":{"composition":"manual","controls":{"speed_percent":{"op":"set","value":55}}},"next_check_seconds":14,"return_after_seconds":3,"reply":"A quick dip."}`
+		}
+		provider := &layeredTestProvider{raw: raw}
+		capabilities := Capabilities{Motion: true, MotionMode: mode, AdvancedMotion: mode == MotionModeLayered, AutoTiming: true}
+		service := AutopilotService{Provider: provider, Capabilities: capabilities, MotionContext: &MotionContext{Running: true, MotionMode: mode, Layered: current}}
+		context := AutopilotContext{AutoTiming: true, MotionMode: mode, Hosted: capabilities.AdvancedMotion, CurrentSpeed: 30, CurrentFlow: current,
+			SpeedMinPercent: 10, SpeedMaxPercent: 80, RecentCheckSeconds: []int{20, 12}, RecentReturnSeconds: []int{0, 4}}
+		message := AutopilotMotionMessage(context)
+		if !strings.Contains(message, `"return_after_seconds"`) || !strings.Contains(message, "a dip that climbs back") ||
+			!strings.Contains(message, "20, 12 (a change that returned after 4)") {
+			t.Fatalf("%s prompt does not offer a brief change: %s", mode, message)
+		}
+		response, err := service.Complete(t.Context(), AutopilotKindMotion, Request{Message: message})
+		if err != nil || response.ReturnAfterSeconds != 3 || response.NextCheckSeconds != 14 || response.Motion == nil {
+			t.Fatalf("%s response = %+v, %v", mode, response, err)
+		}
+		if properties, required := schemaFields(t, provider.request.JSONSchema); properties[returnField] == nil || !slices.Contains(required, returnField) {
+			t.Fatalf("%s schema lacks return_after_seconds", mode)
+		}
+
+		// Left out, the change simply stays.
+		provider.raw = strings.Replace(raw, `"return_after_seconds":3,`, "", 1)
+		if response, err := service.Complete(t.Context(), AutopilotKindMotion, Request{Message: message}); err != nil || response.ReturnAfterSeconds != 0 {
+			t.Fatalf("%s without a return = %+v, %v", mode, response, err)
+		}
+	}
+
+	for name, context := range map[string]AutopilotContext{
+		"pattern":        {AutoTiming: true, MotionMode: MotionModePattern},
+		"sampled timing": {MotionMode: MotionModeLayered, Hosted: true},
+		"vibration only": {AutoTiming: true, MotionMode: MotionModeLayered, Hosted: true, SoloVibrator: &VibrationContext{Ready: true}},
+	} {
+		if strings.Contains(AutopilotMotionMessage(context), returnField) {
+			t.Fatalf("%s offers a brief change", name)
 		}
 	}
 }
