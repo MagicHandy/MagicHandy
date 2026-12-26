@@ -1,5 +1,24 @@
 # Goal Scorecard
 
+## 2026-12-26 — Natural motion, brief changes and kept sessions
+
+Compared with v1.4.0, the Windows amd64 executable grew by 121,344 B
+(27,387,904 to 27,509,248 B with CGO disabled, trimpath and stripped symbols),
+or 40,913 B at gzip level 9 (10,601,787 to 10,642,700 B). Shipped JavaScript
+across all locales grew by 7,765 B (2,962,602 to 2,970,367 B), or 2,232 B gzipped
+per file. CSS and dependencies are unchanged.
+
+Five interleaved launches of each build on isolated simulator data gave median
+readiness of 525.4 ms before and 518.3 ms now, and median idle working sets of
+27,529,216 and 26,759,168 B. The first launch of each was an outlier near 79 MB.
+Readiness still exceeds target. Compiling a score takes 6.7 ms instead of 6.2.
+
+A page that keeps its session while hidden costs what it costs in front: one
+heartbeat and one state request every two seconds and one motion stream. Such a
+page used to go quiet. Brief changes make no extra model call. The two-second
+floor cannot raise the request rate above one decision per answer. See the
+[natural motion review](natural-motion-review-2026-12-26.md).
+
 ## 2026-12-19 — Advanced Autopilot timing and fitted pace
 
 Relative to v1.3.2 the stripped Windows amd64 binary grew by 9,728 B

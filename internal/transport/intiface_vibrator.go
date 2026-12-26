@@ -161,6 +161,10 @@ type IntifaceVibrator struct {
 	loweredLimit  bool
 	events        []VibratorEvent
 	eventsDropped uint64
+	// absent remembers a chosen device that left the session; returnedAt starts
+	// the rise after it rejoined its run.
+	absent     vibratorAbsence
+	returnedAt time.Time
 	// lastSent spaces nonzero levels by the device's advisory timing gap.
 	lastSent  time.Time
 	testUntil time.Time
@@ -391,6 +395,10 @@ func (v *IntifaceVibrator) Select(ctx context.Context, deviceIndex uint32) error
 		return err
 	}
 	v.mu.Lock()
+	if v.waitingLocked() {
+		// A person's choice ends the wait for the device that dropped out.
+		v.loseDeviceLocked()
+	}
 	playing := v.stream.playing
 	previous := v.selection
 	v.mu.Unlock()
@@ -427,6 +435,7 @@ func (v *IntifaceVibrator) Select(ctx context.Context, deviceIndex uint32) error
 	v.selection = selection
 	v.lastSent = time.Time{}
 	v.testUntil = time.Time{}
+	v.absent = vibratorAbsence{}
 	v.lostEpoch = 0
 	v.epoch++
 	v.control++
@@ -493,6 +502,7 @@ func (v *IntifaceVibrator) Release(ctx context.Context) error {
 	v.invalidateLocked("idle")
 	selection := v.selectionSnapshotLocked()
 	v.selection = vibratorSelection{}
+	v.absent = vibratorAbsence{}
 	v.lostEpoch = 0
 	v.epoch++
 	v.suspended = false
@@ -575,6 +585,9 @@ func (v *IntifaceVibrator) playbackStateLocked() string {
 	if v.stalled.Load() {
 		return "stale"
 	}
+	if v.waitingLocked() {
+		return PlaybackStateAway
+	}
 	if v.stream.playing && v.stream.state == companion.StateStarving && v.stream.coverage.Expired(v.clock()) {
 		return companion.StateStarved
 	}
@@ -600,6 +613,7 @@ func (v *IntifaceVibrator) invalidateLocked(state string) {
 	v.testUntil = time.Time{}
 	v.testDeadline.Store(0)
 	v.level = 0
+	v.absent.waitUntil, v.returnedAt = time.Time{}, time.Time{}
 	v.playingFlag.Store(false)
 	// The stalled run is over; a later test or run starts clean.
 	v.stalled.Store(false)
@@ -659,31 +673,21 @@ func (v *IntifaceVibrator) sessionReady(sessionCtx context.Context) {
 
 func (v *IntifaceVibrator) sessionFailedLocked(err error) func() {
 	v.mu.Lock()
-	if v.selection.selected {
+	if v.selection.selected || v.waitingLocked() {
 		v.lostEpoch = v.epoch
+	}
+	if v.waitingLocked() {
+		v.removedEpoch = v.epoch
 	}
 	v.invalidateLocked("stale")
 	v.selection = vibratorSelection{}
+	// Device indexes belong to one connection.
+	v.absent = vibratorAbsence{}
 	v.epoch++
 	v.stats.lastError = err.Error()
 	v.addEventLocked("session_failed", 0, nil)
 	v.diag.Connected = false
 	v.mu.Unlock()
-	return nil
-}
-
-func (v *IntifaceVibrator) deviceRemovedLocked(deviceIndex uint32) func() {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if !v.selection.selected || v.selection.deviceIndex != deviceIndex {
-		return nil
-	}
-	v.removedEpoch = v.epoch
-	v.lostEpoch = v.epoch
-	v.invalidateLocked("stale")
-	v.selection = vibratorSelection{}
-	v.epoch++
-	v.addEventLocked("device_removed", 0, nil)
 	return nil
 }
 
@@ -694,6 +698,8 @@ func (v *IntifaceVibrator) invalidateForEmergency() func() {
 	v.mu.Lock()
 	v.invalidateLocked("idle")
 	v.suspended = v.selection.selected
+	// A device that comes back after Stop stays paused until a person resumes.
+	v.absent.suspended = v.absent.known
 	v.glide = levelGlide{}
 	v.addEventLocked("emergency_stop", 0, nil)
 	epoch := v.epoch

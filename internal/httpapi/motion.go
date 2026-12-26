@@ -106,7 +106,7 @@ func (s *Server) motionObservation(shared bool) map[string]any {
 
 func (s *Server) motionStateValue() map[string]any {
 	state := map[string]any{"available": true}
-	if engine := s.currentMotionEngine(); engine != nil {
+	if engine, owner := s.currentMotionEngineWithOwner(); engine != nil {
 		snapshot := engine.Observation()
 		if snapshot.Running || snapshot.Paused || snapshot.Completing {
 			// Any live run is newer than the latest fault.
@@ -114,6 +114,9 @@ func (s *Server) motionStateValue() map[string]any {
 			live := map[string]any{
 				"available": true,
 				"engine":    snapshot,
+			}
+			if waiting := s.waitingDevices(owner, snapshot); len(waiting) > 0 {
+				live["waiting_devices"] = waiting
 			}
 			if fault := s.motionFaultValue(); fault != nil {
 				live["fault"] = fault
@@ -748,51 +751,6 @@ func (s *Server) applySettingsRuntimeTransition(ctx context.Context, previous co
 	return errors.Join(runtimeErr, s.refreshActiveMotion(ctx, next.EffectiveMotion()))
 }
 
-// applyDeviceSettingsTransition stops active motion, including any autonomous
-// mode, when what it drives or how it reaches the Handy changed, and applies
-// Coyote settings. It reports whether motion was stopped.
-func (s *Server) applyDeviceSettingsTransition(ctx context.Context, previous, next config.Settings) (bool, error) {
-	namedStopped, namedErr := s.applyHandyConnectionsTransition(ctx, previous, next)
-	dispatchOwnerChanged := previous.Device.HSPDispatchOwner != next.Device.HSPDispatchOwner
-	handyRemoved := previous.Device.HasDevice(config.DeviceOutputHandy) && !next.Device.HasDevice(config.DeviceOutputHandy)
-	ownerChanged := dispatchOwnerChanged || !slices.Equal(previous.Device.PlaybackSet(), next.Device.PlaybackSet()) || previous.Device.LinkedFailurePolicy != next.Device.LinkedFailurePolicy || handyRemoved
-	intifaceAddressChanged := previous.Device.IntifaceServerAddress != next.Device.IntifaceServerAddress
-	cloudConfigChanged := previous.Device.FirmwareAPIRequirement != next.Device.FirmwareAPIRequirement ||
-		previous.Device.APIApplicationIDSource != next.Device.APIApplicationIDSource ||
-		previous.Device.APIApplicationIDOverride != next.Device.APIApplicationIDOverride ||
-		previous.Device.HandyConnectionKey != next.Device.HandyConnectionKey
-	if !ownerChanged && !intifaceAddressChanged && !cloudConfigChanged {
-		return namedStopped, errors.Join(namedErr, s.applyCoyoteSettingsTransition(previous, next), s.applyVibratorSettingsTransition(ctx, previous, next),
-			s.applyAutoblowSettingsTransition(ctx, previous, next))
-	}
-	reason := "transport_config_changed"
-	if ownerChanged {
-		reason = "dispatch_owner_changed"
-	}
-	if s.modes != nil {
-		s.modes.Stop(reason)
-	}
-	stopErr := s.stopAndClearMotionEngine(ctx, reason)
-	// The Intiface session is shared by every device that reaches it. A new
-	// address ends it for all of them; the Handy leaving Intiface releases
-	// only its own lease. Changing playback alone keeps the session.
-	var removeErr error
-	switch {
-	case intifaceAddressChanged:
-		s.closeIntiface()
-	case dispatchOwnerChanged && previous.Device.HSPDispatchOwner == config.DispatchOwnerIntiface:
-		removeErr = s.releaseIntifaceLease(ctx, config.DeviceOutputHandy)
-	}
-	if dispatchOwnerChanged && previous.Device.HSPDispatchOwner == config.DispatchOwnerNativeBluetooth {
-		removeErr = s.nativeBluetooth.owner.Disconnect(ctx)
-	}
-	if handyRemoved {
-		removeErr = errors.Join(removeErr, s.removeHandyConnection(ctx, previous))
-	}
-	return true, errors.Join(namedErr, stopErr, removeErr, s.applyCoyoteSettingsTransition(previous, next), s.applyVibratorSettingsTransition(ctx, previous, next),
-		s.applyAutoblowSettingsTransition(ctx, previous, next))
-}
-
 func (s *Server) applyPlanningSettingsTransition(previous, next config.Settings) {
 	deviceOrModeChanged := previous.Motion != next.Motion || previous.Autopilot != next.Autopilot || !reflect.DeepEqual(previous.Device, next.Device)
 	if !deviceOrModeChanged && localRuntimeEditOnly(previous.LLM, next.LLM) {
@@ -1058,24 +1016,36 @@ func (s *Server) motionEngineForStart() (*motion.Engine, uint64, error) {
 		if reason := s.soloVibratorBlock(settings.Device); reason != "" && reason != "level_zero" {
 			return "", false, vibratorBlockError(reason)
 		}
-		return s.engineOwnerKey(settings.Device), settings.Device.Plays(config.DeviceOutputCoyote), nil
-	}, func() (*motion.Engine, error) {
-		owner, err := s.newSelectedMotionTransport()
-		if err != nil {
-			return nil, err
+		refreshIdle := settings.Device.Plays(config.DeviceOutputCoyote)
+		if owner, live := s.liveRunKeepsEngine(settings.Device); live {
+			return owner, refreshIdle, nil
 		}
-		engine, err := motion.NewEngine(motion.EngineOptions{Transport: owner, Traces: s.traces,
-			ArchiveTrace: s.persistLastMotionTrace, ArchiveFault: s.persistMotionFault})
-		if err == nil {
-			settings, _ := s.store.Snapshot()
-			if settings.Device.Plays(config.DeviceVibrator) {
-				if v, err := s.currentVibrator(); err == nil {
-					setVibrationResolution(engine, v.Status(), settings)
-				}
-			}
+		return s.engineOwnerKeyFor(settings.Device, s.startablePlayback(settings)), refreshIdle, nil
+	}, s.buildMotionEngine)
+}
+
+// buildMotionEngine makes an engine for the devices a start drives now, and
+// names it by that same reading. A companion that became ready while the
+// previous engine was stopping would otherwise play in a run that does not list
+// it, and taking it out of playback would leave it running.
+func (s *Server) buildMotionEngine() (*motion.Engine, string, error) {
+	settings, _ := s.store.Snapshot()
+	devices := s.startablePlayback(settings)
+	owner, err := s.newPlaybackTransport(settings, devices)
+	if err != nil {
+		return nil, "", err
+	}
+	engine, err := motion.NewEngine(motion.EngineOptions{Transport: owner, Traces: s.traces,
+		ArchiveTrace: s.persistLastMotionTrace, ArchiveFault: s.persistMotionFault})
+	if err != nil {
+		return nil, "", err
+	}
+	if settings.Device.Plays(config.DeviceVibrator) {
+		if v, err := s.currentVibrator(); err == nil {
+			setVibrationResolution(engine, v.Status(), settings)
 		}
-		return engine, err
-	})
+	}
+	return engine, s.engineOwnerKeyFor(settings.Device, devices), nil
 }
 
 func (s *Server) motionAdmissionFor(engine *motion.Engine) (uint64, error) {

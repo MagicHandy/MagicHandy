@@ -147,6 +147,9 @@ func (m *Manager) activateEdgeLocked(ctx context.Context, sessionID string, afte
 		}
 		return m.Status(), err
 	}
+	// Pressed during a brief change, Edge returns to what that change
+	// interrupted, not to the accent.
+	before.Target = m.interruptedTarget(before.Target)
 	autonomous := turn.Autonomous()
 	holding, input, err := m.holdingEntry(ctx, before, sessionID, scoped && !autonomous)
 	if autonomous {
@@ -196,7 +199,7 @@ func (m *Manager) reserveMovingHold(ctx context.Context, previous, holding motio
 	keepalive := m.chat.keepalive
 	m.chat.pending, m.chat.keepalive = false, false
 	m.chat.version++
-	m.motion.pending, m.motion.swayPoints = nil, nil
+	m.motion.pending, m.motion.swayPoints, m.motion.comeback = nil, nil, nil
 	m.motion.deadline, m.motion.planAt = time.Time{}, time.Time{}
 	m.speech.deadline, m.speech.waitingID = time.Time{}, ""
 	automatic := m.loop.mode == ModeAutopilot && m.options.DecideEdge != nil

@@ -20,6 +20,9 @@ type preparedMotion struct {
 	referenceRate float64
 	acceleration  float64
 	jerk          float64
+	// paceLimit is the saved maximum that bounded centered pace variation.
+	// Zero content never rises above its own setting.
+	paceLimit int
 	// stream indexes a Freestyle window's strokes; nil for other content.
 	stream *streamWindow
 }

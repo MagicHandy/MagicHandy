@@ -82,6 +82,14 @@ func TestLinkedCommandFailuresStopBothAndLatch(t *testing.T) {
 					_, _ = f.AppendPoints(ctx, strokeCommand("s", 5000))
 					_, err = f.Play(ctx, PlayCommand{StreamID: "s"})
 				}
+				if continueHealthy && side == 1 {
+					// Only the companion is stopped and left out; the clock goes on.
+					status := f.(LinkedSessionStatusProvider).LinkedSessionStatus()
+					if err != nil || len(a.stops) != 0 || len(b.stops) != 1 || !b.stops[0].Fault || len(status.RetiredDevices) != 1 {
+						t.Fatalf("a companion kept the run from starting: %s: %v %+v", stage, err, status)
+					}
+					continue
+				}
 				if err == nil || len(a.stops) != 1 || len(b.stops) != 1 || !a.stops[0].Fault || !b.stops[0].Fault {
 					t.Fatalf("startup failure not stopped: %s/%d/%t: %v", stage, side, continueHealthy, err)
 				}
@@ -293,5 +301,63 @@ func TestRemovedBluetoothCannotBeRevivedByDelayedHeartbeat(t *testing.T) {
 	bridge.ConnectClient(BrowserBluetoothClientStatus{ClientID: "tab"})
 	if !bridge.Snapshot().Connected {
 		t.Fatal("explicit reconnect must work")
+	}
+}
+
+// slowAppend holds one append on its way and answers it with an error, as a
+// Bluetooth Handy does when its own Stop interrupts the write.
+type slowAppend struct {
+	*Fake
+	hold             atomic.Bool
+	entered, release chan struct{}
+}
+
+func (s *slowAppend) AppendPoints(ctx context.Context, command AppendPointsCommand) (CommandResult, error) {
+	if s.hold.CompareAndSwap(true, false) {
+		close(s.entered)
+		<-s.release
+		return CommandResult{}, errors.New("interrupted by Stop")
+	}
+	return s.Fake.AppendPoints(ctx, command)
+}
+
+// A person can take a companion out while a refill to it is on its way. That
+// refill then fails, and it must not end the run for the others.
+func TestLateAnswerFromALeavingDeviceCannotEndTheRun(t *testing.T) {
+	for _, continueHealthy := range []bool{false, true} {
+		handy, leaving := NewFake(), &slowAppend{Fake: NewFake(), entered: make(chan struct{}), release: make(chan struct{})}
+		run := NewLinkedSession([]LinkedParticipant{{ID: "handy", Label: "Handy", Transport: handy}, {ID: "second", Label: "Second", Transport: leaving}}, continueHealthy)
+		if _, err := run.AppendPoints(t.Context(), strokeCommand("run", 5000)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run.Play(t.Context(), PlayCommand{StreamID: "run"}); err != nil {
+			t.Fatal(err)
+		}
+		leaving.hold.Store(true)
+		refill := make(chan error, 1)
+		go func() {
+			_, err := run.AppendPoints(context.Background(), AppendPointsCommand{StreamID: "run", Points: []TimedPoint{{TimeMillis: 5100, PositionPercent: 50}}})
+			refill <- err
+		}()
+		<-leaving.entered
+		stop, kept := run.(LinkedRunControl).LeaveRun("second")
+		if !kept {
+			t.Fatal("the companion could not leave")
+		}
+		if err := stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		close(leaving.release)
+		if err := <-refill; err != nil {
+			t.Fatalf("continueHealthy=%t: the run ended with a device that had left: %v", continueHealthy, err)
+		}
+		for _, command := range handy.Commands() {
+			if command.Kind == CommandKindStop {
+				t.Fatal("the main device was stopped")
+			}
+		}
+		if status := run.(LinkedSessionStatusProvider).LinkedSessionStatus(); status.Status != "ready" {
+			t.Fatalf("status = %+v", status)
+		}
 	}
 }

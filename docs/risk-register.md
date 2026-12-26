@@ -2912,3 +2912,27 @@ Global Stop also reaches prepared/excluded instances. Cross-protocol identities
 cannot be compared, so do not assign one physical Handy to both Cloud and BLE
 instances. Existing upstream Intiface Stop limitations remain unchanged.
 See [review](multi-handy-review-2026-10-23.md).
+
+## Kept sessions and returning vibrators (2026-12-26)
+
+An administrator's page on this computer or its private network now keeps its
+session while hidden, so hiding it no longer stops motion there. Closing the
+page, a crash, sleep or a lost network still stops motion within about 15
+seconds, and the login's own limits still apply. A tunnel that presents every
+visitor as a private address extends this to administrators beyond it. Pages
+across the internet, operators and the phone remote are unchanged. See
+[ADR 0080](decisions/0080-own-network-pages-keep-their-session.md).
+
+Under **Keep going on healthy devices** a vibrator may resume by itself for one
+minute after its link drops. The residual risk is a device that someone switched
+off on purpose and on again within that minute: it rises from zero to the run's
+level. Stop and Pause end the wait, the default policy never waits, and strokers
+and electrical output never rejoin. Where the loss ends the run, the mode driving
+it ends too, so a vibrator that returns later cannot make Autopilot or Freestyle
+start the devices again unattended. A vibration-only run is refused without its
+vibrator, because a lone stroker would play the positions it carries. A physical
+drop has not been tested. See
+[ADR 0081](decisions/0081-live-runs-keep-their-devices.md).
+
+Taking a companion out relies on that device confirming its own Stop while the
+others play. An unconfirmed Stop is reported, and global Stop still reaches it.

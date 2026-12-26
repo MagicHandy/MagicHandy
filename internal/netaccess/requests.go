@@ -95,6 +95,14 @@ func (p *Policy) acceptProxy(r *http.Request) (*http.Request, error) {
 	return r.WithContext(ctx), nil
 }
 
+// SameNetwork reports whether a request comes from this computer or its private
+// network. A router that sends this computer's own public name back inside
+// shows as a private address too. It decides only whether a hidden page may
+// keep its own session (ADR 0080), never access or a local privilege.
+func SameNetwork(r *http.Request) bool {
+	return localPeer(ClientIP(r))
+}
+
 func localPeer(value string) bool {
 	ip, err := netip.ParseAddr(value)
 	return err == nil && (ip.Unmap().IsPrivate() || ip.IsLoopback())

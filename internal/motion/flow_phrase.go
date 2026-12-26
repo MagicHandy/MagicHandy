@@ -115,7 +115,9 @@ func compilePhraseCurve(spec FlowSpec, handyModel string) (Curve, error) {
 	budget := topSpeedBudget(spec.peakSpeedPercent(), handyModel)
 	var rhythmFit layeredCurveFitter
 	if spec.hasDirectionalContrast() {
-		rhythmFit = fitLayeredRhythmCurves
+		rhythmFit = func(legs []gestureLeg, durations []int64, budget legBudget) ([]Curve, error) {
+			return fitDirectionalPhraseCurves(legs, durations, budget, spec.DirectionalPace.UpRatePercent > spec.DirectionalPace.DownRatePercent)
+		}
 	}
 	curve, err := fitLayeredCurve(legs, durations, budget, "Layered phrase", rhythmFit)
 	if err != nil {
@@ -142,19 +144,19 @@ func phraseLegs(spec FlowSpec, handyModel string) ([]gestureLeg, []int64) {
 	legs := make([]gestureLeg, 0, len(turns)*repeats)
 	durations := make([]int64, 0, len(turns)*repeats)
 	previous := turns[len(turns)-1]
+	contrast := spec.directionContrast()
 	for range repeats {
 		for _, turn := range turns {
 			from, to := float64(previous.PositionPercent), float64(turn.PositionPercent)
 			u := float64(len(legs)) / 2
-			variation := float64(spec.PaceVariationPercent) / 100
-			pace := (1 - variation + variation*spec.field(u+0.25, 0x85ebca6b)) * float64(turn.RatePercent) / 100
+			pace := spec.basePace(u+0.25) * float64(turn.RatePercent) / 100
 			for _, layer := range spec.Layers {
 				pace *= flowPaceFactor(layer, spec.layerEnvelope(u+0.25, layer))
 			}
 			pace *= spec.directionRate(from, to)
 			span := math.Abs(to - from)
 			millis := spec.flowClock(span, float64(spec.SpeedPercent), pace, span, handyModel) / 2
-			legs = append(legs, gestureLeg{from: from, to: to, weight: 1, softness: float64(spec.TurnSoftnessPercent) / 100, sourceCycle: u})
+			legs = append(legs, gestureLeg{from: from, to: to, weight: 1, softness: float64(spec.TurnSoftnessPercent) / 100, contrast: contrast, sourceCycle: u})
 			durations = append(durations, layeredDurationMillis(millis))
 			previous = turn
 		}

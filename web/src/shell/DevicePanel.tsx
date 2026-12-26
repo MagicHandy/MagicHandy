@@ -12,6 +12,7 @@ import { DevicesGlyph } from "../devices/glyphs";
 import { deviceDescriptor, useDevices, type DeviceEntry } from "../devices/registry";
 import { useDeviceWatch } from "../devices/runtime";
 import { chipPhrase, chipSummary } from "../devices/status";
+import type { DeviceId } from "../api/types";
 import type { DeviceContext } from "../devices/types";
 import { t } from "../i18n";
 import { ArrowRightIcon, ChevronUpIcon, CloseIcon, PlusIcon, SettingsIcon } from "./icons";
@@ -159,8 +160,9 @@ function PanelNotices({ ctx, devices }: { ctx: DeviceContext; devices: DeviceEnt
   const { takeControl, takingControl, handoffInProgress } = useTakeControl();
   const linked = ctx.state?.motion?.engine?.linked_session;
   // A device removed during the run keeps a generic name.
-  const names = ctx.retired.map((id) => devices.find((entry) => entry.descriptor.id === id)?.model.name
+  const named = (ids: DeviceId[]) => ids.map((id) => devices.find((entry) => entry.descriptor.id === id)?.model.name
     ?? deviceDescriptor(id)?.name() ?? t("Additional Handy"));
+  const names = named(ctx.retired);
   return (
     <>
       <StartupRecoveryNotice />
@@ -182,6 +184,12 @@ function PanelNotices({ ctx, devices }: { ctx: DeviceContext; devices: DeviceEnt
         <div className="device-panel-notice" role="status">
           <strong>{t("Continuing without {devices}", { devices: names.join(", ") })}</strong>
           <span>{t("Stop and start again to rejoin.")}</span>
+        </div>
+      )}
+      {ctx.away.length > 0 && (
+        <div className="device-panel-notice" role="status">
+          <strong>{t("Continuing without {devices}", { devices: named(ctx.away).join(", ") })}</strong>
+          <span>{t("It resumes by itself if it returns within a minute.")}</span>
         </div>
       )}
       {linked?.status === "failed" && (

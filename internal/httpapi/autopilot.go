@@ -101,11 +101,15 @@ func (s *Server) localAutopilotDecide(ctx context.Context, input modes.DecisionI
 	return withNextCheck(retryAdmitted, retryResponse), nil
 }
 
-// withNextCheck carries an auto-timing planner's own horizon onto the decision
-// that was finally admitted, including a cosmetic update turned into a hold.
+// withNextCheck carries an auto-timing planner's own horizon, and the end of a
+// brief change, onto the decision that was finally admitted, including a
+// cosmetic update turned into a hold.
 func withNextCheck(decision modes.Decision, response chat.AutopilotResponse) modes.Decision {
 	if response.NextCheckSeconds > 0 {
 		decision.NextCheck = time.Duration(response.NextCheckSeconds) * time.Second
+	}
+	if response.ReturnAfterSeconds > 0 && !decision.Hold {
+		decision.ReturnAfter = time.Duration(response.ReturnAfterSeconds) * time.Second
 	}
 	return decision
 }
@@ -404,7 +408,13 @@ func autopilotPromptContext(input modes.DecisionInput, capabilities chat.Capabil
 		modelContext.RecentSpeeds = append(modelContext.RecentSpeeds, chat.SpeedStep{SpeedPercent: step.SpeedPercent, EffectivePercent: step.EffectivePercent, SecondsAgo: step.SecondsAgo, Interactive: step.Interactive})
 	}
 	modelContext.RecentCheckSeconds = append([]int(nil), input.RecentCheckSeconds...)
+	modelContext.RecentReturnSeconds = append([]int(nil), input.RecentReturnSeconds...)
 	if capabilities.AdvancedMotion && capabilities.MotionMode == chat.MotionModeLayered {
+		if input.CurrentFlow.IsLayered() {
+			modelContext.StrokePaces = motion.StrokePaces(*input.CurrentFlow, config.MotionSettings{
+				SpeedMinPercent: input.SpeedMinPercent, SpeedMaxPercent: input.SpeedMaxPercent, HandyModel: input.HandyModel,
+				StrokeMaxPercent: 100}, 15, 25, 40, 60, 100)
+		}
 		for _, score := range input.RecentScores {
 			if score.Flow != nil {
 				modelContext.RecentScores = append(modelContext.RecentScores, chat.EarlierScore{Flow: *motion.CloneFlowSpec(score.Flow),

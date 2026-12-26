@@ -91,6 +91,58 @@ func (s *Server) persistMotionFault(fault motion.Fault, firstSequence uint64) {
 	s.observations.notifyMotionChange()
 }
 
+// Why MagicHandy ended a run nobody controlled any more (ADR 0080).
+const (
+	// motionFaultControlLost: the page in control closed, went to sleep or
+	// lost its connection.
+	motionFaultControlLost = "control_lost"
+	// motionFaultControlEnded: its sign-in or control permission ended.
+	motionFaultControlEnded = "control_ended"
+)
+
+// controlLossExplanation notes what a lost controller's Stop is about to end.
+// The returned function records it once that Stop has finished. The person who
+// lost control did not ask for the Stop and is not looking at the page, so on
+// return the app must say why motion ended instead of leaving a device in the
+// list to take the blame. A fault that had already ended the run stays the
+// explanation: this Stop did not supersede it.
+func (s *Server) controlLossExplanation(reason string) func() {
+	kind := motionFaultControlEnded
+	if reason == "controller_heartbeat_expired" {
+		kind = motionFaultControlLost
+	}
+	if engine := s.currentMotionEngine(); engine != nil {
+		if state := engine.Snapshot(); state.Running || state.Starting || state.Completing || state.Paused {
+			view := motionFaultView{Kind: kind, At: time.Now().UTC().Format(time.RFC3339Nano), RunMillis: state.RunningMillis}
+			return func() { s.showMotionFault(view) }
+		}
+	}
+	if previous := s.motionFaultValue(); previous != nil && previous.Active {
+		return func() { s.showMotionFault(*previous) }
+	}
+	return func() {}
+}
+
+// showMotionFault makes view the current explanation, unless a run or another
+// fault has followed since.
+func (s *Server) showMotionFault(view motionFaultView) {
+	if engine := s.currentMotionEngine(); engine != nil && engine.Snapshot().Running {
+		return
+	}
+	s.faults.mu.Lock()
+	if latest := s.faults.latest; view.ID == 0 || latest == nil || latest.ID == view.ID {
+		if view.ID == 0 {
+			s.faults.nextID++
+			view.ID = s.faults.nextID
+		}
+		view.Active = true
+		s.faults.latest = &view
+		s.recordMotionFaultLocked()
+	}
+	s.faults.mu.Unlock()
+	s.observations.notifyMotionChange()
+}
+
 // settleMotionFault marks the latest fault superseded by a later run or Stop.
 // The motion stream calls it on every live observation, so only the change
 // from active to settled is persisted.

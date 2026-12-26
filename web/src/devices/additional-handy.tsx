@@ -78,7 +78,7 @@ export function additionalHandyDevice(id: HandyInstanceId, settings: PublicSetti
     addDetail: () => t("Follows the same motion · Cloud, Bluetooth or Intiface Central"),
     model: (ctx) => additionalHandyModel(ctx, connection),
     sections: SECTIONS,
-    removeNote: () => t("Removing a device stops motion and disconnects it."),
+    removeNote: () => t("Removing a device stops it and disconnects it. Removing the main device also stops motion."),
     remove: () => api.removeHandy(id),
     connection: (current) => handyMethodConnection(handyConnection(current, id).method),
   };

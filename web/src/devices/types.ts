@@ -108,6 +108,10 @@ export interface DeviceContext {
   engineActive: boolean;
   /** Devices a degraded linked run left behind. */
   retired: DeviceId[];
+  /** Devices that dropped their link and may still return to the run. */
+  away: DeviceId[];
+  /** Devices in playback that join at the next start (ADR 0081). */
+  waiting: DeviceId[];
   stopSequence?: number;
   intiface: IntifaceTransportSnapshot;
   coyote?: CoyoteTransportSnapshot;

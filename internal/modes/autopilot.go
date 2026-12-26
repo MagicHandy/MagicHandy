@@ -57,11 +57,13 @@ const (
 
 // DecisionInput is bounded, semantic context for one autonomous decision.
 type DecisionInput struct {
-	Style             string
-	SegmentIndex      int
-	RecentPatternIDs  []string
-	SpeedMinPercent   int
-	SpeedMaxPercent   int
+	Style            string
+	SegmentIndex     int
+	RecentPatternIDs []string
+	SpeedMinPercent  int
+	SpeedMaxPercent  int
+	// HandyModel is the timing profile the engine fits strokes for.
+	HandyModel        string
 	LastSay           string
 	CurrentPatternID  motion.PatternID
 	CurrentSpeed      int
@@ -111,6 +113,9 @@ type DecisionInput struct {
 	// RecentCheckSeconds lists the planner's recent auto-timing horizons, oldest
 	// first. They are observations, so a model can notice it keeps one length.
 	RecentCheckSeconds []int
+	// RecentReturnSeconds holds, beside each horizon, how long a brief change
+	// played before it returned by itself; zero means the change stayed.
+	RecentReturnSeconds []int
 	// RecentScores are the distinct continuous scores played just before the
 	// current one, newest first, for motion planning only.
 	RecentScores []EarlierScore
@@ -156,6 +161,9 @@ type Decision struct {
 	// NextCheck is a hosted planner's own horizon under auto timing. Zero means
 	// the scheduler samples the Motion change rate window as before.
 	NextCheck time.Duration
+	// ReturnAfter ends a brief change by itself: the motion it interrupted then
+	// plays for the rest of the stretch. Zero keeps the change.
+	ReturnAfter time.Duration
 }
 
 // Announcement reports whether a line entered canonical chat and whether the
@@ -196,6 +204,8 @@ type segmentChoice struct {
 	variability     VariabilityPreference
 	decisionLatency time.Duration
 	nextCheck       time.Duration // the model's auto-timing horizon; zero samples the window
+	returnAfter     time.Duration // how long a brief change plays; zero keeps it
+	comeback        *comeback     // what that change returns to, captured as it applies
 	lookahead       time.Duration // how far ahead of its boundary a prepared decision was planned
 	// requested marks a hold the human asked for; its source stays "hold".
 	requested   bool
@@ -300,7 +310,7 @@ func (m *Manager) runDecision(ctx context.Context, decide DecideFunc, fallback b
 	return segmentChoice{
 		segment: NormalizeSegment(decision.Segment), pattern: decision.Pattern,
 		source: "model", vibration: decision.Vibration, say: decision.Say, timing: timing,
-		variability: variability, nextCheck: decision.NextCheck, decisionLatency: latency,
+		variability: variability, nextCheck: decision.NextCheck, returnAfter: decision.ReturnAfter, decisionLatency: latency,
 	}
 }
 
@@ -346,6 +356,9 @@ func (choice segmentChoice) timingNote() string {
 	note := fmt.Sprintf("next=%s", normalizeTiming(choice.timing))
 	if choice.nextCheck > 0 {
 		note = fmt.Sprintf("check=%ds", int(choice.nextCheck/time.Second))
+	}
+	if choice.returnAfter > 0 {
+		note += fmt.Sprintf(" return=%ds", int(choice.returnAfter/time.Second))
 	}
 	if choice.lookahead > 0 {
 		note += fmt.Sprintf(" prepared=%ds", int(choice.lookahead/time.Second))
@@ -439,8 +452,10 @@ func (m *Manager) decisionInput(motionPlanning bool) DecisionInput {
 		RecentPositionBands: append([]PositionBand(nil), m.history.recentPositionBands...),
 		RecentSpeeds:        m.recentSpeedStepsLocked(now),
 		RecentCheckSeconds:  append([]int(nil), m.history.recentChecks...),
+		RecentReturnSeconds: append([]int(nil), m.history.recentReturns...),
 		SpeedMinPercent:     settings.SpeedMinPercent,
 		SpeedMaxPercent:     settings.SpeedMaxPercent,
+		HandyModel:          settings.HandyModel,
 		LastSay:             m.speech.lastSay,
 		SessionTracking:     true,
 		Lookahead:           lookahead,
@@ -470,7 +485,7 @@ func (m *Manager) decisionInput(motionPlanning bool) DecisionInput {
 		}
 	}
 	if motionPlanning {
-		input.RecentScores = recentPlanningScores(m.earlierScoresLocked(now))
+		input.RecentScores = recentPlanningScores(m.earlierScoresLocked(now), m.history.currentPhrase.Flow)
 	}
 	if current == nil && m.motion.segment.hasContent() {
 		fallback := m.motion.segment.Target(modeLabel(m.loop.mode), m.loop.mode)
@@ -498,15 +513,21 @@ func (m *Manager) decisionInput(motionPlanning bool) DecisionInput {
 
 // recentPlanningScores keeps the scores a planner has just played: the newest
 // three distinct earlier scores that finished within three minutes. Older scores
-// kept for chat recall are not recent stretches.
-func recentPlanningScores(scores []EarlierScore) []EarlierScore {
+// kept for chat recall are not recent stretches. A phrase that chat eased for
+// more travel is still the idea that is playing, or one already listed.
+func recentPlanningScores(scores []EarlierScore, playing *motion.FlowSpec) []EarlierScore {
 	const limit, window = 3, 180
 	out := make([]EarlierScore, 0, limit)
+	newer := playing
 	for _, score := range scores {
 		if len(out) == limit || score.StartedSecondsAgo-score.PlayedSeconds > window {
 			break
 		}
-		out = append(out, score)
+		eased := easedFlowPhrase(score.Flow, newer)
+		newer = score.Flow
+		if !eased {
+			out = append(out, score)
+		}
 	}
 	return out
 }

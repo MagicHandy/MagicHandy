@@ -13,10 +13,10 @@ interface RemoteSurfaces {
 const RemoteSurfaceContext = createContext<RemoteSurfaces>({ setVideo: () => undefined, setChat: () => undefined });
 
 // Makes this tab the phone remote's desktop while it holds control and is in
-// front, or while hidden its phone keeps the session alive (ADR 0056). Pages
+// front, or while hidden the session is kept alive (ADR 0056, ADR 0080). Pages
 // register what they show; commands arrive on the motion stream.
 export function RemoteExecutorProvider({ route, children }: { route: string; children: ReactNode }) {
-  const { backendOnline, readOnly, remoteHeld, state } = useAppState();
+  const { backendOnline, readOnly, staysAwake, state } = useAppState();
   const visible = useDocumentVisible();
   const executor = useMemo(() => new RemoteExecutor({
     claim: (id, stopSequence) => api.claimRemoteCommand(id, stopSequence),
@@ -26,7 +26,7 @@ export function RemoteExecutorProvider({ route, children }: { route: string; chi
       window.location.hash = hash;
     },
   }), []);
-  const eligible = backendOnline && !readOnly && state?.capabilities?.control !== false && (visible || remoteHeld);
+  const eligible = backendOnline && !readOnly && state?.capabilities?.control !== false && (visible || staysAwake);
 
   // Unmounting only steps back, so StrictMode's remount resumes the same executor.
   useLayoutEffect(() => {
@@ -78,6 +78,7 @@ function useDocumentVisible(): boolean {
   const [visible, setVisible] = useState(() => document.visibilityState !== "hidden");
   useEffect(() => {
     const update = () => setVisible(document.visibilityState !== "hidden");
+    update();
     document.addEventListener("visibilitychange", update);
     window.addEventListener("pageshow", update);
     return () => {

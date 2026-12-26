@@ -81,7 +81,7 @@ function stateWith(patch: { configured?: string[]; owner?: string; estim?: Recor
       server: { port: 49717 },
       device: {
         hsp_dispatch_owner: patch.owner ?? "cloud_rest", intiface_server_address: "ws://127.0.0.1:12345", firmware_api_requirement: "firmware_v4_api_v3_required",
-        api_application_id_source: "bundled_app_id", connection_key_set: true, linked_failure_policy: "stop_all",
+        api_application_id_source: "bundled_app_id", connection_key_set: true, linked_failure_policy: "continue_healthy",
         configured_devices: patch.configured ?? ["handy", "coyote", "vibrator"], playback_devices: ["handy"],
       },
       motion: { speed_min_percent: 20, speed_max_percent: 80, stroke_min_percent: 10, stroke_max_percent: 90, reverse_direction: false, apply_video_speed_limit: false, style: "balanced", handy_model: "handy_original" },
@@ -143,8 +143,8 @@ describe("Settings > Devices", () => {
 
   it("saves the failure policy and the timing offsets as they change", async () => {
     renderPage("");
-    await act(async () => fireEvent.change(screen.getByRole("combobox", { name: "On device failure" }), { target: { value: "continue_healthy" } }));
-    expect(api.saveDeviceOptions).toHaveBeenCalledWith({ linked_failure_policy: "continue_healthy" });
+    await act(async () => fireEvent.change(screen.getByRole("combobox", { name: "On device failure" }), { target: { value: "stop_all" } }));
+    expect(api.saveDeviceOptions).toHaveBeenCalledWith({ linked_failure_policy: "stop_all" });
     expect(app.refresh).toHaveBeenCalled();
     const vibrator = screen.getByRole("spinbutton", { name: "Vibrator" });
     fireEvent.change(vibrator, { target: { value: "40" } });

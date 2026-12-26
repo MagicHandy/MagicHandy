@@ -3,6 +3,7 @@ package chat
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mapledaemon/MagicHandy/internal/motion"
@@ -69,6 +70,38 @@ func writeAutopilotMotionFacts(builder *strings.Builder, context AutopilotContex
 	}
 }
 
+func showTravelHistory(c AutopilotContext) bool {
+	return c.Hosted && c.MotionMode == MotionModeLayered && c.SoloVibrator == nil && !c.Technical && !c.TempoOnly
+}
+
+func writeFittedTrend(builder *strings.Builder, c *AutopilotContext) {
+	if c.SecondsAtCurrentSpeed > 60 {
+		c.SpeedTrend = ""
+	}
+	steps := c.RecentSpeeds
+	if len(steps) < 2 {
+		return
+	}
+	previous, latest := steps[len(steps)-2], steps[len(steps)-1]
+	if latest.EffectivePercent <= 0 || previous.EffectivePercent <= 0 || latest.SpeedPercent != c.CurrentSpeed {
+		return
+	}
+	c.SpeedTrend = ""
+	if latest.SecondsAgo > 60 {
+		return
+	}
+	delta := latest.EffectivePercent - previous.EffectivePercent
+	switch {
+	case delta > 1:
+		builder.WriteString("Estimated mean travel rose on the last change.\n")
+		if latest.Interactive && latest.SecondsAgo <= 20 {
+			builder.WriteString("If chat just delivered a requested speed increase, that pace is the new ground: let it land, then play around it. A dip is welcome when it climbs back there or past it. Length, region and sequence stay yours to develop. Follow newer directions and ongoing builds.\n")
+		}
+	case delta < -1:
+		builder.WriteString("Estimated mean travel eased on the last change.\n")
+	}
+}
+
 // writeRecentSpeeds states what pace recent stretches used, and how long the
 // pace has stayed near the saved minimum. Motion-only turns are never replayed
 // as dialogue, so without this a slow stretch never looked old enough to end.
@@ -88,10 +121,20 @@ func writeRecentSpeeds(builder *strings.Builder, context AutopilotContext) {
 		formatSessionSpan(steps[0].SecondsAgo), strings.Join(speeds, ", "))
 	lowerThird := context.SpeedMinPercent + (context.SpeedMaxPercent-context.SpeedMinPercent)/3
 	low := -1
-	for i := len(steps) - 1; i >= 0 && steps[i].SpeedPercent <= lowerThird; i-- {
+	fitted := showTravelHistory(context) && steps[len(steps)-1].EffectivePercent > 0 && steps[len(steps)-1].SpeedPercent == context.CurrentSpeed
+	for i := len(steps) - 1; i >= 0; i-- {
+		pace := float64(steps[i].SpeedPercent)
+		if fitted {
+			pace = steps[i].EffectivePercent
+		}
+		if pace <= 0 || pace > float64(lowerThird) {
+			break
+		}
 		low = steps[i].SecondsAgo
 	}
-	if low > 0 {
+	if low > 0 && fitted {
+		fmt.Fprintf(builder, "Estimated mean pace has been at or below %d%% for %s.\n", lowerThird, formatSessionSpan(low))
+	} else if low > 0 {
 		fmt.Fprintf(builder, "Pace has stayed in the lower third of the saved range for %s.\n", formatSessionSpan(low))
 	}
 }
@@ -198,6 +241,12 @@ func writeRecentAccents(b *strings.Builder, recent []motion.VibrationRecord) {
 
 func writeContinuousAutopilotContext(builder *strings.Builder, context AutopilotContext) {
 	writeAutopilotMotionFacts(builder, context, true)
+	// The setting can rise while the fitted travel rate falls. Use a
+	// measured comparison when available and keep speed age tied to the
+	// setting, as it is in the scheduler.
+	if context.SessionTracking && showTravelHistory(context) {
+		writeFittedTrend(builder, &context)
+	}
 	writeSessionProgress(builder, context)
 	writeRecentCreativeBands(builder, context.RecentPositionBands)
 	writeRecentScores(builder, context)
@@ -238,7 +287,9 @@ func writeContinuousAutopilotContext(builder *strings.Builder, context Autopilot
 		if context.Hosted && context.MotionMode == MotionModeLayered {
 			if context.SoloVibrator == nil {
 				writeFittedPaces(builder, context.RecentSpeeds)
+				writeStrokePaces(builder, context)
 				builder.WriteString(hostedTravelDirection)
+				writeLayeredFinish(builder, context)
 			}
 			builder.WriteString(hostedAutopilotDirectionGuide)
 		}
@@ -306,7 +357,46 @@ func writeFittedPaces(builder *strings.Builder, steps []SpeedStep) {
 	}
 }
 
-const hostedTravelDirection = `Judge changes by mean travel. Keep a just-requested increase through your next variation. Slower legs, groups and waves multiply: ease one as another deepens to avoid accidental slowdowns. When pace is open, vary the average over several stretches with clear rises and easing, leaving room for a sustained rhythm between contrasts. Keep explicit limits, reach and holds.
+// Say where length starts to cost travel at this setting, from the compiler.
+// A general warning about short strokes was wrong for most lengths and steered
+// planning away from them where they cost nothing. State it only while a pace
+// the person set in chat is recent. With no pace to protect, GPT-6.1 Terra read
+// the same figures as a reason to remove every accent and ended near a metronome.
+func writeStrokePaces(builder *strings.Builder, context AutopilotContext) {
+	paces := context.StrokePaces
+	if len(paces) < 2 || !slices.ContainsFunc(context.RecentSpeeds, func(step SpeedStep) bool { return step.Interactive }) {
+		return
+	}
+	longest := paces[len(paces)-1]
+	free := len(paces) - 1
+	for free > 0 && paces[free-1].EffectivePercent >= .95*longest.EffectivePercent {
+		free--
+	}
+	rates := ""
+	if context.CurrentFlow != nil && context.CurrentFlow.DirectionalPace != nil {
+		rates = " and these direction rates"
+	}
+	if free == 0 {
+		fmt.Fprintf(builder, "At this setting%s, strokes of any length from %d points up hold the same mean pace, so length, region and sequence can vary without losing travel.\n", rates, paces[0].LengthPercent)
+		return
+	}
+	if free == len(paces)-1 {
+		fmt.Fprintf(builder, "At this setting%s, only the longest strokes reach a mean pace of about %.0f.", rates, longest.EffectivePercent)
+	} else {
+		fmt.Fprintf(builder, "At this setting%s, strokes of %d points or longer all hold a mean pace of about %.0f, so vary length freely there.", rates, paces[free].LengthPercent, longest.EffectivePercent)
+	}
+	shorter := fmt.Sprintf("%.0f at %d points", paces[free-1].EffectivePercent, paces[free-1].LengthPercent)
+	for i := free - 2; i >= 0; i-- {
+		joint := ", "
+		if i == 0 {
+			joint = " and "
+		}
+		shorter += fmt.Sprintf("%s%.0f at %d", joint, paces[i].EffectivePercent, paces[i].LengthPercent)
+	}
+	fmt.Fprintf(builder, " Turns limit shorter ones to about %s. Mix those in for contrast rather than as the whole pattern when pace should hold.\n", shorter)
+}
+
+const hostedTravelDirection = `Judge changes by mean travel. A requested increase is the pace to come back to: a dip that climbs again is natural, a slow drift down is not. Slower legs, groups and waves multiply: ease one as another deepens to avoid accidental slowdowns. An accent in one direction, a group or a wave is rhythm, not lost travel: over several stretches let it soften, switch sides or rest, then return, instead of staying fixed or fading out for good. When pace is open, vary the average over several stretches with clear rises and easing, leaving room for a sustained rhythm between contrasts. Keep explicit limits, reach and holds.
 `
 
 // hostedAutopilotDirectionGuide is hosted-only planning policy from a live
@@ -323,3 +413,12 @@ const hostedContinuousPlanningGuide = `Planning priority: resolve each human dir
 A lasting pace, band or exact-pattern wish remains active until changed by the person; silence, time or change preference do not cancel it. Protect only its requested dimensions and develop the others. Distinguish that wish from the current score and your own previous choices. When scope is unclear, favor continuity for this stretch without inventing a permanent restriction.
 Within that permission, Autopilot develops coherent holds, easing and builds over time, including pace contrasts when pace is open; no dimension must change every turn. Check the resulting score against active directions: full_slider replaces the outer band with 0..100; full_band preserves the chosen band. The reply describes only emitted edits.
 `
+
+// The user-visible finish target can be reached with a fast setting but
+// little travel if the previous slowdown survives in the score.
+func writeLayeredFinish(builder *strings.Builder, context AutopilotContext) {
+	if !context.SessionTracking || !context.ArcEnabled || context.ArcPercent < 100 {
+		return
+	}
+	builder.WriteString("At full buildup, honor any active hold, easing request, chosen contrast or speed constraint first. Otherwise bring mean travel up strongly now, in this decision, at the high end of saved limits. Ease deep unrequested slowdowns: a high setting alone can still feel slow. Strong does not mean uniform. One light accent, such as a direction or group rate of 90 to 95 or a pace wave with a low rate of 85 to 90, still keeps over 90% of the travel, so keep or introduce one; a short dip that comes back as strong is fine too. Preserve the requested stroke shape, then keep developing length, region and sequence over later stretches instead of settling on one pattern.\n")
+}

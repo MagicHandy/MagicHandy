@@ -17,8 +17,8 @@ func TestDeviceInventoryMigratesLegacyOutputAndPreservesEmpty(t *testing.T) {
 		if !reflect.DeepEqual(next.Device.ConfiguredDevices, configuredFromOutput(output)) {
 			t.Fatalf("migration: %+v", next.Device)
 		}
-		if next.Device.LinkedFailurePolicy != LinkedFailureStopAll {
-			t.Fatal("unsafe policy default")
+		if next.Device.LinkedFailurePolicy != LinkedFailureContinueHealthy {
+			t.Fatal("unexpected policy default")
 		}
 		data, err := json.Marshal(next)
 		if err != nil {

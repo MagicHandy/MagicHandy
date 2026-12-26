@@ -339,7 +339,8 @@ they are needed.
   safety notes or artwork, and nothing floats over it.
 - **Notices** take one line at the top, only when needed: a linked run that
   continues without a device (a quiet `--warn` tint: "Continuing without
-  Coyote", "Stop and start again to rejoin."), a run that stopped after a
+  Coyote", "Stop and start again to rejoin.", or for a dropped vibrator "It
+  resumes by itself if it returns within a minute."), a run that stopped after a
   device failure, a tab that watches ("Another tab controls MagicHandy. You can
   watch here." with **Take control**; levels become a readout and the rows lose
   their actions), Core offline, or host settings managed by an administrator.
@@ -850,9 +851,12 @@ Devices are added in Settings > Devices; adding saves one, ready to set up,
 and does not connect it or include it in playback. Each device row has its own
 **In playback** switch, and its status stays visible while it is excluded.
 Removing the last device is valid and leaves chat-only use. Settings > Devices
-> Playback holds **On device failure** (stop every device by default, or keep
-going on healthy devices). A degraded linked run shows one notice and marks the
-device it left as Connection lost; reconnecting never silently rejoins a run.
+> Playback holds **On device failure** (keep going on healthy devices by
+default, or stop every device). A degraded linked run shows one notice and marks the
+device it left as Connection lost. A live run keeps its devices: one added
+meanwhile reads "joins at the next start", and a dropped vibrator that may
+resume within its minute reads "waiting for it to return"
+([ADR 0081](decisions/0081-live-runs-keep-their-devices.md)).
 Emergency Stop remains unconditional and reaches every output.
 
 

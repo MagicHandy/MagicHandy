@@ -573,6 +573,7 @@ func (s *Server) handleAuthenticationLogin(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.setSessionCookie(w, r, token)
+	s.keepControlAcrossLogin(r, session)
 	writeBoundedJSON(w, http.StatusOK, session)
 }
 

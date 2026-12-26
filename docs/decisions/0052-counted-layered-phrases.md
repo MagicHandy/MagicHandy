@@ -142,3 +142,13 @@ there is no language classifier, forced preferred ratio or hidden pace floor.
 See [the session repair evaluation](../layered-session-repair-review-2026-10-28.md)
 for failed representations, tier trials, compiled plots, Stop tests and required
 physical follow-up. These results do not establish carriage smoothness.
+
+## 2026-12-26 amendment — Strokes share a slowdown by likeness
+
+A directional phrase no longer runs on one common clock. Each stroke takes the
+time its own limits need, and neighbours share a slowdown only as far as their
+lengths match. Counts, destinations, group rates and the direction ratio within
+each stroke are unchanged. The solver still recomputes joint acceleration around
+the whole loop, including the seam, and falls back to the common clock when that
+fit fails. See [ADR 0083](0083-natural-pace-variation.md) and the
+[comparison](../natural-motion-review-2026-12-26.md).

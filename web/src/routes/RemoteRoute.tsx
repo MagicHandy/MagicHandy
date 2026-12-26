@@ -43,7 +43,7 @@ export function RemoteRoute({ remote, canControl, onRefresh }: { remote: RemoteV
           : t("Video and chat return when the desktop tab is in front. Edge and Stop work from here.")}
       </p>}
       {reachable && state?.background && <p className="remote-notice" role="status">
-        {state.session?.stop_on_expiry
+        {state.session?.desktop_held ? t("The desktop keeps the session going in the background. You can lock this phone.") : state.session?.stop_on_expiry
           ? t("This phone keeps the session going while the desktop tab is in the background. Keep this page open: locking this phone ends the session within 15 seconds.")
           : t("This phone keeps the session going while the desktop tab is in the background.")}
       </p>}

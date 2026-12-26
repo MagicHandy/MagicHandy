@@ -9,7 +9,7 @@ import { EdgeSessionKeys } from "../shell/EdgeSessionKeys";
 import { ChatPanel } from "./ChatPanel";
 
 const chatApp = vi.hoisted(() => ({
-  backendOnline: true, readOnly: false, remoteHeld: false, refresh: vi.fn(async () => undefined),
+  backendOnline: true, readOnly: false, staysAwake: false, refresh: vi.fn(async () => undefined),
   state: {
     stop_sequence: 7, uptime_seconds: 1, chat: { active_session_id: "voice-chat", latest_seq: 0 },
     settings: { voice: { enabled: true, asr_provider: "parakeet", input_silence_ms: 300 } },

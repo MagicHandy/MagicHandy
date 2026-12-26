@@ -144,17 +144,17 @@ function Playback({ ctx, devices }: { ctx: DeviceContext; devices: DeviceEntry[]
   const policyId = useId();
   const save = useSaveDeviceOptions();
   const locked = ctx.locked || !ctx.canConfigureHost;
-  const [policy, setPolicy] = useLiveSetting(ctx.settings?.device?.linked_failure_policy ?? "stop_all", (value) => save({ linked_failure_policy: value }));
+  const [policy, setPolicy] = useLiveSetting(ctx.settings?.device?.linked_failure_policy ?? "continue_healthy", (value) => save({ linked_failure_policy: value }));
   const timed = devices.filter((entry) => entry.descriptor.timing);
   const handys = devices.filter((entry) => isHandy(entry.descriptor.id)).length;
   return (
     <section className="group" aria-labelledby={titleId}>
       <h3 className="group-title" id={titleId}>{t("Playback")}</h3>
       <div className="form-rows device-rows">
-        <OptionRow label={t("On device failure")} labelId={policyId} hint={t("Applies to unexpected disconnections and playback errors during a linked run. Reconnecting never rejoins a run automatically. Emergency Stop requests Stop for every device.")}>
+        <OptionRow label={t("On device failure")} labelId={policyId} hint={t("Applies to unexpected disconnections and playback errors. Keep going also starts when another device is missing, and a vibrator that returns within a minute resumes by itself. Emergency Stop requests Stop for every device.")}>
           <select aria-labelledby={policyId} value={policy} disabled={locked} onChange={(event) => setPolicy(event.target.value as "stop_all" | "continue_healthy")}>
-            <option value="stop_all">{t("Stop every device (recommended)")}</option>
-            <option value="continue_healthy">{t("Keep going on healthy devices")}</option>
+            <option value="continue_healthy">{t("Keep going on healthy devices (recommended)")}</option>
+            <option value="stop_all">{t("Stop every device")}</option>
           </select>
         </OptionRow>
         {timed.length > 0 && (
@@ -170,7 +170,7 @@ function Playback({ ctx, devices }: { ctx: DeviceContext; devices: DeviceEntry[]
         )}
       </div>
       {handys > 1 && <p className="hint-block">{t("Every Handy in playback plays one shared motion from one timeline, within the same range and speed limits, at a pace the slowest model can follow. Each connection adds its own delay, so the Handys may not move in perfect step.")}</p>}
-      <p className="hint-block">{t("Changing playback devices or the failure policy stops the current run.")}</p>
+      <p className="hint-block">{t("Taking a device out of playback stops only that device, unless it is the main one. A device you add joins at the next start.")}</p>
     </section>
   );
 }

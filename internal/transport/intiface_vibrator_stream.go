@@ -83,6 +83,12 @@ func (v *IntifaceVibrator) appendPoints(ctx context.Context, command AppendPoint
 		v.mu.Unlock()
 		return CommandResult{}, err
 	}
+	if len(command.Points) == 0 && v.waitingLocked() {
+		// The run's frames are kept for a device that may return, but an edit
+		// for this device alone must not be reported as felt.
+		v.mu.Unlock()
+		return v.record(recorded, ErrVibratorDisconnected)
+	}
 	newStream := command.StreamID != v.stream.id
 	if !newStream && command.Vibration != nil && command.Vibration.Revision < v.stream.vibrationRevision {
 		v.mu.Unlock()
@@ -300,6 +306,7 @@ func (v *IntifaceVibrator) Diagnostics() TransportDiagnostics {
 	v.session.mu.Unlock()
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.expireAbsenceLocked(v.clock())
 	diagnostics := v.diag
 	diagnostics.Name = vibratorTransportName
 	diagnostics.Connected = connected && v.selection.selected
@@ -460,6 +467,10 @@ func (r *vibratorRun) Diagnostics() TransportDiagnostics {
 	diagnostics := r.owner.Diagnostics()
 	r.owner.mu.Lock()
 	defer r.owner.mu.Unlock()
+	if r.owner.epoch == r.epoch && r.owner.waitingLocked() {
+		diagnostics.VibratorDisconnected = true
+		diagnostics.LastError = ErrVibratorDisconnected.Error()
+	}
 	if r.owner.epoch != r.epoch {
 		diagnostics.Connected = false
 		diagnostics.PlaybackState = "stale"
@@ -475,6 +486,11 @@ func (r *vibratorRun) MotionTimingCapabilities() MotionTimingCapabilities {
 }
 
 func (*vibratorRun) HasBoundedStarvationGrace() bool {
+	return true
+}
+
+// TakesVibration reports that this run plays the vibration channel.
+func (*vibratorRun) TakesVibration() bool {
 	return true
 }
 

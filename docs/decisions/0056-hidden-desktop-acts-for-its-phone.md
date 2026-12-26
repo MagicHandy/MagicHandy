@@ -2,6 +2,10 @@
 
 ## Status
 
+Decisions 2 and 4 are amended by
+[ADR 0080](0080-own-network-pages-keep-their-session.md): on the user's own
+network an administrator's hidden tab renews its own lease.
+
 Accepted 2026-10-24. Amends the hidden-document rules in
 [ADR 0029](0029-session-bound-network-control.md), the presence rule in
 [ADR 0032](0032-video-curation-and-remote.md), the visible-desktop scope of

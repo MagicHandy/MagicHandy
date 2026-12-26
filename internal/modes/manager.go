@@ -208,9 +208,11 @@ func (m *Manager) Start(ctx context.Context, mode string) (Status, error) {
 	if err := ctx.Err(); err != nil {
 		return m.Status(), err
 	}
+	answered := m.lastFault()
 
 	m.mu.Lock()
 	m.resetForModeStartLocked(mode)
+	m.loop.answeredFault = answered
 	loopCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	m.loop.cancel = cancel
 	done := make(chan struct{})

@@ -20,6 +20,10 @@ import (
 // watchdog path as a configured Intiface Central.
 const pingMillis = 1000
 
+// vibratorIndex is the simulated vibrator's device index and its position in
+// the advertised list.
+const vibratorIndex = 1
+
 // Server is one simulated Intiface Central endpoint on loopback.
 type Server struct {
 	serveDone chan struct{}
@@ -146,7 +150,7 @@ func devices() []map[string]any {
 			},
 		},
 		{
-			"DeviceIndex": 1, "DeviceName": "Simulated Vibrator", "DeviceMessageTimingGap": 0,
+			"DeviceIndex": vibratorIndex, "DeviceName": "Simulated Vibrator", "DeviceMessageTimingGap": 0,
 			"DeviceMessages": map[string]any{
 				"ScalarCmd": []map[string]any{
 					{"FeatureDescriptor": "Internal motor", "ActuatorType": "Vibrate", "StepCount": 20},
@@ -161,6 +165,24 @@ func devices() []map[string]any {
 // NotifyVibratorRemoved simulates an unsolicited DeviceRemoved event on
 // the current WebSocket. It leaves the client and the other output online.
 func (s *Server) NotifyVibratorRemoved(ctx context.Context) error {
+	return s.notify(ctx, map[string]any{"DeviceRemoved": map[string]any{"Id": 0, "DeviceIndex": vibratorIndex}})
+}
+
+// NotifyVibratorReturned simulates the same device reappearing, as a
+// Bluetooth vibrator does after a brief drop.
+func (s *Server) NotifyVibratorReturned(ctx context.Context) error {
+	added := map[string]any{"Id": 0}
+	for key, value := range devices()[vibratorIndex] {
+		added[key] = value
+	}
+	return s.notify(ctx, map[string]any{"DeviceAdded": added})
+}
+
+func (s *Server) notify(ctx context.Context, event map[string]any) error {
+	data, err := json.Marshal([]map[string]any{event})
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
 	conns := make([]*websocket.Conn, 0, len(s.conns))
 	for conn := range s.conns {
@@ -171,7 +193,7 @@ func (s *Server) NotifyVibratorRemoved(ctx context.Context) error {
 		return errors.New("no simulated Intiface client")
 	}
 	for _, conn := range conns {
-		if err := conn.Write(ctx, websocket.MessageText, []byte(`[{"DeviceRemoved":{"Id":0,"DeviceIndex":1}}]`)); err != nil {
+		if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
 			return err
 		}
 	}

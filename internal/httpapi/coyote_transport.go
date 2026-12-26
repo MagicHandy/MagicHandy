@@ -246,11 +246,8 @@ func (s *Server) handleCoyoteDisconnect(w http.ResponseWriter, r *http.Request) 
 	}
 	settings, _ := s.store.Snapshot()
 	if settings.Device.Plays(config.DeviceOutputCoyote) {
-		// Explicitly disconnecting a participant ends this run, including a linked run.
-		if s.modes != nil {
-			s.modes.Stop("coyote_disconnected")
-		}
-		if err := s.stopAndClearMotionEngine(r.Context(), "coyote_disconnected"); err != nil {
+		// Its part in the run ends first; the others play on beside it.
+		if _, err := s.endDeviceInRun(r.Context(), settings.Device.PlaybackSet(), config.DeviceOutputCoyote, "coyote_disconnected"); err != nil {
 			_, disconnectErr := s.coyote.owner.Disconnect()
 			writeError(w, http.StatusBadGateway, errors.Join(err, disconnectErr))
 			return

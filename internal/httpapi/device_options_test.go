@@ -54,7 +54,7 @@ func TestDeviceOptionsPatchSavesOneSettingAndConfiguresTheCoyote(t *testing.T) {
 
 func TestDeviceOptionsPatchRequiresControlAndValidSettings(t *testing.T) {
 	s, _ := newCoyoteTestServer(t, config.DeviceOutputHandy, true)
-	if w := settingsRequest(t, s, http.MethodPatch, "/api/settings/device", `{"linked_failure_policy":"continue_healthy"}`, false); w.Code != http.StatusConflict {
+	if w := settingsRequest(t, s, http.MethodPatch, "/api/settings/device", `{"linked_failure_policy":"stop_all"}`, false); w.Code != http.StatusConflict {
 		t.Fatalf("unowned patch: %d %s", w.Code, w.Body.String())
 	}
 	for _, body := range []string{`{}`, `{"vibration":{"ceiling_percent":101}}`, `{"intiface_server_address":"ftp://example"}`, `{"estim":{"follow":"tickle"}}`} {
@@ -63,12 +63,12 @@ func TestDeviceOptionsPatchRequiresControlAndValidSettings(t *testing.T) {
 		}
 	}
 	settings, _ := s.store.Snapshot()
-	if settings.Device.LinkedFailurePolicy != config.LinkedFailureStopAll || settings.Vibration.CeilingPercent != config.VibrationDefaultCeilingPercent {
+	if settings.Device.LinkedFailurePolicy != config.LinkedFailureContinueHealthy || settings.Vibration.CeilingPercent != config.VibrationDefaultCeilingPercent {
 		t.Fatalf("a rejected patch was saved: %+v %+v", settings.Device, settings.Vibration)
 	}
 }
 
-func TestDeviceOptionsPatchOfTheFailurePolicyStopsTheRun(t *testing.T) {
+func TestDeviceOptionsPatchOfTheFailurePolicyReachesTheRun(t *testing.T) {
 	s, _ := newCoyoteTestServer(t, config.DeviceOutputHandyCoyote, true)
 	connectCoyote(t, s)
 	engine, _, err := s.motionEngineForStart()
@@ -79,11 +79,11 @@ func TestDeviceOptionsPatchOfTheFailurePolicyStopsTheRun(t *testing.T) {
 	if _, err := engine.Start(context.Background(), motion.MotionTarget{PatternID: motion.PatternStroke, SpeedPercent: 40}, settings.Motion); err != nil {
 		t.Fatal(err)
 	}
-	if w := settingsRequest(t, s, http.MethodPatch, "/api/settings/device", `{"linked_failure_policy":"continue_healthy"}`, true); w.Code != http.StatusOK {
+	if w := settingsRequest(t, s, http.MethodPatch, "/api/settings/device", `{"linked_failure_policy":"stop_all"}`, true); w.Code != http.StatusOK {
 		t.Fatalf("patch: %d %s", w.Code, w.Body.String())
 	}
-	if engine.Snapshot().Running || s.currentMotionEngine() != nil {
-		t.Fatal("the new failure policy reached a live run")
+	if state := engine.Snapshot(); !state.Running || state.LinkedSession.ContinueHealthy {
+		t.Fatalf("the failure policy stopped the run or did not reach it: %+v", state.LinkedSession)
 	}
 }
 

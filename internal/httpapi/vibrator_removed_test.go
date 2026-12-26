@@ -91,9 +91,9 @@ func TestLinkedVibratorRemovalStopsAndExplains(t *testing.T) {
 func TestLinkedVibratorRemovalKeepsHealthyRunOnEdit(t *testing.T) {
 	s, e, _, v := linkedRemovalFixture(t, config.LinkedFailureContinueHealthy)
 	until := time.Now().Add(3 * time.Second)
-	for !s.vibratorRetired() {
+	for !s.outsideLiveRun(config.DeviceVibrator) {
 		if time.Now().After(until) {
-			t.Fatalf("no retirement: %+v", e.Snapshot().LinkedSession)
+			t.Fatalf("the run ignored the loss: %+v", e.Snapshot().LinkedSession)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -121,8 +121,13 @@ func TestLinkedVibratorRemovalKeepsHealthyRunOnEdit(t *testing.T) {
 	if e.Snapshot().Running {
 		t.Fatal("emergency Stop did not stop healthy participant")
 	}
-	if _, _, err := s.motionEngineForStart(); err == nil {
-		t.Fatal("a fresh run accepted a missing selected device")
+	// This policy starts without a companion that is still missing, and says so.
+	fresh, _, err := s.motionEngineForStart()
+	if err != nil || fresh == e {
+		t.Fatalf("a missing companion kept the next run from starting: %v", err)
+	}
+	if s.motionOwnerPlays(config.DeviceVibrator) {
+		t.Fatal("a fresh run claims a device that is not there")
 	}
 }
 
@@ -158,7 +163,7 @@ func TestLinkedVibratorSessionDropKeepsHealthyRunOnEdit(t *testing.T) {
 	if err := sim.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for !s.vibratorRetired() {
+	for !s.outsideLiveRun(config.DeviceVibrator) {
 		if time.Now().After(until) {
 			t.Fatalf("no retirement after Intiface close: %+v", e.Snapshot().LinkedSession)
 		}
@@ -174,4 +179,9 @@ func TestLinkedVibratorSessionDropKeepsHealthyRunOnEdit(t *testing.T) {
 	if err != nil || !updated.Running || updated.Target.SpeedPercent != 38 {
 		t.Fatalf("retarget after session drop failed: %v", err)
 	}
+}
+
+func (s *Server) motionOwnerPlays(device string) bool {
+	_, owner := s.currentMotionEngineWithOwner()
+	return engineOwnerPlays(owner, device)
 }

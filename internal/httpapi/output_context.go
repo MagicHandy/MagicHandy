@@ -33,7 +33,7 @@ func (s *Server) chatOutputContext(model config.LLMSettings) *chat.OutputContext
 	if vibrator, err := s.currentVibrator(); err == nil {
 		state := vibrator.Status()
 		// A Max below one motor step is as silent as a missing device.
-		output.Vibrator.Ready = state.Selected && state.PlaybackState != "stale" && !s.vibratorRetired() && state.EffectiveCeilingPercent > 0
+		output.Vibrator.Ready = state.Selected && state.PlaybackState != "stale" && !s.outsideLiveRun(config.DeviceVibrator) && state.EffectiveCeilingPercent > 0
 		output.Vibrator.Stopped = state.Suspended
 		output.Vibrator.LevelPercent = state.ModelLevelPercent
 		output.Vibrator.LevelFollowsHandy = state.LevelSource != "model"
@@ -111,34 +111,13 @@ func (s *Server) chatEstimContext(settings config.Settings) *chat.EstimContext {
 	return estim
 }
 
-func (s *Server) vibratorRetired() bool {
-	return s.playbackDeviceRetired(config.DeviceVibrator)
-}
-
-func (s *Server) playbackDeviceRetired(deviceID string) bool {
-	engine := s.currentMotionEngine()
-	if engine == nil {
-		return false
-	}
-	state := engine.Snapshot()
-	if !state.Running || state.LinkedSession == nil {
-		return false
-	}
-	for _, id := range state.LinkedSession.RetiredDevices {
-		if id == deviceID {
-			return true
-		}
-	}
-	return false
-}
-
 // chatTempoContext reports the VacuGlide's tempo for the model: what plays,
 // and whether the person lets motion change the air (ADR 0071).
 func (s *Server) chatTempoContext(settings config.Settings) *chat.TempoContext {
 	tempo := &chat.TempoContext{Leads: tempoLeads(settings.Device), AirAllowed: settings.VacuGlide.MotionAir}
 	if owner := s.autoblow.vacuglide; owner != nil {
 		status := owner.Status()
-		tempo.Ready = status.Connected && status.PlaybackState != "stale" && !s.playbackDeviceRetired(config.DeviceVacuGlide)
+		tempo.Ready = status.Connected && status.PlaybackState != "stale" && !s.outsideLiveRun(config.DeviceVacuGlide)
 		tempo.AirSteps = status.MotionAirSteps
 	}
 	if engine := s.currentMotionEngine(); engine != nil {

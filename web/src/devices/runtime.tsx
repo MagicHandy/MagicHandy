@@ -198,6 +198,8 @@ export function useDeviceContext(): DeviceContext {
     playing: playbackDevices(settings?.device),
     engineActive: Boolean(engine?.running || engine?.starting || engine?.completing),
     retired: linked?.status === "degraded" ? linked.retired_devices.filter(isKnownDevice) : [],
+    away: linked?.away_devices?.filter(isKnownDevice) ?? [],
+    waiting: state?.motion?.waiting_devices?.filter(isKnownDevice) ?? [],
     stopSequence: state?.stop_sequence,
     intiface: runtime?.intiface ?? state?.intiface_transport ?? EMPTY_INTIFACE,
     coyote: runtime?.coyote ?? state?.coyote_transport,

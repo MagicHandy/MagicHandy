@@ -18,6 +18,7 @@ func (m *Manager) PrepareChatTarget() uint64 {
 	m.chat.pendingOwner = m.loop.generation
 	m.cancelOperationLocked()
 	m.motion.swayPoints = nil
+	m.motion.comeback = nil
 	return m.loop.generation
 }
 
@@ -99,8 +100,18 @@ func (m *Manager) ReconsiderAfterChat() {
 	if m.motion.planAt.After(now) {
 		m.motion.planAt = now
 	}
+	m.bringComebackForwardLocked(now)
 	m.mu.Unlock()
 	m.trace(ModeAutopilot, "chat_reconsider", nil, "planning boundary moved forward after chat")
+}
+
+// KeepBriefChange makes a change that would end by itself stay. The person
+// asked for exactly what is playing, so nothing may bring back what it
+// interrupted.
+func (m *Manager) KeepBriefChange() {
+	m.mu.Lock()
+	m.motion.comeback = nil
+	m.mu.Unlock()
 }
 
 // CancelChatTarget releases a failed interactive handoff so the active mode can
@@ -250,7 +261,7 @@ func (m *Manager) tickChat(ctx context.Context) {
 	generation := m.loop.generation
 	chatVersion := m.chat.version
 	m.mu.Unlock()
-	if target == nil || stopped {
+	if target == nil || stopped || m.endsWithLostVibrator(ModeChat, snapshot.Fault) {
 		return
 	}
 	if m.options.Now().Before(retryAt) {

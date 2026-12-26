@@ -30,48 +30,47 @@ func deviceLabel(device string) string {
 	}
 }
 
-// motionOwnerKey names what an engine was built for: the playback set and,
-// when the Handy plays, its dispatch owner. Any change replaces the engine.
-func motionOwnerKey(device config.DeviceSettings) string {
-	devices := device.PlaybackSet()
+// engineOwnerKey names what an engine for the saved playback set is built for:
+// its devices in clock order and each one's connection binding, so a
+// reconnected or reselected device always builds a new engine.
+func (s *Server) engineOwnerKey(device config.DeviceSettings) string {
+	return s.engineOwnerKeyFor(device, device.PlaybackSet())
+}
+
+func (s *Server) engineOwnerKeyFor(device config.DeviceSettings, devices []string) string {
 	key := strings.Join(devices, "+")
 	if key == "" {
 		key = config.DeviceOutputNone
 	}
-	if slices.Contains(devices, config.DeviceOutputHandy) {
-		key += "/" + device.HSPDispatchOwner
+	for _, id := range devices {
+		key += s.deviceBinding(device, id, false)
 	}
 	return key
 }
 
-// engineOwnerKey extends motionOwnerKey with each playing device's
-// connection binding, so a reconnected or reselected device always builds a
-// new engine.
-func (s *Server) engineOwnerKey(device config.DeviceSettings) string {
-	owner := motionOwnerKey(device)
-	if device.Plays(config.DeviceOutputCoyote) {
-		owner += fmt.Sprintf("/coyote-%d", s.coyote.owner.SessionID())
-	}
-	if device.Plays(config.DeviceOutputHandy) && device.HSPDispatchOwner == config.DispatchOwnerBrowserBluetooth {
-		owner += fmt.Sprintf("/ble-%d", s.bluetooth.bridge.SessionID())
-	}
-	if device.Plays(config.DeviceOutputHandy) && device.HSPDispatchOwner == config.DispatchOwnerNativeBluetooth {
-		owner += fmt.Sprintf("/native-ble-%d", s.nativeBluetooth.owner.SessionID())
-	}
-	if device.Plays(config.DeviceVibrator) {
-		// A missing vibrator must not replace the healthy participants on
-		// the next edit. Only preserve an established linked run. A fresh
-		// start still requires all requested outputs to be ready.
-		keepRun := false
-		if device.LinkedFailurePolicy == config.LinkedFailureContinueHealthy && len(device.PlaybackSet()) > 1 {
-			if engine := s.currentMotionEngine(); engine != nil {
-				state := engine.Snapshot()
-				keepRun = state.Running && state.LinkedSession != nil && state.LinkedSession.ContinueHealthy
-			}
+// deviceBinding names the connection an engine was built on for one device.
+// During a live run, a vibrator that dropped out keeps the binding it had, so
+// its loss never replaces the engine of the devices still playing.
+func (s *Server) deviceBinding(device config.DeviceSettings, id string, live bool) string {
+	switch id {
+	case config.DeviceOutputHandy:
+		switch device.HSPDispatchOwner {
+		case config.DispatchOwnerBrowserBluetooth:
+			return fmt.Sprintf("/%s/ble-%d", device.HSPDispatchOwner, s.bluetooth.bridge.SessionID())
+		case config.DispatchOwnerNativeBluetooth:
+			return fmt.Sprintf("/%s/native-ble-%d", device.HSPDispatchOwner, s.nativeBluetooth.owner.SessionID())
+		default:
+			return "/" + device.HSPDispatchOwner
 		}
-		owner += s.vibratorEngineSuffix(keepRun)
+	case config.DeviceOutputCoyote:
+		return fmt.Sprintf("/coyote-%d", s.coyote.owner.SessionID())
+	case config.DeviceVibrator:
+		return s.vibratorEngineSuffix(live)
+	case config.DeviceAutoblow, config.DeviceVacuGlide:
+		return s.autoblowBinding(id)
+	default:
+		return s.namedHandyBindingKey(id)
 	}
-	return owner + s.autoblowEngineSuffix(device) + s.namedHandyOwnerSuffix(device)
 }
 
 // engineOwnerPlays reports whether the engine built for owner drives device.
@@ -80,13 +79,17 @@ func engineOwnerPlays(owner, device string) bool {
 	return slices.Contains(strings.Split(devices, "+"), device)
 }
 
-// newSelectedMotionTransport builds what the playback set drives: one device
+// newSelectedMotionTransport builds what a start would drive now.
+func (s *Server) newSelectedMotionTransport() (transport.Transport, error) {
+	settings, _ := s.store.Snapshot()
+	return s.newPlaybackTransport(settings, s.startablePlayback(settings))
+}
+
+// newPlaybackTransport builds what the listed devices play through: one device
 // directly, or several through one linked session whose first device is the
 // run clock. Companions are prepared before the clock device, so a companion
 // that is not ready fails before the Handy's transport is touched.
-func (s *Server) newSelectedMotionTransport() (transport.Transport, error) {
-	settings, _ := s.store.Snapshot()
-	devices := settings.Device.PlaybackSet()
+func (s *Server) newPlaybackTransport(settings config.Settings, devices []string) (transport.Transport, error) {
 	if len(devices) == 0 {
 		return nil, errNoPlaybackDevices
 	}
@@ -129,7 +132,7 @@ func (s *Server) playbackDeviceTransport(settings config.Settings, device string
 // playbackReadiness observes the selected owners without constructing sessions.
 func (s *Server) playbackReadiness() error {
 	settings, _ := s.store.Snapshot()
-	devices := settings.Device.PlaybackSet()
+	devices := s.startablePlayback(settings)
 	if len(devices) == 0 {
 		return errNoPlaybackDevices
 	}

@@ -62,6 +62,8 @@ export interface RemoteSession {
   alive: boolean;
   /** The backend enforces this desktop's lease expiry with Stop. */
   stop_on_expiry?: boolean;
+  /** The hidden desktop tab keeps the session going itself (ADR 0080). */
+  desktop_held?: boolean;
   running?: boolean;
   paused?: boolean;
   /** Edge can act now: live motion, not a video or a timed program. */

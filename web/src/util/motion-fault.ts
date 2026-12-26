@@ -18,6 +18,8 @@ export function motionFaultReason(kind: string): string {
     case "frame_rejected": return t("The motion plan could not continue.");
     case "stroke_window_failed": return t("The stroke range could not be applied to the device.");
     case "output_failed": return t("A device output stopped responding.");
+    case "control_lost": return t("The page in control was closed, hidden or disconnected, so motion stopped for safety.");
+    case "control_ended": return t("The sign-in or permission that controlled motion ended, so motion stopped for safety.");
     default: return t("Motion stopped after a device problem.");
   }
 }

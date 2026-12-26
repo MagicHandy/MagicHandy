@@ -106,7 +106,11 @@ export interface EngineSnapshot {
   edge_allowed?: boolean;
   edge_phase?: string;
   still_hold?: boolean;
-  linked_session?: { status: "ready" | "degraded" | "failed"; continue_healthy: boolean; retired_devices: string[]; idle_devices?: string[] };
+  linked_session?: { status: "ready" | "degraded" | "failed"; continue_healthy: boolean; retired_devices: string[]; idle_devices?: string[];
+    /** Dropped their link and may still return to this run. */
+    away_devices?: string[];
+    /** Taken out of this run by a person. */
+    left_devices?: string[] };
   running: boolean;
   starting?: boolean;
   completing?: boolean;
@@ -169,12 +173,14 @@ export interface MotionInfo {
   engine?: EngineSnapshot;
   /** The latest run the engine ended on its own (ADR 0077). */
   fault?: MotionFault;
+  /** In playback, but not part of the live run: they join at the next start. */
+  waiting_devices?: string[];
 }
 
 /** Why the engine ended a run without being asked. Kind is a stable identifier. */
 export interface MotionFault {
   id: number;
-  kind: "starved" | "device_paused" | "device_stopped" | "device_unavailable" | "vibrator_disconnected" | "dispatch_failed"
+  kind: "control_lost" | "control_ended" | "starved" | "device_paused" | "device_stopped" | "device_unavailable" | "vibrator_disconnected" | "dispatch_failed"
     | "frame_rejected" | "stroke_window_failed" | "output_failed" | string;
   at: string;
   run_ms: number;
@@ -200,6 +206,8 @@ export interface ControllerSnapshot {
   takeover_in_progress?: boolean;
   /** This tab's phone remote keeps the lease alive; hidden, the tab stays awake for it (ADR 0056). */
   remote_held?: boolean;
+  /** This tab may keep its own session while hidden: it runs on the user's own network (ADR 0080). */
+  background_hold?: boolean;
 }
 
 export interface CommandReceipt {

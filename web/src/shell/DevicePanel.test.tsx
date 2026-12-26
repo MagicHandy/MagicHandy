@@ -155,6 +155,13 @@ describe("the device panel", () => {
     expect(within(coyote).getByRole("button", { name: "Reconnect Coyote" })).toBeInTheDocument();
   });
 
+  it("says that a dropped device may return, instead of asking for a new start", () => {
+    app.state = stateWith({ engine: { running: true, linked_session: { status: "degraded", continue_healthy: true, retired_devices: [], away_devices: ["coyote"] } } });
+    const { panel } = renderPanel();
+    expect(within(panel).getByText("Continuing without Coyote").closest('[role="status"]')).toHaveTextContent("It resumes by itself if it returns within a minute.");
+    expect(within(panel).queryByText("Stop and start again to rejoin.")).toBeNull();
+  });
+
   it("lets a watching tab read the status, with one way to take control", () => {
     app.readOnly = true;
     const { panel } = renderPanel();

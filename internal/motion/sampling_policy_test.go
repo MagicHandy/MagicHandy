@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -78,7 +79,7 @@ func TestSparseGeneratedSamplingPreservesTurnsClockAndBoundedPath(t *testing.T) 
 					if !reflect.DeepEqual(before, engine.plan) {
 						t.Fatal("sampling changed the planned geometry or clock")
 					}
-					checkSparseWireBounds(t, engine, before, points, width)
+					checkSparseWireBounds(t, engine, before, points)
 					if width == 28 && rate == 25 && speed == 58 {
 						precise := sparseReviewSamples(t, sparseReviewEngine(t, spec, false))
 						if len(points)*2 >= len(precise) {
@@ -92,11 +93,10 @@ func TestSparseGeneratedSamplingPreservesTurnsClockAndBoundedPath(t *testing.T) 
 }
 
 func TestSparsePreferenceLeavesUnacceptedPathsUnchanged(t *testing.T) {
-	for _, mode := range []string{"off", "immediate", "media", "transition", "handy2"} {
+	for _, mode := range []string{"accepted", "off", "immediate", "media", "transition", "handy2"} {
 		t.Run(mode, func(t *testing.T) {
 			spec := DefaultFlowSpec()
 			engine := sparseReviewEngine(t, spec, true)
-			transition := false
 			switch mode {
 			case "off":
 				engine.preferSparseGeneratedMotion = false
@@ -105,14 +105,65 @@ func TestSparsePreferenceLeavesUnacceptedPathsUnchanged(t *testing.T) {
 			case "media":
 				engine.plan.Target.Media = &MediaTimelineDefinition{}
 			case "transition":
-				transition = true
+				engine.transition = newPlanTransition(engine.plan, nil, 0)
 			case "handy2":
 				engine.settings.HandyModel = config.HandyModel2Pro
 			}
-			if got := engine.generatedPositionTolerance(transition); got != wireApproximationTolerance {
-				t.Fatal("changed an unaccepted fitting path", got)
+			times, mandatory, inTransition := motionProbeTimes(engine.plan, engine.transition, true, 0, 700, 25, 100)
+			reference := make([]MotionSample, len(times))
+			for i, at := range times {
+				reference[i] = sampleMotionPath(engine.plan, engine.transition, at)
+			}
+			spans := engine.positionToleranceSpans(reference, mandatory, inTransition)
+			sparse := slices.ContainsFunc(spans.tolerances, func(v float64) bool { return v != wireApproximationTolerance })
+			if sparse != (mode == "accepted") {
+				t.Fatal("changed an unaccepted fitting path", spans.tolerances)
 			}
 		})
+	}
+}
+
+// One short stroke used to give every broad stroke in the loop its own small
+// allowance, which made them as dense as the output that felt like stutter.
+func TestShortStrokeDoesNotDensifyBroadStrokes(t *testing.T) {
+	spec := DefaultFlowSpec()
+	spec.MinPercent, spec.MaxPercent, spec.SpeedPercent = 0, 100, 40
+	spec.RangeFloorPercent, spec.PaceVariationPercent = 100, 0
+	spec.Phrase = &FlowPhrase{Strokes: []PhraseStroke{{BottomPercent: 0, TopPercent: 100, Count: 3, RatePercent: 100}}}
+	perBroadStroke := func(spec FlowSpec) (float64, float64) {
+		engine := sparseReviewEngine(t, spec, true)
+		plan := engine.plan
+		points := sparseReviewSamples(t, engine)
+		checkSparseWireBounds(t, engine, plan, points)
+		turns := plan.knotTimesBetween(0, points[len(points)-1].TimeMillis)
+		var broad, sent, short, shortSent float64
+		for i := 1; i < len(turns); i++ {
+			count := 0.0
+			for _, point := range points {
+				if point.TimeMillis > turns[i-1] && point.TimeMillis <= turns[i] {
+					count++
+				}
+			}
+			if plan.strokeSpanAt((turns[i-1]+turns[i])/2) > 90 {
+				broad, sent = broad+1, sent+count
+			} else {
+				short, shortSent = short+1, shortSent+count
+			}
+		}
+		if short == 0 {
+			short = 1
+		}
+		return sent / broad, shortSent / short
+	}
+	alone, _ := perBroadStroke(spec)
+	spec.Phrase.Strokes = append(spec.Phrase.Strokes, PhraseStroke{BottomPercent: 88, TopPercent: 100, Count: 1, RatePercent: 100})
+	spec.RangeFloorPercent = 12
+	mixed, tip := perBroadStroke(spec)
+	if mixed > alone*1.1 {
+		t.Fatalf("a short stroke raised broad strokes from %.1f to %.1f points each", alone, mixed)
+	}
+	if tip < 2 {
+		t.Fatalf("the short stroke lost its shape at %.1f points", tip)
 	}
 }
 
@@ -226,9 +277,8 @@ func TestSparsePreferenceKeepsJoinsBetweenDifferentPlansPrecise(t *testing.T) {
 	}
 }
 
-func checkSparseWireBounds(t *testing.T, engine *Engine, before MotionPlan, points []MotionSample, width int) {
+func checkSparseWireBounds(t *testing.T, engine *Engine, before MotionPlan, points []MotionSample) {
 	t.Helper()
-	limit := math.Min(3, float64(width)*.12) + .5
 	byTime := make(map[int64]MotionSample, len(points))
 	for _, point := range points {
 		byTime[point.TimeMillis] = point
@@ -249,6 +299,8 @@ func checkSparseWireBounds(t *testing.T, engine *Engine, before MotionPlan, poin
 		if duration <= 0 || math.Abs(to-from)*1000/float64(duration) > referenceTravelRateForSpeed(100, engine.settings.HandyModel)+1e-9 {
 			t.Fatal("encoded timing or velocity left its bound", left, right)
 		}
+		// Every turn is a sent point, so one stroke owns this whole segment.
+		limit := sparseStrokeTolerance(before.strokeSpanAt(left.TimeMillis+duration/2)) + .5
 		for at := left.TimeMillis; at <= right.TimeMillis; at++ {
 			encoded := from + (to-from)*float64(at-left.TimeMillis)/float64(duration)
 			if math.Abs(encoded-before.SampleAt(at).PositionPercent) > limit+1e-9 {

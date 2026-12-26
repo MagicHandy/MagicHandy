@@ -24,6 +24,7 @@ type intifaceSessionOwner interface {
 	sessionConnectedLocked()
 	sessionReady(sessionCtx context.Context)
 	sessionFailedLocked(err error) func()
+	deviceAddedLocked(device IntifaceDevice) func()
 	deviceRemovedLocked(deviceIndex uint32) func()
 	// Optional completion runs only after a confirmed StopAllDevices,
 	// while the session write barrier is still held.

@@ -3,7 +3,7 @@
 // devices are generic linear strokers; Handy Cloud and Browser Bluetooth drive
 // a Handy, whose model is the one chosen in the connection panel.
 
-import { isHandy, playbackDevices } from "../../api/devices";
+import { drivenByRun, isHandy, playbackDevices } from "../../api/devices";
 import type { EngineSnapshot, PublicSettings } from "../../api/types";
 
 export type VisualizerKind =
@@ -40,7 +40,7 @@ export function handyTravelMillimetres(model: string | undefined): number {
 /** The dispatch owner and saved Handy model, which pick the visualizer drawing.
  * Playback with an Autoblow device and no Handy draws a generic track. */
 export function visualizerDeviceFor(settings: PublicSettings | undefined, session?: EngineSnapshot["linked_session"]): VisualizerDevice {
-  const playing = playbackDevices(settings?.device).filter(id => !session?.retired_devices.includes(id) && !session?.idle_devices?.includes(id));
+  const playing = playbackDevices(settings?.device).filter(id => drivenByRun(id, session));
   const handy = playing.find(isHandy);
   const connection = settings?.device?.handy_connections?.find(item => item.id === handy);
   if (connection) return { id: connection.id, owner: connection.method, model: connection.handy_model };

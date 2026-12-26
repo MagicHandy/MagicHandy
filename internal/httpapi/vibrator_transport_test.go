@@ -97,8 +97,8 @@ func TestVibratorOnlyPlaybackUsesTheVibratorAlone(t *testing.T) {
 		t.Fatalf("vibrator timing = %+v; it must not coarsen sampling", timing)
 	}
 	settings, _ := server.store.Snapshot()
-	if !strings.HasPrefix(motionOwnerKey(settings.Device), config.DeviceVibrator) {
-		t.Fatalf("owner key = %q", motionOwnerKey(settings.Device))
+	if key := server.engineOwnerKey(settings.Device); !strings.HasPrefix(key, config.DeviceVibrator) {
+		t.Fatalf("owner key = %q", key)
 	}
 }
 

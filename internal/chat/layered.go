@@ -58,10 +58,10 @@ var layeredControlNames = []string{"min_percent", "max_percent", "speed_percent"
 func DefaultLayeredScore(speed int) motion.FlowSpec {
 	spec := motion.DefaultFlowSpec()
 	spec.SpeedPercent, spec.AnchorPercent, spec.RangeFloorPercent = speed, 50, 20
-	// Both pace fields ease down from the selected speed. Keep their
-	// combined default shallow so an ordinary full-band request stays
-	// close to that speed without losing the two distinct time scales.
-	spec.VariationMode, spec.MemoryCycles, spec.PaceVariationPercent = "drift", 10, 4
+	// The base drift breathes evenly around the selected speed, so it can be
+	// wide enough to feel without costing average travel. The slower pace layer
+	// only eases, so it stays shallow. Together they keep two time scales.
+	spec.VariationMode, spec.MemoryCycles, spec.PaceVariationPercent, spec.PaceCentered = "drift", 10, 14, true
 	spec.Layers = []motion.FlowLayer{
 		{Axis: "center", AmountPercent: 35, PeriodCycles: 14, PhasePercent: 17, Shape: "drift"},
 		{Axis: "pace", AmountPercent: 8, PeriodCycles: 22, PhasePercent: 53, Shape: "drift"},
@@ -204,6 +204,11 @@ func ApplyLayeredEdit(edit LayeredEdit, current motion.FlowSpec, limits config.M
 	}
 	if edit.Evolve {
 		next.Seed = freshLayeredSeed(current.Seed)
+	}
+	if next.PaceVariationPercent > 0 && next.PaceVariationPercent != current.PaceVariationPercent {
+		// A newly chosen variation breathes around the speed, as the contract
+		// says. An older score keeps its original meaning until then.
+		next.PaceCentered = true
 	}
 	if err := next.Validate(limits); err != nil {
 		return current, err

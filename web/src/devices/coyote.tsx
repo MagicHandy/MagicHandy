@@ -94,7 +94,7 @@ export const coyoteDevice: DeviceDescriptor = {
     { id: "output", title: () => t("Output"), Body: CoyoteOutputSection },
     { id: "test", title: () => t("Test"), Body: CoyoteTestSection },
   ],
-  removeNote: () => t("Removing a device stops motion and disconnects it."),
+  removeNote: () => t("Removing a device stops it and disconnects it. Removing the main device also stops motion."),
   timing: {
     value: (settings) => settings.estim?.timing_offset_ms ?? 0,
     patch: (ms) => ({ estim: { timing_offset_ms: ms } }),

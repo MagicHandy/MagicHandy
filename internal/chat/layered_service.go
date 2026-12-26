@@ -291,6 +291,9 @@ func (s Service) continuousPrompt(prompt PromptSet, capabilities Capabilities, s
 		schema = continuousEditSchema(limits, capabilities, state)
 		if autoTiming {
 			schema = withNextCheckSchema(schema, capabilities.AutoTimingFloor)
+			if !state.Outputs.SoloVibrator() {
+				schema = withReturnSchema(schema)
+			}
 		}
 		schema = withVibrationSchema(schema, capabilities, &state)
 		promptState := state
@@ -368,9 +371,10 @@ func (s Service) parseLayeredProposal(capabilities Capabilities, raw string, cur
 	if vibrationErr != nil {
 		return AssistantResponse{}, vibrationErr
 	}
-	nextCheck := 0
+	nextCheck, returnAfter := 0, 0
 	if autoTiming {
 		raw, nextCheck = takeNextCheck(raw)
+		raw, returnAfter = takeReturn(raw)
 	}
 	parser := ParseLayeredReply
 	if capabilities.MotionMode == MotionModeCreativeV2 {
@@ -388,7 +392,7 @@ func (s Service) parseLayeredProposal(capabilities Capabilities, raw string, cur
 	if err == nil {
 		err = attachVibration(&response, vibration, vibrationLevel)
 	}
-	response.nextCheckSeconds = nextCheck
+	response.nextCheckSeconds, response.returnAfterSeconds = nextCheck, returnAfter
 	return response, err
 }
 
@@ -450,7 +454,7 @@ func (s AutopilotService) completeLayeredAutopilot(ctx context.Context, kind Aut
 		command.Action = MotionActionUpdate
 	}
 	return AutopilotResponse{Repaired: result.Repaired, Reply: result.Response.Reply, Motion: command, Next: AutopilotTimingNormal, Variability: "settled",
-		NextCheckSeconds: result.Response.nextCheckSeconds}, nil
+		NextCheckSeconds: result.Response.nextCheckSeconds, ReturnAfterSeconds: result.Response.returnAfterSeconds}, nil
 }
 
 // takeVibrationFields removes the vibration fields before the motion parser

@@ -9,6 +9,7 @@ import (
 	"github.com/mapledaemon/MagicHandy/internal/chat"
 	"github.com/mapledaemon/MagicHandy/internal/config"
 	"github.com/mapledaemon/MagicHandy/internal/motion"
+	"github.com/mapledaemon/MagicHandy/internal/transport"
 )
 
 var errVibrationUnavailable = errors.New("vibration is unavailable")
@@ -23,11 +24,14 @@ func (s *Server) vibrationReadiness() error {
 		return fmt.Errorf("%w: connect and select the vibrator first", errVibrationUnavailable)
 	}
 	state := owner.Status()
+	if state.PlaybackState == transport.PlaybackStateAway {
+		return fmt.Errorf("%w: it lost its connection and resumes by itself if it returns within a minute", errVibrationUnavailable)
+	}
 	if !state.Selected || state.PlaybackState == "stale" {
 		return fmt.Errorf("%w: connect and select the vibrator first", errVibrationUnavailable)
 	}
-	if s.vibratorRetired() {
-		return fmt.Errorf("%w: it left this run; start a new session to rejoin", errVibrationUnavailable)
+	if s.outsideLiveRun(config.DeviceVibrator) {
+		return fmt.Errorf("%w: it is not part of this run; it joins when motion starts again", errVibrationUnavailable)
 	}
 	return nil
 }

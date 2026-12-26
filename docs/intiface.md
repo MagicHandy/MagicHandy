@@ -162,11 +162,18 @@ Behavior and safety:
 - **Unexpected disconnection.** Intiface can stay connected while the vibrator
   drops off Bluetooth. When Intiface reports the selected vibrator removed,
   MagicHandy invalidates that selection. Under **Stop every device** the
-  other outputs stop too. Reconnect and select the vibrator again, or take
-  it out of playback before starting again. Under **Keep going on healthy
-  devices** a running Handy can still accept changes. The removed vibrator
-  cannot rejoin automatically. Choose the policy under **Settings → Devices
-  → Playback → On device failure**. Changing the policy stops a running session.
+  other outputs stop too, and so does Autopilot or Freestyle: a vibrator that
+  comes back never starts motion by itself. The same happens when the vibrator
+  is the only device playing. Under **Keep going on healthy devices** the others
+  play on, and a vibrator that returns within a minute rises from zero back to
+  the run's level. A later return makes it ready for the next start. MagicHandy
+  selects the same device again by itself while the Intiface connection lasts.
+  Choose the policy under **Settings → Devices → Playback → On device
+  failure**. Changing it applies at once and stops nothing
+  ([ADR 0081](decisions/0081-live-runs-keep-their-devices.md)).
+- **Changing devices during a session.** Taking the vibrator out of playback,
+  disconnecting or removing it stops only the vibrator while another device
+  leads. A vibrator you add joins at the next start.
 - **Stopping.** Pause, Stop, loss of coverage, the end of Test and Exclude
   send an explicit zero to a connected vibrator. If Intiface has already
   removed the device, MagicHandy cannot confirm its physical state.

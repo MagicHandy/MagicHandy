@@ -291,9 +291,14 @@ and Advanced without reasoning. A planner can choose a brief accent even
 at level 1 or keep an exact hold at level 8. The setting carries no speed
 instruction. Simple and Intermediate continue sampling the windows above.
 
-An Advanced motion decision supplies `next_check_seconds` from 4 to 300.
+An Advanced motion decision supplies `next_check_seconds` from 2 to 300.
 The scheduler applies seeded variation of up to ±12%, rounds and clamps
-the result. A retained custom or legacy cadence keeps its previous minimum
+the result. An answer takes several seconds, so that is the floor in practice.
+For anything shorter the same decision sets `return_after_seconds`: its change
+plays for 2 to 15 seconds and the interrupted motion then comes back by itself
+for the rest of the stretch. Zero keeps the change. Chat, Edge, Pause and Stop
+outrank the return, and a wish to stay exactly like this keeps the change
+([ADR 0082](decisions/0082-brief-changes-that-return.md)). A retained custom or legacy cadence keeps its previous minimum
 of half the lower bound with an eight-second floor. Missing choices still
 use the sampled window. Holds carry a check time and preserve the playing
 timeline. The last six bounded choices help the planner avoid monotonous
@@ -511,6 +516,25 @@ properties, all load bearing:
 
 The buildup positions intent *inside* the user's existing speed band. It never
 widens the band, the focus range, or any capability gate.
+
+Advanced Layered conversation planning for linear motion compares the last
+two available consecutive estimates when the latest setting still matches.
+A change of up to one point reads as level. A trend expires after a minute.
+The low-pace duration stops at a missing estimate. For 20 seconds after chat
+applied a requested increase, the prompt calls that pace the new ground: let it
+land, then play around it. A dip that climbs back is welcome and a slow drift
+down is not. Length, region and sequence stay the planner's to develop. While
+such a request is recent, the prompt also says which stroke lengths hold the
+pace, from the compiler's own estimate. These cues neither schedule a check nor
+rewrite a target.
+
+At full buildup the model is asked to consider sustained mean travel and
+unrequested slowdowns across directions, groups and layers. Current holds,
+easing, chosen contrast, shape and speed constraints have priority. Strong does
+not mean uniform: one light accent keeps over 90% of the travel, and a short dip
+that comes back as strong is fine. An earlier version of this advice led both
+hosted models to one identical, accent-free score. See the
+[natural motion review](natural-motion-review-2026-12-26.md).
 
 The configured duration is authoritative: absent pause or explicit user
 placement, a 30-minute buildup reaches 50% after 15 active minutes and 100% after

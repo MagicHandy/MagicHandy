@@ -58,9 +58,12 @@ type AutopilotContext struct {
 	CurrentSectionCount int
 	// ScoreInSystem means the same scheduler score is already represented
 	// by the authoritative current_score in this decision's system message.
-	ScoreInSystem        bool
-	CurrentFlow          *motion.FlowSpec
-	CommandedPace        motion.PaceSummary
+	ScoreInSystem bool
+	CurrentFlow   *motion.FlowSpec
+	CommandedPace motion.PaceSummary
+	// StrokePaces estimates the current setting's travel by stroke length,
+	// shortest first. Advanced Layered planning only.
+	StrokePaces          []motion.StrokePace
 	CommandedMeanTravel  int
 	CommandedPeakSpeed   int
 	CommandedPositionMin int
@@ -84,6 +87,9 @@ type AutopilotContext struct {
 	// AutoTimingFloor includes any higher legacy or custom minimum.
 	AutoTimingFloor    int
 	RecentCheckSeconds []int
+	// RecentReturnSeconds sits beside it: how long a brief change played before
+	// it returned by itself, or zero.
+	RecentReturnSeconds []int
 	// SessionTracking gates the session facts below. When false they are
 	// omitted from the prompt entirely rather than rendered as zeros, so the model
 	// cannot reason from a number that means "unknown".

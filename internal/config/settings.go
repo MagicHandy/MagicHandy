@@ -507,7 +507,7 @@ func DefaultSettings() Settings {
 			ReencodeAudioKbps:   DefaultReencodeAudioKbps,
 		},
 		Device: DeviceSettings{
-			LinkedFailurePolicy: LinkedFailureStopAll, Output: DeviceOutputHandy,
+			LinkedFailurePolicy: LinkedFailureContinueHealthy, Output: DeviceOutputHandy,
 			HSPDispatchOwner:       DispatchOwnerCloudREST,
 			IntifaceServerAddress:  DefaultIntifaceServerAddress,
 			FirmwareAPIRequirement: FirmwareAPIRequirementRequired,
@@ -1057,7 +1057,7 @@ func applyMissingDefaults(settings Settings) Settings {
 		settings.UI.NotificationCategories = append([]string(nil), defaults.UI.NotificationCategories...)
 	}
 	if settings.Device.LinkedFailurePolicy == "" {
-		settings.Device.LinkedFailurePolicy = LinkedFailureStopAll
+		settings.Device.LinkedFailurePolicy = LinkedFailureContinueHealthy
 	}
 	settings.Device = normalizeDeviceParticipation(settings.Device, defaults.Device.Output)
 	settings.Estim = applyMissingEstimDefaults(settings.Estim)

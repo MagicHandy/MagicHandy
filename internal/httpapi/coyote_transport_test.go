@@ -165,7 +165,7 @@ func TestCoyoteOutputSelectsTheEngineTransport(t *testing.T) {
 	if _, ok := selected.(*transport.FanOut); !ok {
 		t.Fatalf("Handy + Coyote transport = %T, want the fan-out", selected)
 	}
-	if motionOwnerKey(config.DeviceSettings{Output: config.DeviceOutputCoyote, HSPDispatchOwner: "x"}) == motionOwnerKey(config.DeviceSettings{Output: config.DeviceOutputHandyCoyote, HSPDispatchOwner: "x"}) {
+	if server.engineOwnerKey(config.DeviceSettings{Output: config.DeviceOutputCoyote, HSPDispatchOwner: "x"}) == server.engineOwnerKey(config.DeviceSettings{Output: config.DeviceOutputHandyCoyote, HSPDispatchOwner: "x"}) {
 		t.Fatal("changing the output must replace the engine")
 	}
 }

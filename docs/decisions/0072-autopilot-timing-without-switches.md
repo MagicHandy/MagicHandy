@@ -18,6 +18,12 @@ uninterrupted scheduled decisions per minute before latency. Chat and
 other interruptions can add requests. An overdue choice starts its duration
 at application. See [simulation results](../autopilot-timing-pace-2026-12-19.md).
 
+## Amendment, 2026-12-26
+
+A planner may ask for stretches from two seconds, and a change can return by
+itself after 2 to 15 seconds without a second decision. See
+[ADR 0082](0082-brief-changes-that-return.md).
+
 ## Context
 
 The Autopilot card carried five timing switches:

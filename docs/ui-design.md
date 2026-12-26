@@ -277,7 +277,9 @@ A desktop tab hidden while this phone holds its session keeps taking
 commands: the readout says the phone is connected to the desktop in the
 background, a notice says this phone keeps the session going and that locking
 it ends the session within 15 seconds, and the footer says the session is kept
-alive from this phone. When the session lives but no desktop tab takes
+alive from this phone. A desktop on the user's own network keeps its session
+itself, and the notice then says that the phone can be locked
+([ADR 0080](decisions/0080-own-network-pages-keep-their-session.md)). When the session lives but no desktop tab takes
 commands (closed, frozen by the browser or offline), the readout says so, and a
 notice explains that video and chat return when that tab is in front.
 See [ADR 0033](decisions/0033-remote-listener-and-account-scope.md),
@@ -473,10 +475,13 @@ model. See the [observation contract](lan-wan-observations.md) and the original
 The controller heartbeat runs independently of full-state polling. A stream
 error retains the newest known motion and requires a fresh state request before
 clearing the stale/read-only indicator. A hidden document stops its requests,
-heartbeat and stream, unless it holds control and its phone remote holds the
-session: then it keeps its poll and stream, observes control in the background
-without renewing it, and returns to the front without a stale period
-([ADR 0056](decisions/0056-hidden-desktop-acts-for-its-phone.md)). Otherwise
+heartbeat and stream, unless it keeps its session. On the user's own network an
+administrator's page keeps its poll, stream and heartbeat
+([ADR 0080](decisions/0080-own-network-pages-keep-their-session.md)). Elsewhere
+its phone remote must hold the session: the page then keeps its poll and stream
+and observes control without renewing it
+([ADR 0056](decisions/0056-hidden-desktop-acts-for-its-phone.md)). Either way it
+returns to the front without a stale period. Otherwise
 returning keeps the last view on screen, stale and
 read-only, until a fresh snapshot arrives, so routes and drafts survive
 switching tabs or unlocking a phone. Server restart retires
@@ -1519,11 +1524,14 @@ server port moved to Settings > Access.
 Adding a device saves one, ready to set up; it does not connect it or include
 it in playback. Each row has its own **In playback** switch, and its status
 stays visible while excluded. Removing the last device is valid and leaves
-chat-only use. Settings > Devices > Playback holds **On device failure** (stop
-every device by default, or keep going on healthy devices) and each device's
+chat-only use. Settings > Devices > Playback holds **On device failure** (keep going on
+healthy devices by default, or stop every device) and each device's
 timing offset. A degraded linked run shows one notice naming the devices it
-continues without, and marks them Connection lost; reconnecting never silently
-rejoins a run. Emergency Stop remains unconditional and reaches all outputs.
+continues without, and marks them Connection lost. Taking a companion out or
+changing the policy does not stop the others, and a device added during a run
+joins at the next start. Only a vibrator that drops may resume by itself, within
+a minute and under Keep going on healthy devices, and the row says so while it
+waits ([ADR 0081](decisions/0081-live-runs-keep-their-devices.md)). Emergency Stop remains unconditional and reaches all outputs.
 
 ## Autoblow devices (2026-11-11)
 

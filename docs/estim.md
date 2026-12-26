@@ -102,15 +102,15 @@ vibrator's.
 
 With both devices included, the Handy remains authoritative for timing and
 both participants contribute to playback health. **Settings > Devices >
-Playback > On device failure** defaults to **Stop every device**. An unexpected
-disconnection or playback failure stops the linked run and attempts to zero
-Coyote strength. **Keep going on healthy devices** instead retires the failed
-participant from an established run and lets the other continue. Both are
-required at startup. The device panel shows when a run continues without a
-device. Reconnect,
-then Stop and start a fresh run to rejoin; old work cannot use a new connection.
-Emergency Stop always stops every device. Changing participation or the failure
-policy stops the run. See [ADR 0045](decisions/0045-device-inventory-and-linked-sessions.md).
+Playback > On device failure** defaults to **Keep going on healthy devices**,
+which retires a failed participant from an established run and lets the other
+continue (and can start when a companion is missing). **Stop every device**
+instead stops the linked run on any unexpected disconnection or playback
+failure and attempts to zero Coyote strength. The device panel shows when a run
+continues without a device. Reconnect, then Stop and start a fresh run to
+rejoin; old work cannot use a new connection. Emergency Stop always stops every
+device. See [ADR 0045](decisions/0045-device-inventory-and-linked-sessions.md)
+and [ADR 0081](decisions/0081-live-runs-keep-their-devices.md).
 
 Raising strength needs the controlling host. Lowering and **Zero both**
 are available to every client with control, and the global Stop zeroes for

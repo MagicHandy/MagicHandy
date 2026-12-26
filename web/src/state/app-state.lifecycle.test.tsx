@@ -112,7 +112,7 @@ describe("backend snapshot lifecycle", () => {
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     render(view());
     await act(async () => {});
-    expect(current.remoteHeld).toBe(true);
+    expect(current.staysAwake).toBe(true);
     const source = FakeEventSource.instances[FakeEventSource.instances.length - 1];
     const heartbeats = vi.mocked(api.controllerHeartbeat).mock.calls.length;
     const polls = vi.mocked(api.getState).mock.calls.length;
@@ -144,6 +144,89 @@ describe("backend snapshot lifecycle", () => {
     expect(FakeEventSource.instances.length).toBeGreaterThan(sources);
     expect(current.readOnly).toBe(false);
     expect(api.controllerHeartbeat).toHaveBeenCalledTimes(heartbeats);
+  });
+
+  // A browser that opens behind another window renders the page hidden. It can
+  // come to the front before sign-in enables this provider, and that event is
+  // gone by then. The page used to wait on "Starting the core" for good.
+  it("wakes a page that came to the front before it was enabled", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const rendered = render(view(false));
+    visibility.mockReturnValue("visible");
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    rendered.rerender(view());
+    await act(async () => {});
+    expect(current.state?.version).toBe("current");
+    expect(current.stale).toBe(false);
+    expect(FakeEventSource.instances.length).toBeGreaterThan(0);
+  });
+
+  // Switching tabs or covering the window on the user's own network must not
+  // end the session after the 15-second lease (ADR 0080).
+  const ownSession = () => {
+    const own = { active: true, read_only: false, heartbeat_required: true, generation: 2, epoch: "server", revision: 3, background_hold: true };
+    const state = snapshot();
+    state.controller = own;
+    state.observation = { epoch: "server", revision: 1, observed_at: "2026-09-13T00:00:00Z" };
+    vi.mocked(api.getState).mockResolvedValue(state);
+    vi.mocked(api.controllerState).mockResolvedValue(own);
+    vi.mocked(api.controllerHeartbeat).mockResolvedValue(own);
+    return vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  };
+
+  it("keeps its own session while hidden where the server allows it", async () => {
+    const visibility = ownSession();
+    render(view());
+    await act(async () => {});
+    const source = FakeEventSource.instances[FakeEventSource.instances.length - 1];
+    visibility.mockReturnValue("hidden");
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    const heartbeats = vi.mocked(api.controllerHeartbeat).mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(20000));
+    expect(vi.mocked(api.controllerHeartbeat).mock.calls.length).toBeGreaterThan(heartbeats + 5);
+    expect(api.controllerHeartbeat).toHaveBeenLastCalledWith(expect.any(AbortSignal), true);
+    expect(source.close).not.toHaveBeenCalled();
+    expect(current.readOnly).toBe(false);
+
+    // Moving to a network where it may not: the tab stops renewing and sleeps.
+    const foreground = { active: true, read_only: false, heartbeat_required: true, generation: 2, epoch: "server", revision: 4 };
+    vi.mocked(api.controllerHeartbeat).mockResolvedValue(foreground);
+    vi.mocked(api.controllerState).mockResolvedValue(foreground);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    const ended = vi.mocked(api.controllerHeartbeat).mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(api.controllerHeartbeat).toHaveBeenCalledTimes(ended);
+    expect(source.close).toHaveBeenCalled();
+  });
+
+  it("renews from the live stream when the browser holds back a hidden page's timers", async () => {
+    const visibility = ownSession();
+    render(view());
+    await act(async () => {});
+    const source = FakeEventSource.instances[FakeEventSource.instances.length - 1];
+    let now = performance.now();
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    visibility.mockReturnValue("hidden");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    const heartbeats = vi.mocked(api.controllerHeartbeat).mock.calls.length;
+    const polls = vi.mocked(api.getState).mock.calls.length;
+    // No timer fires for a minute; only stream messages arrive, one a second.
+    for (let second = 0; second < 60; second++) {
+      now += 1000;
+      await act(async () => { source.emit(running); });
+    }
+    expect(vi.mocked(api.controllerHeartbeat).mock.calls.length - heartbeats).toBeGreaterThanOrEqual(25);
+    expect(vi.mocked(api.getState).mock.calls.length).toBeGreaterThan(polls + 10);
+
+    // In front, the ordinary timer is enough.
+    visibility.mockReturnValue("visible");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    const front = vi.mocked(api.controllerHeartbeat).mock.calls.length;
+    for (let second = 0; second < 5; second++) {
+      now += 1000;
+      await act(async () => { source.emit(running); });
+    }
+    expect(api.controllerHeartbeat).toHaveBeenCalledTimes(front);
   });
 
   it("returns a document kept awake to the front without a read-only gap", async () => {

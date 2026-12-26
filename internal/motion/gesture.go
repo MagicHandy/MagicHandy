@@ -49,7 +49,8 @@ type gestureLeg struct {
 	from, to float64
 	weight   float64
 	inertia  float64
-	// contrast is this stroke's realized direction contrast, 0..0.8.
+	// contrast is this stroke's realized direction contrast, below 1. Creative
+	// v2 varies it per stroke up to 0.8; Layered uses its two direction rates.
 	contrast float64
 	// rest is a lingering turn: no travel, held for this many seconds. The
 	// strokes on either side arrive at and leave it from rest.

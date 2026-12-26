@@ -2,6 +2,7 @@ package motion
 
 import (
 	"math"
+	"sort"
 
 	"github.com/mapledaemon/MagicHandy/internal/config"
 )
@@ -10,26 +11,22 @@ import (
 // velocity-fit points. The trajectory, clocks and mandatory reversals remain
 // unchanged; only optional samples use a larger approximation budget. Keep the
 // preference off untested device profiles, immediate owners, imported media and
-// transitions. A small stroke must not inherit a full-device error allowance.
-func (e *Engine) generatedPositionTolerance(inTransition bool) float64 {
-	if inTransition {
-		return wireApproximationTolerance
-	}
-	return e.sparsePlanTolerance(e.plan)
-}
+// transitions. The budget belongs to the stroke being drawn: a small stroke
+// must not inherit a full-device error allowance, and one small stroke must
+// not make every broad stroke in the loop dense again.
 
 // generatedPositionToleranceBetween keeps the precise fit for a joining
 // stroke, a crossfade or any span that crosses a change of plan. Ordinary
-// strokes before and after the join keep their own plan's allowance, so an
+// strokes before and after the join keep their own allowance, so an
 // edit no longer densifies a whole lookahead window. MagicHandy Mobile 0.1.10
 // made the same correction after the hesitation review of 3 December 2026.
 // The window's continuous refinement and retiming must also apply.
 func (e *Engine) generatedPositionToleranceBetween(start, end int64) float64 {
 	plan, ordinary := ordinaryPlanBetween(e.plan, e.transition, start, end)
-	if !ordinary || e.plan.Target.Media != nil || !e.plan.Target.continuousCurve() {
+	if !ordinary || !e.sparseGeneratedPlan(e.plan) || !e.sparseGeneratedPlan(plan) {
 		return wireApproximationTolerance
 	}
-	return e.sparsePlanTolerance(plan)
+	return sparseStrokeTolerance(plan.strokeSpanAt(start + (end-start)/2))
 }
 
 // toleranceSpans divides a window at mandatory times. Span k runs from
@@ -43,8 +40,8 @@ type toleranceSpans struct {
 // position allowance changes.
 func (e *Engine) positionToleranceSpans(reference []MotionSample, mandatory map[int64]struct{}, inTransition bool) toleranceSpans {
 	last := len(reference) - 1
-	if !inTransition || last < 1 {
-		return toleranceSpans{tolerances: []float64{e.generatedPositionTolerance(inTransition)}}
+	if last < 1 || (!inTransition && !e.sparseGeneratedPlan(e.plan)) {
+		return toleranceSpans{tolerances: []float64{wireApproximationTolerance}}
 	}
 	spans := toleranceSpans{bounds: []int64{reference[0].TimeMillis}}
 	first, anchor, tolerance := 0, 0, wireApproximationTolerance
@@ -154,24 +151,25 @@ func ordinaryPlanBetween(plan MotionPlan, transition *planTransition, start, end
 	return plan, true
 }
 
-func (e *Engine) sparsePlanTolerance(plan MotionPlan) float64 {
-	if !e.preferSparseGeneratedMotion || !e.preservePlanKnots || e.minimumPointIntervalMillis > 0 ||
-		e.positionResolutionPercent <= 0 || plan.Target.Media != nil ||
-		!plan.Target.continuousCurve() || e.settings.HandyModel != config.HandyModelOriginal {
-		return wireApproximationTolerance
+func (e *Engine) sparseGeneratedPlan(plan MotionPlan) bool {
+	return e.preferSparseGeneratedMotion && e.preservePlanKnots && e.minimumPointIntervalMillis <= 0 &&
+		e.positionResolutionPercent > 0 && plan.Target.Media == nil &&
+		plan.Target.continuousCurve() && e.settings.HandyModel == config.HandyModelOriginal
+}
+
+// sparseStrokeTolerance is the accepted Cloud budget: at most three points
+// and at most 12% of the stroke. An authored rest keeps the precise fit.
+func sparseStrokeTolerance(span float64) float64 {
+	return math.Max(wireApproximationTolerance, math.Min(3, span*.12))
+}
+
+// strokeSpanAt is the length of the authored stroke playing at this time.
+func (p MotionPlan) strokeSpanAt(streamMillis int64) float64 {
+	knots := p.curve.authoredKnots
+	if len(knots) < 2 {
+		return 0
 	}
-	minimumSpan := 100.0
-	knots := plan.curve.authoredKnots
-	found := false
-	for i := 1; i < len(knots); i++ {
-		span := math.Abs(knots[i].PositionPercent - knots[i-1].PositionPercent)
-		if span > 0 {
-			minimumSpan = math.Min(minimumSpan, span)
-			found = true
-		}
-	}
-	if !found {
-		return wireApproximationTolerance
-	}
-	return math.Max(wireApproximationTolerance, math.Min(3, minimumSpan*.12))
+	clock := p.PhaseAt(streamMillis) * float64(p.curve.duration)
+	index := sort.Search(len(knots)-2, func(i int) bool { return float64(knots[i+1].TimeMillis) > clock })
+	return math.Abs(knots[index+1].PositionPercent - knots[index].PositionPercent)
 }

@@ -133,7 +133,9 @@ func (m *Manager) tickFreestyle(ctx context.Context, mode string) {
 	m.thawDeadline()
 	m.advanceFreestyleClock(snapshot.Running)
 	if !snapshot.Running {
-		m.recoverFreestyle(ctx, mode)
+		if !m.endsWithLostVibrator(mode, snapshot.Fault) {
+			m.recoverFreestyle(ctx, mode)
+		}
 		return
 	}
 	m.continueFreestyle(ctx, engine, mode, snapshot.Freestyle)

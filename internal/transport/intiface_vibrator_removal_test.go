@@ -29,13 +29,19 @@ func TestVibratorRemovedFencesOldBinding(t *testing.T) {
 	}
 	f.server.sendEvent(t, "DeviceRemoved", map[string]any{"Id": 0, "DeviceIndex": 3})
 	waitForTest(t, time.Second, func() bool { return !f.vibrator.Status().Selected })
+	// The owner waits for the device, but reports the loss at once: only a
+	// linked run under the continue policy goes on meanwhile.
+	if diag := run.Diagnostics(); diag.Connected || !diag.VibratorDisconnected || diag.PlaybackState != PlaybackStateAway {
+		t.Fatalf("while away: %+v", diag)
+	}
+	writes := countKind(f.server, "ScalarCmd")
+	f.pace(vibratorReturnWindow)
 	if f.vibrator.SelectionEpoch() == epoch || f.vibrator.LinkedRunEpoch() != epoch {
 		t.Fatal("wrong retired epoch")
 	}
 	if diag := run.Diagnostics(); diag.Connected || !diag.VibratorDisconnected || diag.PlaybackState != "stale" {
 		t.Fatalf("removal: %+v", diag)
 	}
-	writes := countKind(f.server, "ScalarCmd")
 	f.pace(100 * time.Millisecond)
 	if writes != countKind(f.server, "ScalarCmd") {
 		t.Fatal("wrote after removal")

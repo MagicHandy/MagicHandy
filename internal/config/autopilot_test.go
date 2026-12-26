@@ -182,7 +182,7 @@ func TestAutoTimingScaleIsAdvisoryOnlyForAdvancedMotion(t *testing.T) {
 	for level := 1; level <= 8; level++ {
 		settings.MotionChangeLevel = level
 		minimum, _ := settings.MotionWindow()
-		if got := settings.AutoTimingFloorSeconds(); got != 4 || minimum < 8 {
+		if got := settings.AutoTimingFloorSeconds(); got != AutopilotAutoTimingMinSeconds || minimum < 8 {
 			t.Fatalf("level %d floor = %d (sampled minimum %d)", level, got, minimum)
 		}
 	}

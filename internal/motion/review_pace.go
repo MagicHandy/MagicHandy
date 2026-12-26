@@ -17,6 +17,33 @@ type PaceWindow struct {
 	Turns                           int
 }
 
+// ReviewStrokeTexture is how much mean speed differs from stroke to stroke,
+// as a coefficient of variation. A metronome is near zero however fast it is,
+// so an evaluation that scores travel can also see whether rhythm survived.
+func ReviewStrokeTexture(target MotionTarget, settings config.MotionSettings) float64 {
+	knots := NewMotionPlan("texture", target, settings, 0, 0, time.Unix(0, 0)).curve.authoredKnots
+	var speeds []float64
+	for i := 1; i < len(knots); i++ {
+		if ms := knots[i].TimeMillis - knots[i-1].TimeMillis; ms > 0 {
+			speeds = append(speeds, math.Abs(knots[i].PositionPercent-knots[i-1].PositionPercent)/float64(ms))
+		}
+	}
+	if len(speeds) < 2 {
+		return 0
+	}
+	mean, spread := 0.0, 0.0
+	for _, v := range speeds {
+		mean += v / float64(len(speeds))
+	}
+	for _, v := range speeds {
+		spread += (v - mean) * (v - mean) / float64(len(speeds))
+	}
+	if mean <= 0 {
+		return 0
+	}
+	return math.Sqrt(spread) / mean
+}
+
 // ReviewPaceWindow samples the real plan clock without starting a transport.
 func ReviewPaceWindow(target MotionTarget, settings config.MotionSettings, review Review, start, duration int64) PaceWindow {
 	w := PaceWindow{StartMillis: start}

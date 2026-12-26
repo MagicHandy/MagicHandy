@@ -260,8 +260,11 @@ func (s *Server) handleDisconnectHandy(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 	defer cancel()
-	var stopErr error
-	if settings.Device.Plays(id) {
+	done, stopErr := !settings.Device.Plays(id), error(nil)
+	if !done {
+		done, stopErr = s.leaveLiveRun(ctx, id)
+	}
+	if !done {
 		finish, _ := s.beginGlobalStop("handy_disconnected", r.Context())
 		defer finish()
 		stopErr = s.stopAndClearMotionEngine(ctx, "handy_disconnected")
@@ -310,11 +313,14 @@ func (s *Server) applyHandyConnectionsTransition(ctx context.Context, previous, 
 	if len(changed) == 0 {
 		return false, nil
 	}
-	if s.modes != nil {
-		s.modes.Stop("handy_configuration_changed")
-	}
-	err := s.stopAndClearMotionEngine(ctx, "handy_configuration_changed")
+	stopped := false
+	var err error
 	for _, old := range changed {
+		// Only a Handy this playback set drives can end the run.
+		if previous.Device.Plays(old.ID) {
+			ended, stopErr := s.endDeviceInRun(ctx, previous.Device.PlaybackSet(), old.ID, "handy_configuration_changed")
+			stopped, err = stopped || ended, errors.Join(err, stopErr)
+		}
 		err = errors.Join(err, s.disconnectNamedHandy(ctx, old.ID, old.Method))
 	}
 	s.handys.mu.Lock()
@@ -324,7 +330,7 @@ func (s *Server) applyHandyConnectionsTransition(ctx context.Context, previous, 
 		}
 	}
 	s.handys.mu.Unlock()
-	return true, err
+	return stopped, err
 }
 
 func (s *Server) interruptNamedHandys() {
@@ -353,13 +359,7 @@ func (s *Server) closeNamedHandys(ctx context.Context) {
 	}
 }
 
-func (s *Server) namedHandyOwnerSuffix(device config.DeviceSettings) string {
-	result := ""
-	for _, id := range device.PlaybackSet() {
-		if config.IsHandyConnectionID(id) {
-			_, generation := s.handyEntry(id).current()
-			result += fmt.Sprintf("/%s-%d", id, generation)
-		}
-	}
-	return result
+func (s *Server) namedHandyBindingKey(id string) string {
+	_, generation := s.handyEntry(id).current()
+	return fmt.Sprintf("/%s-%d", id, generation)
 }

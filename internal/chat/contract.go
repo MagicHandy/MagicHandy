@@ -83,6 +83,9 @@ type AssistantResponse struct {
 	// nextCheckSeconds is an auto-timing Autopilot turn's horizon, taken out of
 	// the reply before the mode parser runs.
 	nextCheckSeconds int
+	// returnAfterSeconds is how long a brief change plays before it ends by
+	// itself; zero keeps it.
+	returnAfterSeconds int
 }
 
 // MotionCommand is semantic motion intent, not a transport command.

@@ -18,7 +18,8 @@ function vibratorModel(ctx: DeviceContext): DeviceModel {
   const leased = Boolean(ctx.intiface.status.connected && ctx.intiface.leases?.includes("vibrator"));
   const vibrator = ctx.intiface.vibrator;
   const selected = leased && Boolean(vibrator?.selected);
-  const dropped = vibrator?.playback_state === "stale";
+  const away = vibrator?.playback_state === "away";
+  const dropped = away || vibrator?.playback_state === "stale";
   const silent = vibrator?.silent_reason === "stopped" || vibrator?.silent_reason === "max_zero" ||
     vibrator?.silent_reason === "below_motor_step" || vibrator?.silent_reason === "level_zero";
   const word: DeviceStatusWord = ctx.busy.vibrator === "connect"
@@ -29,7 +30,7 @@ function vibratorModel(ctx: DeviceContext): DeviceModel {
   const output = vibrator?.level_percent ?? 0;
   const details = word === "needs_setup"
     ? [t("choose a device")]
-    : word === "lost" ? [dropped ? t("dropped") : t("left this run")]
+    : word === "lost" ? [away ? t("waiting for it to return") : dropped ? t("dropped") : t("left this run")]
       : [...(word === "playing" && output > 0 ? [t("{percent}% now", { percent: output })] : []), t("Intiface Central"),
         ...(word === "not_connected" && ctx.failed.vibrator ? [t("last attempt failed")] : [])];
   const settings: VibrationSettings = { ...DEFAULT_VIBRATION_SETTINGS, ...ctx.settings?.vibration };
@@ -114,7 +115,7 @@ export const vibratorDevice: DeviceDescriptor = {
     { id: "output", title: () => t("Output"), Body: VibratorOutputSection },
     { id: "test", title: () => t("Test"), Body: VibratorTestSection },
   ],
-  removeNote: () => t("Removing a device stops motion and disconnects it."),
+  removeNote: () => t("Removing a device stops it and disconnects it. Removing the main device also stops motion."),
   timing: {
     value: (settings) => settings.vibration?.timing_offset_ms ?? 0,
     patch: (ms) => ({ vibration: { timing_offset_ms: ms } }),

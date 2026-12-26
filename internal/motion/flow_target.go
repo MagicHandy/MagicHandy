@@ -23,6 +23,11 @@ func normalizeFlowTarget(target MotionTarget, settings config.MotionSettings) Mo
 	if len(target.Flow.Steps) == 0 && target.Flow.SpeedPercent != target.SpeedPercent {
 		target.Flow.SpeedPercent, target.prepared = target.SpeedPercent, nil
 	}
+	// Centered variation may rise toward the maximum it was compiled for. Fit it
+	// again when the person lowers that limit.
+	if target.prepared != nil && target.prepared.paceLimit > settings.SpeedMaxPercent {
+		target.prepared = nil
+	}
 	// A Freestyle stream keeps its pace band inside changed live limits rather
 	// than failing validation when the user narrows them mid-session.
 	if stream := target.Flow.Freestyle; stream != nil {

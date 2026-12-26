@@ -16,9 +16,10 @@ import (
 // for the device's timing gap; a silent level is always sent at once.
 func (v *IntifaceVibrator) composeLocked(now time.Time) (vibratorSend, bool) {
 	if !v.selection.selected {
+		v.followWhileAwayLocked(now)
 		return vibratorSend{}, false
 	}
-	level := v.targetLocked(now)
+	level := v.targetLocked(now) * v.returnRiseLocked(now)
 	if v.stalled.Load() {
 		// The watchdog stopped this run: only silence until the next Play.
 		level = 0

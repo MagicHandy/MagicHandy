@@ -43,9 +43,37 @@ func (s *intifaceSession) handleDeviceAdded(payload json.RawMessage) {
 		return
 	}
 	s.mu.Lock()
-	s.devices[device.DeviceIndex] = intifaceDeviceFromProtocol(device)
+	added := intifaceDeviceFromProtocol(device)
+	s.devices[device.DeviceIndex] = added
 	s.incarnations[device.DeviceIndex] = s.nextIncarnationLocked()
+	var followUps []func()
+	for _, owner := range s.owners {
+		if followUp := owner.deviceAddedLocked(added); followUp != nil {
+			followUps = append(followUps, followUp)
+		}
+	}
 	s.mu.Unlock()
+	for _, followUp := range followUps {
+		followUp()
+	}
+}
+
+// startWorker runs work for the current connection. It is drained with the
+// session's other workers, and refused once they are closing.
+func (s *intifaceSession) startWorker(work func(context.Context)) {
+	s.mu.Lock()
+	ctx := s.sessionCtx
+	s.mu.Unlock()
+	s.workerMu.Lock()
+	defer s.workerMu.Unlock()
+	if s.workersClosed || ctx == nil {
+		return
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		work(ctx)
+	}()
 }
 
 func (s *intifaceSession) nextIncarnationLocked() uint64 {

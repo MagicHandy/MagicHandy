@@ -6,7 +6,7 @@ import { autoblowDevice, vacuglideDevice } from "./autoblow";
 import { coyoteDevice } from "./coyote";
 import { handyDevice } from "./handy";
 import { EMPTY_INTIFACE } from "./runtime";
-import { chipSummary } from "./status";
+import { chipSummary, withRunNote } from "./status";
 import type { DeviceContext } from "./types";
 import { vibratorDevice } from "./vibrator";
 import type { VibrationSettings } from "../api/types";
@@ -63,6 +63,8 @@ function makeCtx(patch: Partial<DeviceContext> = {}, settings: Partial<PublicSet
     playing: ["handy", "coyote", "vibrator"],
     engineActive: false,
     retired: [],
+    away: [],
+    waiting: [],
     stopSequence: 7,
     intiface: EMPTY_INTIFACE,
     coyote: undefined,
@@ -102,6 +104,14 @@ describe("The Handy's descriptor", () => {
     expect(handyDevice.model({ ...connected, engineActive: true }).status).toBe("playing");
     expect(handyDevice.model({ ...connected, engineActive: true, playing: ["coyote"] }).status).toBe("connected");
     expect(handyDevice.model({ ...connected, engineActive: true, retired: ["handy"] })).toMatchObject({ status: "lost", details: ["left this run"], action: { kind: "reconnect" } });
+  });
+
+  it("says when a device added during a run takes part", () => {
+    const connected = makeCtx({ state: { cloud_transport: { connected: true } }, engineActive: true, waiting: ["handy"] });
+    const model = withRunNote(handyDevice.model(connected), connected);
+    expect(model.status).toBe("connected");
+    expect(model.details).toEqual(["Cloud", "joins at the next start"]);
+    expect(withRunNote(handyDevice.model({ ...connected, waiting: [] }), { waiting: [] }).status).toBe("playing");
   });
 
   it("counts an Intiface session as the Handy's only while it holds its own lease", () => {

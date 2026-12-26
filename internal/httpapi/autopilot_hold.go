@@ -81,6 +81,9 @@ func chatEarlierScores(scores []modes.EarlierScore) []chat.EarlierScore {
 func (s *Server) afterLiveChatTurn(sessionID string, response chat.AssistantResponse) {
 	if stay := response.StayUnchanged; stay != nil {
 		s.autopilotHold.record(sessionID, *stay)
+		if *stay && s.modes != nil {
+			s.modes.KeepBriefChange()
+		}
 	}
 	settings, _ := s.store.Snapshot()
 	if response.Motion == nil && s.modes != nil && continuousChatMode(settings.LLM.MotionGenerationMode) {

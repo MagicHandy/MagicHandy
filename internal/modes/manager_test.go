@@ -36,6 +36,8 @@ type fakeEngine struct {
 	// fakeStrokeMillis from the moment the window was applied.
 	now      func() time.Time
 	targetAt time.Time
+	// fault is why the last run ended by itself; a new start clears it.
+	fault *motion.Fault
 }
 
 const fakeStrokeMillis = 800
@@ -82,6 +84,7 @@ func (f *fakeEngine) Start(ctx context.Context, target motion.MotionTarget, _ co
 	}
 	f.running = true
 	f.paused = false
+	f.fault = nil
 	f.target = target
 	f.targetAt = f.clock()
 	f.starts = append(f.starts, target)
@@ -105,7 +108,7 @@ func (f *fakeEngine) Snapshot() motion.ActiveMotionState {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return motion.ActiveMotionState{Running: f.running, Paused: f.paused, Target: f.target,
-		Freestyle: f.freestyleProgressLocked()}
+		Freestyle: f.freestyleProgressLocked(), Fault: f.fault}
 }
 
 func (f *fakeEngine) setState(running bool, paused bool) {

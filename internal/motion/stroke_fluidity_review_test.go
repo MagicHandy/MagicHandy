@@ -51,9 +51,23 @@ func fluidFixtures(speed int) []fluidFixture {
 	z.FasterDirection, z.InertiaPercent, z.ContrastPercent = "tip", 60, 50
 	contrast := s
 	contrast.Gesture = &z
+	paired := layeredSpeedFixture("compound", speed)
+	paired.DirectionalPace = &DirectionalPace{80, 100}
+	mirrored := layeredSpeedFixture("compound", speed)
+	mirrored.Phrase.Strokes[0] = PhraseStroke{0, 28, 2, 100}
+	mirrored.DirectionalPace = &DirectionalPace{100, 80}
+	// The accents hosted models choose most: a slower way back through a wave
+	// of changing lengths, and counted groups that each name their own rate.
+	accented := layeredSpeedFixture("full", speed)
+	accented.RangeFloorPercent, accented.AnchorPercent, accented.LoopCycles = 36, 100, 16
+	accented.Layers = []FlowLayer{{Axis: "range", Shape: "wave", AmountPercent: 100, PeriodCycles: 7}}
+	accented.DirectionalPace = &DirectionalPace{66, 100}
+	grouped := layeredSpeedFixture("compound", speed)
+	grouped.Phrase.Strokes = []PhraseStroke{{70, 100, 2, 100}, {20, 60, 2, 85}, {0, 100, 1, 100}}
+	grouped.DirectionalPace = &DirectionalPace{80, 100}
 	plain := fullSpeedGesture()
 	plain.SpeedPercent, plain.LoopCycles = speed, 16
-	return []fluidFixture{{"smooth", full}, {"layered", s}, {"tip", short}, {"alternate", alt}, {"combined", mix}, {"counted", layeredSpeedFixture("compound", speed)}, {"simple", creative}, {"local", tip}, {"rebounds", echo}, {"contrast", contrast}, {"wide", plain}}
+	return []fluidFixture{{"smooth", full}, {"layered", s}, {"tip", short}, {"alternate", alt}, {"combined", mix}, {"counted", layeredSpeedFixture("compound", speed)}, {"paired", paired}, {"mirrored", mirrored}, {"accented", accented}, {"grouped", grouped}, {"simple", creative}, {"local", tip}, {"rebounds", echo}, {"contrast", contrast}, {"wide", plain}}
 }
 
 type steadyMetric struct {
@@ -282,7 +296,7 @@ func TestStrokerMatrix(t *testing.T) {
 				m.Error = a.Error
 				stats = append(stats, m)
 			}
-			for _, pair := range [][2]string{{"smooth", "smooth"}, {"layered", "layered"}, {"counted", "counted"}, {"alternate", "tip"}, {"tip", "smooth"}, {"layered", "combined"}, {"simple", "simple"}, {"local", "local"}, {"simple", "rebounds"}, {"local", "wide"}, {"wide", "local"}, {"simple", "contrast"}} {
+			for _, pair := range [][2]string{{"smooth", "smooth"}, {"layered", "layered"}, {"counted", "counted"}, {"paired", "paired"}, {"mirrored", "mirrored"}, {"layered", "paired"}, {"paired", "smooth"}, {"accented", "accented"}, {"grouped", "grouped"}, {"layered", "accented"}, {"accented", "grouped"}, {"grouped", "smooth"}, {"alternate", "tip"}, {"tip", "smooth"}, {"layered", "combined"}, {"simple", "simple"}, {"local", "local"}, {"simple", "rebounds"}, {"local", "wide"}, {"wide", "local"}, {"simple", "contrast"}} {
 				old, after := plans[pair[0]], plans[pair[1]]
 				target := after.Target
 				if pair[0] == pair[1] {
